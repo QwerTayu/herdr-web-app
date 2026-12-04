@@ -1,4 +1,4 @@
-import { type Barred, fetchMachines, registerBrowser, unregisterBrowser } from "./hub.ts";
+import { type Barred, fetchMachines, registerBrowser, signOut, unregisterBrowser } from "./hub.ts";
 import { Machine, retryDelay } from "./machine.ts";
 import { currentPlace, forgetPlace, goTo, goToList } from "./navigation.ts";
 import { Pane, type Target } from "./pane.ts";
@@ -97,12 +97,17 @@ export class App {
     }
   }
 
-  /** このブラウザの登録を外す。外せたかどうかわからなければ false。 */
+  /** このブラウザの登録を外し、Access からもログアウトする。外せたかどうかわからなければ false。 */
   async unregister(): Promise<boolean> {
     const reply = await unregisterBrowser().catch(() => null);
     if (reply === null) return false;
-    if (reply.kind === "ok") this.#barred({ kind: "registrationNeeded" });
-    else this.#barred(reply, { ...reply, unregistering: true });
+    if (reply.kind === "ok") {
+      // 先に端末の中身を捨てる。「戻る」で、ブラウザが取っておいたページが出ることがある。
+      this.#barred({ kind: "registrationNeeded" });
+      signOut();
+    } else {
+      this.#barred(reply, { ...reply, unregistering: true });
+    }
     return true;
   }
 

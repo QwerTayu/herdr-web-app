@@ -204,11 +204,12 @@ describe("登録", () => {
     expect(hub.posts).toHaveLength(1);
   });
 
-  test("外したら、登録の画面に移る", async () => {
+  test("外したら、端末を捨ててから、Access からもログアウトする", async () => {
     const { app } = await startReady();
     expect(await app.unregister()).toBe(true);
     expect(hub.posts).toEqual([["/api/unregister", null]]);
     expect(app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
+    expect(hub.visits).toEqual(["/cdn-cgi/access/logout"]);
   });
 
   test("外そうとしたときにログインが切れていたら、まだ外せていないと伝えて、ログインを頼む", async () => {
@@ -216,6 +217,7 @@ describe("登録", () => {
     hub.posted = signInPage;
     expect(await app.unregister()).toBe(true);
     expect(app.state.get()).toEqual({ kind: "signInNeeded", unregistering: true });
+    expect(hub.visits).toEqual([]);
   });
 
   test("Hub が失敗したら、外せたことにせず、端末も使い続けられる", async () => {
@@ -223,6 +225,7 @@ describe("登録", () => {
     hub.posted = refusal(503, { reason: "unavailable" });
     expect(await app.unregister()).toBe(false);
     expect(app.state.get().kind).toBe("ready");
+    expect(hub.visits).toEqual([]);
     expect(boxSocket.closedByPage).toBe(false);
   });
 });

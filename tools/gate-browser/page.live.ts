@@ -266,13 +266,13 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("接続中");
   });
 
-  await step("登録を外すと登録の画面に戻り、ほかのタブの端末もすぐに消える", async () => {
+  await step("登録を外すと Access からもログアウトし、ほかのタブの端末もすぐに消える", async () => {
     const other = page;
     await useTerminal(viewport, "secret");
     page = await open(context, viewport);
     await page.goto(HUB);
     await button("このブラウザの登録を外す").click();
-    await shown("このブラウザの登録を外しますか。");
+    await shown("Access からもログアウトしますか。");
     await shoot(`${name}-7-unregister`);
     const heights = await page.$$eval(".unregister-ask button", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().height));
     assert.ok(heights.length === 2 && heights.every((height) => height >= 44), String(heights));
@@ -296,15 +296,24 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await button("このブラウザの登録を外す").click();
     await button("外す").click();
     const startedAt = performance.now();
-    await shown("このブラウザを登録する");
+    await shown("logged out");
     assert.deepEqual(await registrationCookies(context), []);
     await shown("このブラウザを登録する", other, 3_000);
     const elapsed = Math.round(performance.now() - startedAt);
     for (const tab of [other, page]) await expectNoTerminals(tab);
     await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
-    await other.bringToFront();
+    // 次の人は、登録の画面にも着けない。
+    await page.goto(HUB);
+    assert.equal(new URL(page.url()).hostname, access.teamDomain);
+    await page.close();
     page = other;
+    await page.bringToFront();
     await shoot(`${name}-8-other-tab`);
+    await enter("123456");
+    await shown("ログインが必要です。");
+    await button("ログインする").click();
+    await signIn();
+    await shown("このブラウザを登録する");
     return `ほかのタブは ${elapsed} ms で移った`;
   });
 

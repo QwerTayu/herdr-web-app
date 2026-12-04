@@ -90,6 +90,17 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel) === "ls");
   });
 
+  test("登録のない手元のサーバーで「登録を外す」を押しても、外せなかったと出るだけで、端末を使い続けられる", async () => {
+    await openPage(DEVICES.desktop);
+    await page.locator(".unregister").click();
+    await page.locator('::-p-aria([name="外す"][role="button"])').click();
+    await page.waitForFunction('document.body.innerText.includes("外せたかどうかわかりません")');
+    expect(page.url()).toBe(bridge.url);
+    const channel = await choose("t1");
+    await page.keyboard.type("ls");
+    await until(() => line.typed(channel) === "ls");
+  });
+
   test("端末を選ぶまで、Tab で見えない端末に入らない", async () => {
     await openPage(DEVICES.desktop);
     await page.waitForSelector('[data-address="t2"]');

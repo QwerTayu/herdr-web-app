@@ -56,6 +56,11 @@ export async function unregisterBrowser(): Promise<UnregisterReply> {
   throw new Error(`/api/unregister が ${response.status} を返した`);
 }
 
+/** Access からログアウトする。Cloudflare が、Hub の手前で答える。 */
+export function signOut(): void {
+  location.replace("/cdn-cgi/access/logout");
+}
+
 /** ログインが切れると、別のドメインのログインの画面へ転送される。追いかけずに、`needsSignIn` で見分ける。 */
 function ask(path: string, options: RequestInit = {}): Promise<Response> {
   return fetch(path, { ...options, redirect: "manual", signal: AbortSignal.timeout(10_000) });

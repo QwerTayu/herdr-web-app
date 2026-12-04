@@ -93,7 +93,8 @@ export function Unregister({ app }: { app: App }) {
 }
 
 const ASK: Record<Exclude<Step, "closed">, string> = {
-  asking: "このブラウザの登録を外しますか。また使うときは、1Password の番号が要ります。",
+  asking:
+    "このブラウザの登録を外し、Access からもログアウトしますか。また使うときは、ログインと 1Password の番号が要ります。ほかの端末でも、ログインし直しになることがあります。",
   sending: "外しています。",
   failed: "Hub から答えがないので、外せたかどうかわかりません。もう一度外してください。",
 };

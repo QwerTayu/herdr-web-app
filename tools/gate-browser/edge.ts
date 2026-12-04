@@ -73,6 +73,11 @@ export class Edge {
       response.setHeader("content-type", "text/html");
       return void response.end('<h1>Access</h1><a id="enter" href="/enter">enter</a>');
     }
+    if (url.pathname === "/cdn-cgi/access/logout") {
+      this.signedIn = false;
+      response.setHeader("content-type", "text/html");
+      return void response.end("<h1>logged out</h1>");
+    }
     if (!this.signedIn) return void response.writeHead(302, { location: this.#loginPage }).end();
 
     const chunks: Buffer[] = [];

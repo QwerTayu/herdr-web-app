@@ -170,12 +170,14 @@ export class FakeHub {
   posted: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 204 });
   /** 届いた POST の、経路と本文。 */
   readonly posts: (readonly [path: string, body: unknown])[] = [];
+  /** ページが移った先。 */
+  readonly visits: string[] = [];
   /** 同じブラウザで開いているタブ。 */
   readonly tabs: { onmessage: ((event: { data: unknown }) => void) | null }[] = [];
 
   constructor() {
     const hub = this;
-    vi.stubGlobal("location", { href: "https://hub.example.com/" });
+    vi.stubGlobal("location", { href: "https://hub.example.com/", replace: (path: string) => hub.visits.push(path) });
     vi.stubGlobal(
       "BroadcastChannel",
       class {
