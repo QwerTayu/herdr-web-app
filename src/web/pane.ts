@@ -32,6 +32,8 @@ type Choice = {
   attaching: boolean;
   /** この時刻までの 1 度目だけ、人の操作としてつなぐ。あとは resumed で、人が操作するまで端末の大きさを変えない。 */
   actsUntil: number;
+  /** つなぎ始めてから一覧で知らされた、端末の大きさ。変わるたびに届くので、つないだ返事にある大きさより確か。 */
+  announced: Size | null;
   link: Link | null;
 };
 
@@ -110,6 +112,7 @@ export class Pane {
       },
       attaching: false,
       actsUntil: resumed ? 0 : Date.now() + ACTS_MS,
+      announced: null,
       link: null,
     };
     this.#choice = choice;
@@ -203,6 +206,7 @@ export class Pane {
 
     const resumed = Date.now() >= choice.actsUntil || document.visibilityState === "hidden";
     choice.actsUntil = 0;
+    choice.announced = null;
     choice.attaching = true;
     machine.connection
       .attach({
@@ -226,9 +230,10 @@ export class Pane {
   }
 
   #attached(choice: Choice, stream: AttachStream, told: Size, resumed: boolean): void {
-    const link: Link = { stream, told, actual: stream.terminal };
+    const link: Link = { stream, told, actual: choice.announced ?? stream.terminal };
     choice.link = link;
     this.#screen.show(stream);
+    this.#screen.resize(link.actual);
     if (!resumed && this.#focused) stream.focus(true);
     this.#settleSize(choice, link);
     // 返事と同じかたまりで終わりも届いていると、渡したその場で呼ばれるので、最後に渡す。
@@ -255,6 +260,7 @@ export class Pane {
   #receive(choice: Choice, event: TerminalEvent): void {
     const { target, link } = choice;
     const size = sizeIn(event, target.address);
+    if (size) choice.announced = size;
     if (link && size) {
       if (!sameSize(link.actual, size)) this.#screen.resize(size);
       link.actual = size;

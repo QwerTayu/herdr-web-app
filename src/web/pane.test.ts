@@ -172,6 +172,12 @@ describe("つないだ返事と同じかたまりで", () => {
     expect(pane.state.get().kind).toBe("open");
   });
 
+  test("ほかの画面が操作したと届いたら、その大きさで写し、そう伝える", async () => {
+    await openWith((socket) => socket.event("size", "t1", SOMEONE_ELSES));
+    expect(created.at(-1)).toMatchObject(SOMEONE_ELSES);
+    expect(pane.state.get()).toMatchObject({ kind: "open", fitted: false });
+  });
+
   test("接続が切れたら、同じ端末につなぎ直す", async () => {
     await openWith((socket) => socket.drop());
     expect(pane.state.get().kind).toBe("reconnecting");
