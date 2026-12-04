@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Machine } from "./machine.ts";
+import { findTerminal, sourceOf, unplacedTerminals } from "./overview.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 
 const SECOND = 1_000;
@@ -77,6 +78,18 @@ describe("読む", () => {
       core: { id: "core-box" },
       machines: [{ name: "rohan", core: { id: "c2", name: "edoras" } }],
     });
+  });
+
+  test("端末がどのタブにあるかを、そのまま調べられる", async () => {
+    hub.terminals = [terminal("t1"), terminal("t2")];
+    const root = { id: "p", type: "block", content: { terminal: "t1" } };
+    hub.layout.write({ spaces: [{ id: "s", name: "web", folder: "", tabs: [{ id: "t", name: "server", root }] }] });
+    await start();
+    const sources = [sourceOf(machine)];
+    expect(findTerminal(sources, { machine: "box", address: "t1" })?.tabs).toMatchObject([
+      { machine: "box", space: { name: "web" }, tab: { name: "server" } },
+    ]);
+    expect(unplacedTerminals(sources).map(({ routes }) => routes)).toEqual([[{ machine: "box", address: "t2" }]]);
   });
 
   test("並びが変わると、読み直す", async () => {
