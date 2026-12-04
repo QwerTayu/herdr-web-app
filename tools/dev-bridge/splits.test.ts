@@ -503,6 +503,18 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect(await typed("t1")).toBe("one");
     });
 
+    test("縦向きでは、ソフトキーボードが出て低くなっても、見出しと 2 つの段を、重ねずに縦に並べる", async () => {
+      await openSplit({ ...DEVICES.iphone, width: 390, height: 844 });
+      const boxes = () => Promise.all([".top .bar", ".top .tabs:not(.terminals)", ".terminals", ".stage"].map(rectOf));
+      const before = await boxes();
+      // シミュレーターの Safari で測った低さ。
+      await page.evaluate("showKeyboard(411, 0)");
+      const during = await boxes();
+      expect(during.slice(0, 3)).toEqual(before.slice(0, 3));
+      expect(during.map(({ width }) => width)).toEqual([390, 390, 390, 390]);
+      expect(during[3]?.height).toBeGreaterThan(200);
+    });
+
     test("Spaces と Agents を段で替える。どのタブにもない端末も、Spaces の下から開ける", async () => {
       await openPage(DEVICES.iphone);
       await page.waitForSelector('[data-space="web"]');

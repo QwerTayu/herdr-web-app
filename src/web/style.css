@@ -1087,7 +1087,7 @@ small {
 }
 
 /* 横向きの iPhone。見出しと 2 つの段を 1 行に並べて、端末の行を残す。 */
-@container workspace (max-height: 480px) {
+@container workspace (max-height: 480px) and (min-width: 560px) {
   [data-wide="false"] .top {
     display: flex;
     background: var(--panel);
