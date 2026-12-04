@@ -68,8 +68,9 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
   const listen = <Type extends keyof HTMLElementEventMap>(type: Type, listener: (event: HTMLElementEventMap[Type]) => void) =>
     element.addEventListener(type, listener, { capture: true });
   listen("compositionstart", () => start(true));
-  listen("beforeinput", () => {
-    if (!edit?.composing) start(false);
+  listen("beforeinput", (event) => {
+    // 変換中に xterm が入力欄を書き換えると、Chrome は、compositionend を起こさずに変換をやめる。
+    if (!edit?.composing || !event.isComposing) start(false);
   });
   listen("input", (event) => {
     // xterm に見せると、xterm も送る。

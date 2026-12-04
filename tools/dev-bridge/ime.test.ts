@@ -327,6 +327,19 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
           await commit("を");
           expect(await typedSoFar()).toBe("進捗を");
         });
+
+        // xterm が入力欄を書き換えると、Chrome は、compositionend を起こさずに変換をやめる。IME が持っている文字は、あとで入る。
+        test("変換中に選んでも、決めた文字と、続けて打つ文字が届く", async () => {
+          await show("word");
+          await compose("あい");
+          await select();
+          await selected("word");
+          await commit("あい");
+          await commit("、");
+          await compose("う");
+          await commit("う");
+          expect(await typedSoFar()).toBe("あい、う");
+        });
       });
 
       test.each(["", "abc"])("Cmd+A ですべて選んでから、「%s」と打って変換する", async (letters) => {
