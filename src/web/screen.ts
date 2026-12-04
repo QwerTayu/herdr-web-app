@@ -2,6 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
+import { filesIn, type Picked } from "./prepare.ts";
 import "./screen.css";
 
 export type Size = { readonly cols: number; readonly rows: number };
@@ -13,6 +14,7 @@ export interface ScreenInput {
   /** テキストではないバイト列を送る（古い形のマウスの報告）。 */
   typedBytes(bytes: Uint8Array): void;
   pasted(text: string): void;
+  pastedFiles(files: readonly Picked[]): void;
   focused(focused: boolean): void;
   /** 今の表示の大きさに入る文字数が変わった。隠れていて測れなければ null。 */
   fitted(size: Size | null): void;
@@ -166,7 +168,12 @@ export class Screen {
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      this.#input.pasted(event.clipboardData?.getData("text/plain") ?? "");
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      const files = event.clipboardData ? filesIn(event.clipboardData) : [];
+      // 表計算などは、文字と、それを写した絵を一緒に入れる。Finder は、ファイルと一緒に、その名前を文字として入れる。
+      const names = files.map(({ file }) => file.name).join("\n");
+      if (files.length > 0 && ["", names].includes(text.replace(/\r\n?/g, "\n"))) this.#input.pastedFiles(files);
+      else this.#input.pasted(text);
     };
     element.addEventListener("paste", paste, { capture: true });
     // Mac・iPad・iPhone では、コピーと貼り付けは Cmd で、Ctrl は端末のもの。

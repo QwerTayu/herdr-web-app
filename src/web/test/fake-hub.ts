@@ -39,10 +39,9 @@ export class FakeFiles {
   readonly landed: { readonly terminal: string; readonly name: string; readonly path: string; readonly bytes: Uint8Array }[] = [];
   /** 届いたバイト数。途中までのものも数える。 */
   received = 0;
-  /** core が、ファイルを分けて受け取れる。 */
-  inPieces = true;
-  /** true の間、届いたかたまりに答えない。 */
+  /** true の間は、届いたかたまりに答えない。`release` で、まとめて答える。 */
   holding = false;
+  #held: (() => void)[] = [];
   /** 断るわけ。 */
   refuse: { readonly kind: string; readonly message: string } | null = null;
   readonly #unfinished = new Map<string, { readonly terminal: string; readonly name: string; bytes: Uint8Array }>();
@@ -51,14 +50,29 @@ export class FakeFiles {
     return this.#unfinished.size;
   }
 
-  /** 本物の core と同じに答える。答えないなら null。 */
-  answer(method: string, params: { [key: string]: any }): object | null {
-    if (this.refuse) return { error: { code: -32000, message: this.refuse.message, data: { kind: this.refuse.kind, hint: "" } } };
+  release(): void {
+    const held = this.#held;
+    this.#held = [];
+    this.holding = false;
+    for (const answer of held) answer();
+  }
+
+  receive(method: string, params: object, reply: (body: object) => void): void {
+    const refused = this.refuse && { error: { code: -32000, message: this.refuse.message, data: { kind: this.refuse.kind, hint: "" } } };
+    const body = refused ?? this.#answer(method, params);
+    if (this.holding && /put(_chunk)?$/.test(method)) this.#held.push(() => reply(body));
+    else reply(body);
+  }
+
+  /** 本物の core と同じに答える。 */
+  #answer(method: string, params: { [key: string]: any }): object {
     const put = this.#unfinished.get(params.transfer);
     switch (method) {
-      case "terminal.put":
-        this.received += params.data.length;
-        return this.holding ? null : this.#land(params.terminal, params.name, Uint8Array.from(atob(params.data), (char) => char.charCodeAt(0)));
+      case "terminal.put": {
+        const bytes = Uint8Array.from(atob(params.data), (char) => char.charCodeAt(0));
+        this.received += bytes.length;
+        return this.#land(params.terminal, params.name, bytes);
+      }
       case "terminal.put_begin":
         this.#unfinished.set(params.transfer, { terminal: params.terminal, name: params.name, bytes: new Uint8Array() });
         return { result: { transfer: params.transfer } };
@@ -70,7 +84,7 @@ export class FakeFiles {
         bytes.set(put.bytes);
         bytes.set(piece, put.bytes.length);
         put.bytes = bytes;
-        return this.holding ? null : { result: { bytes: bytes.length } };
+        return { result: { bytes: bytes.length } };
       }
       case "terminal.put_finish":
         if (!put) throw new Error("始めていないファイルを終わらせた");
@@ -80,7 +94,7 @@ export class FakeFiles {
         this.#unfinished.delete(params.transfer);
         return { result: {} };
     }
-    return null;
+    throw new Error(method);
   }
 
   #land(terminal: string, name: string, bytes: Uint8Array): object {
@@ -142,7 +156,7 @@ export class FakeSocket extends EventTarget {
     if (!this.#framed) {
       this.#framed = true;
       const hello = JSON.parse(decode(bytes));
-      const features = ["automatic_input", ...(this.#hub.files.inPieces ? ["put_chunks"] : [])];
+      const features = ["automatic_input", "put_chunks"];
       const result = { generation: 1, version: "0", core: { id: "c", name: "box" }, framed: true, features };
       const reply = this.#hub.refuseHello
         ? { jsonrpc: "2.0", id: hello.id, error: { code: -32000, message: "no", data: { kind: this.#hub.refuseHello } } }
@@ -190,10 +204,7 @@ export class FakeSocket extends EventTarget {
     const reply = (body: object) =>
       this.#frame({ channel: 0, kind: "data", data: encode(JSON.stringify({ jsonrpc: "2.0", id: request.id, ...body })) });
     if (request.method === "server.status") reply({ result: {} });
-    if (request.method.startsWith("terminal.put")) {
-      const answer = this.#hub.files.answer(request.method, request.params);
-      if (answer) reply(answer);
-    }
+    if (request.method.startsWith("terminal.put")) this.#hub.files.receive(request.method, request.params, reply);
     if (request.method === "events.subscribe") {
       reply({ result: { channel: 1, seq: this.#seq, terminals: this.#hub.terminals } });
     }

@@ -9,6 +9,7 @@ import {
 import { controlCharacter, encodeKey, encodePaste, type NamedKey } from "./keys.ts";
 import { type Machine, retryDelay } from "./machine.ts";
 import { DISPLAY, HISTORY_LINES, Screen, type ScreenInput, type Size } from "./screen.ts";
+import { FileSender } from "./sending.ts";
 import { type Readable, Store } from "./store.ts";
 
 /** 人が選んだ端末。 */
@@ -70,6 +71,8 @@ export class Pane {
   readonly #state = new Store<PaneState>({ kind: "empty" });
   readonly #ctrl = new Store(false);
   readonly #screen: Screen;
+  /** 開いている端末に、ファイルを送る。 */
+  readonly files = new FileSender(this);
   #choice: Choice | null = null;
   #fit: Size | null = null;
   #focused = false;
@@ -79,6 +82,7 @@ export class Pane {
       typed: (text) => this.type(text),
       typedBytes: (bytes) => this.#act((stream) => stream.write(bytes)),
       pasted: (text) => this.paste(text),
+      pastedFiles: (files) => this.files.send(files, this.target),
       focused: (focused) => this.#setFocused(focused),
       fitted: (size) => this.#setFit(size),
     });

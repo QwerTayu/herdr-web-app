@@ -41,6 +41,7 @@ function show() {
     typed: (text) => typed.push(text),
     typedBytes() {},
     pasted() {},
+    pastedFiles() {},
     focused() {},
     fitted() {},
   });
