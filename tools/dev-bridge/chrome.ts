@@ -1,4 +1,4 @@
-import type { Viewport } from "puppeteer-core";
+import type { Page, Viewport } from "puppeteer-core";
 
 /** 確かめに使う Chrome。いつも使い捨てのプロファイルで動かす。 */
 export const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -26,3 +26,11 @@ export const FAKE_KEYBOARD = `(() => {
     fake.dispatchEvent(new Event("resize"));
   };
 })()`;
+
+/** Finder などから引いてきたファイルを、`selector` の真ん中に落とす。 */
+export async function dropFiles(page: Page, selector: string, ...files: string[]): Promise<void> {
+  const { x, y, width, height } = await page.$eval(selector, (node) => node.getBoundingClientRect().toJSON());
+  const cdp = await page.createCDPSession();
+  const at = { x: x + width / 2, y: y + height / 2, data: { items: [], files, dragOperationsMask: 1 } };
+  for (const type of ["dragEnter", "dragOver", "drop"] as const) await cdp.send("Input.dispatchDragEvent", { type, ...at });
+}

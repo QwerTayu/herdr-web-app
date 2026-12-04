@@ -5,12 +5,28 @@ import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
 import { ArrowPad } from "./ArrowPad.tsx";
 import { takeEdgeTouch } from "./edge-touch.ts";
+import { useFilePicker } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { WriteField } from "./WriteField.tsx";
 
-/** ソフトキーボードにないキーと、長い文を書く入力欄。端末ごとに作り直す。 */
+/** ソフトキーボードにないキーと、長い文を書く入力欄と、ファイルを選ぶところ。 */
 export function KeyBar({ pane }: { pane: Pane }) {
+  const state = useStore(pane.state);
+  const terminal = state.kind === "empty" ? null : `${state.target.machine.name}/${state.target.address}`;
+  const files = useFilePicker(pane);
+  return (
+    <>
+      <TerminalKeys key={terminal} pane={pane} pickFiles={files.open} />
+      {files.field}
+    </>
+  );
+}
+
+type TerminalKeysProps = { readonly pane: Pane; readonly pickFiles: (button: Element) => void };
+
+/** 端末ごとに作り直す。 */
+function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
   const { keys, drafts } = pane;
   const { ctrl, alt } = useStore(keys.modifiers);
   const offline = useStore(pane.state).kind !== "open";
@@ -89,10 +105,10 @@ export function KeyBar({ pane }: { pane: Pane }) {
               <Key label="矢印" face={<Icon name="arrows" />} aria-expanded={arrows} press={() => setArrows(!arrows)} />
             </div>
             <div class="page">
-              <Key label="Alt" disabled={offline} aria-pressed={alt} press={() => keys.toggle("alt")} />
               <Key label="貼り付け" face="貼付" disabled={offline} press={paste} />
+              <Key label="ファイル" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
+              <Key label="Alt" disabled={offline} aria-pressed={alt} press={() => keys.toggle("alt")} />
               <Key label="Ctrl+D" face="^D" disabled={offline} press={() => keys.pressControl("d")} />
-              <Key label="Ctrl+R" face="^R" disabled={offline} press={() => keys.pressControl("r")} />
               <Key label="PageUp" face="PgUp" disabled={offline} press={() => keys.press("pageUp")} />
               <Key label="PageDown" face="PgDn" disabled={offline} press={() => keys.press("pageDown")} />
             </div>
@@ -125,7 +141,7 @@ type KeyProps = {
   readonly label: string;
   /** ボタンに見えるもの。なければ名前と同じ。 */
   readonly face?: ComponentChildren;
-  readonly press: () => void;
+  readonly press: (button: Element) => void;
   readonly disabled?: boolean;
   readonly "aria-pressed"?: boolean;
   readonly "aria-expanded"?: boolean;
@@ -133,7 +149,7 @@ type KeyProps = {
 
 function Key({ label, face = label, press, ...state }: KeyProps) {
   return (
-    <button type="button" tabIndex={-1} aria-label={label} onClick={press} {...state}>
+    <button type="button" tabIndex={-1} aria-label={label} onClick={({ currentTarget }) => press(currentTarget)} {...state}>
       {face}
     </button>
   );

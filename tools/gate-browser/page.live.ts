@@ -10,6 +10,7 @@ import puppeteer, { type Browser, type BrowserContext, type Page, type ResponseF
 import { Authenticator, FakeAccess } from "../../src/hub/testing/access.ts";
 import { startHub } from "../../src/hub/testing/local-hub.ts";
 import { Line, makeKey, startSshd } from "../../src/hub/testing/local-ssh.ts";
+import { dropFiles } from "../dev-bridge/chrome.ts";
 import { makePng, noise } from "../dev-bridge/sample-files.ts";
 import { Edge, EVIL, HUB } from "./edge.ts";
 
@@ -265,15 +266,19 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     assert.doesNotMatch(await page.evaluate("document.cookie").then(String), /registration/);
   });
 
-  await step("選んだ画像と 8 MB ちょうどのファイルが、Worker と sshd を通って元のまま届く。重い画像も縮めて送れる", async () => {
+  await step(`${viewport.hasTouch ? "選んだ" : "落とした"}画像と 8 MB ちょうどのファイルが、Worker と sshd を通って元のまま届く。重い画像も縮めて送れる`, async () => {
     const files = { "shot.png": makePng(60, 40, noise), "big.bin": randomBytes(8 * 1024 * 1024), "heavy.png": makePng(2400, 900, noise) };
     const paths = Object.entries(files).map(([name, bytes]) => {
       writeFileSync(join(dir, name), bytes);
       return join(dir, name);
     });
     const startedAt = performance.now();
-    const [chooser] = await Promise.all([page.waitForFileChooser(), button("ファイル").click()]);
-    await chooser.accept(paths);
+    if (viewport.hasTouch) {
+      const [chooser] = await Promise.all([page.waitForFileChooser(), button("ファイル").click()]);
+      await chooser.accept(paths);
+    } else {
+      await dropFiles(page, ".xterm-screen", ...paths);
+    }
     const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
     const screen = () => page.$$eval(".xterm-rows > div", (rows: any[]) => rows.map((row) => row.textContent.trimEnd()).join(""));
     const all = await until("3 つとも貼り付く", screen, (text) => /image-\d{8}-\d{6}\.jpg/.test(text), 60_000);

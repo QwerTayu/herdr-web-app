@@ -5,7 +5,7 @@ import type { Pane, Target } from "../pane.ts";
 import { filesIn } from "../prepare.ts";
 import { useStore } from "../store.ts";
 import { nameOf, statusOf } from "../terminals.ts";
-import { FileButton, SendingNotice, sendFiles } from "./Files.tsx";
+import { SendingNotice, sendFiles } from "./Files.tsx";
 import { focusesTerminal } from "./focus.ts";
 import { KeyBar } from "./KeyBar.tsx";
 import { endLabel, PaneNotice } from "./messages.tsx";
@@ -93,7 +93,6 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
               onBack={() => app.backToList()}
             />
           )}
-          {target && <FileButton pane={pane} />}
         </header>
         <div class="stage">
           <ScreenArea pane={pane} />
@@ -103,7 +102,7 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
             <SendingNotice pane={pane} />
           </div>
         </div>
-        <KeyBar key={target && `${target.machine.name}/${target.address}`} pane={pane} />
+        <KeyBar pane={pane} />
       </main>
     </div>
   );

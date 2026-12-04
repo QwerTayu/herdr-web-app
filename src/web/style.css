@@ -207,7 +207,7 @@ h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 44px のボタンと下の線の高さ。ボタンのない間も同じにしないと、端末を選んだときに、端末の大きさが 2 度変わる。 */
+  /* 「一覧」の 44px と、下の線の高さ。何も選んでいない間も同じにしないと、選んだときに、端末の大きさが 2 度変わる。 */
   min-height: calc(45px + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) calc(12px + var(--right)) 0 calc(12px + var(--left));
   background: var(--panel);
@@ -227,25 +227,6 @@ h2 {
   min-height: 44px;
   padding-right: 6px;
   color: var(--accent);
-}
-
-.file {
-  position: relative;
-  flex: none;
-  margin-right: -12px;
-}
-
-.file button {
-  min-height: 44px;
-  padding: 0 12px;
-  color: var(--accent);
-}
-
-.file input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .filter {
@@ -563,7 +544,6 @@ h2 {
 }
 
 /* 押せないボタンは mousedown を出さない。下の帯で受けて keepFocus が働くようにし、ソフトキーボードを閉じない。 */
-.file button:disabled,
 .keys button:disabled,
 .write button:disabled {
   opacity: 0.4;
@@ -684,6 +664,15 @@ h2 {
 
 .fixed button:first-child {
   color: var(--accent);
+}
+
+/* 押したボタンに重ねる。 */
+.picker {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pad {

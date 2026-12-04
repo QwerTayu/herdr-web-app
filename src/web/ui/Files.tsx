@@ -1,3 +1,4 @@
+import type { VNode } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
 import type { Pane, Target } from "../pane.ts";
 import type { Picked } from "../prepare.ts";
@@ -11,27 +12,33 @@ export function sendFiles(pane: Pane, files: readonly Picked[], target: Target |
   if (focusesTerminal()) pane.focus();
 }
 
-/** 選ぶ画面を開いている間に切れても、選んだものを受け取れるように、押せない間も置いたままにする。 */
-export function FileButton({ pane }: { pane: Pane }) {
-  const connected = useStore(pane.state).kind === "open";
+/**
+ * ファイルを選ぶ画面。`open` は、人が `button` を押したその場で呼ぶ。
+ * `field` は、選んでいる間に切れても、帯をめくっても、端末が替わっても、選んだものを受け取れるように、置いたままにする。
+ */
+export function useFilePicker(pane: Pane): { readonly field: VNode; open(button: Element): void } {
   const input = useRef<HTMLInputElement>(null);
   /** 選び始めたときに開いていた端末。 */
   const target = useRef<Target | null>(null);
-  return (
-    <span class="file" onMouseDown={keepFocus}>
-      <button
-        type="button"
-        disabled={!connected}
-        onClick={() => {
-          target.current = pane.target;
-          input.current?.click();
-        }}
-      >
-        ファイル
-      </button>
-      {/* iPhone と iPad は、ここを起点にメニューを出す。種類を絞らないので、写真・カメラ・ファイルのどれからも選べる。 */}
+  return {
+    open(button) {
+      const field = input.current;
+      if (!field) return;
+      target.current = pane.target;
+      // iPhone と iPad は、この欄のあるところを起点に、メニューを出す。
+      const at = button.getBoundingClientRect();
+      const frame = field.offsetParent?.getBoundingClientRect();
+      field.style.left = `${at.left - (frame?.left ?? 0)}px`;
+      field.style.top = `${at.top - (frame?.top ?? 0)}px`;
+      field.style.width = `${at.width}px`;
+      field.style.height = `${at.height}px`;
+      field.click();
+    },
+    // 種類を絞らないので、iPhone と iPad では、写真・カメラ・ファイルのどれからも選べる。
+    field: (
       <input
         ref={input}
+        class="picker"
         type="file"
         multiple
         tabIndex={-1}
@@ -43,8 +50,8 @@ export function FileButton({ pane }: { pane: Pane }) {
           sendFiles(pane, files, target.current);
         }}
       />
-    </span>
-  );
+    ),
+  };
 }
 
 /** 送っているところと、送れなかったもの。ボタンを押しても、端末に続けて打てる。 */

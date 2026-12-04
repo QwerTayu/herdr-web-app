@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
 import { builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
+import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
 import { asleep, type Connect, coreIsRunning } from "./machines.ts";
 import { makePng, noise, PDF } from "./sample-files.ts";
 import { guarded, listTerminals, TestTerminal } from "./test-terminal.ts";
@@ -276,7 +276,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     });
   }
 
-  await step("選んだファイルが、元のまま端末のそばに届き、貼り付いたパスをシェルが 1 つずつの引数として読む", async () => {
+  await step(`${touch ? "選んだ" : "落とした"}ファイルが、元のまま端末のそばに届き、貼り付いたパスをシェルが 1 つずつの引数として読む`, async () => {
     const files = { "IMG 0001.PNG": makePng(60, 40, noise), "発表 $(touch pwned).pdf": PDF, "日本語.bin": randomBytes(700_000) };
     const paths = Object.entries(files).map(([name, bytes]) => {
       writeFileSync(join(cwd, name), bytes);
@@ -284,8 +284,12 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     });
     await run("clear");
     await page.keyboard.type("shasum -a 256 ");
-    const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator(".file button").click()]);
-    await chooser.accept(paths);
+    if (touch) {
+      const [chooser] = await Promise.all([page.waitForFileChooser(), button("ファイル").click()]);
+      await chooser.accept(paths);
+    } else {
+      await dropFiles(page, ".xterm-screen", ...paths);
+    }
     const joined = async () => (await screenText()).replaceAll("\n", "");
     await until("3 つとも貼り付く", joined, (text) => /file-\d{8}-\d{6}(-\d+)?\.bin/.test(text));
     await page.keyboard.press("Enter");
