@@ -143,8 +143,19 @@ export class Screen {
     this.#xterm.open(container);
     const { element, textarea } = this.#xterm;
     if (!element || !textarea) throw new Error("xterm が画面を作れない");
-    textarea.addEventListener("focus", () => this.#input.focused(true));
-    textarea.addEventListener("blur", () => this.#input.focused(false));
+    let focused = false;
+    const setFocused = (value: boolean) => {
+      focused = value;
+      this.#input.focused(value);
+    };
+    textarea.addEventListener("focus", () => setFocused(true));
+    textarea.addEventListener("blur", () => setFocused(false));
+    // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
+    const pass = (event: MouseEvent) => {
+      const reported = this.#xterm.modes.mouseTrackingMode === "any";
+      if (reported && !focused && event.buttons === 0) event.stopPropagation();
+    };
+    element.addEventListener("mousemove", pass, { capture: true });
     // xterm に任せると、貼り付けた中の ESC を落とさずに送る。
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();

@@ -85,4 +85,24 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await page.keyboard.type("ls");
     await until(() => line.typed(channel) === "ls");
   });
+
+  test.each([
+    { encoding: "SGR", mode: "\x1b[?1003h\x1b[?1006h", click: "\x1b[<0;", move: "\x1b[<35;" },
+    { encoding: "古い形", mode: "\x1b[?1003h", click: "\x1b[M ", move: "\x1b[MC" },
+  ])("フォーカスのない端末の上をマウスが通っても、動きを報告しない（$encoding）", async ({ mode, click, move }) => {
+    await openPage(DEVICES.desktop);
+    const channel = await choose("t1");
+    await page.evaluate("document.activeElement.blur()");
+    line.data(channel, `${mode}ready`);
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    await page.mouse.move(500, 200);
+    await page.mouse.move(700, 300, { steps: 5 });
+    // 届いた順に並ぶので、最初が押した報告なら、その前の動きは届いていない。
+    await page.mouse.click(700, 300);
+    const first = await until(() => line.typed(channel));
+    expect(first.slice(0, click.length)).toBe(click);
+
+    await page.mouse.move(600, 250);
+    await until(() => line.typed(channel).includes(move));
+  });
 });
