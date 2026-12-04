@@ -239,6 +239,73 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect({ screen: await rectOf(`${slotOf("server")} .screen`), attaches: line.attaches.length, acts: acts("t3") }).toEqual(before);
     });
 
+    describe("どの端末に送るものだったかを、見出しと同じ名前で出す", () => {
+      const recipients = (within = ".stage") => page.$$eval(`${within} .sending .to`, (nodes) => nodes.map((node) => (node as unknown as { innerText: string }).innerText.replace(/\s+/g, " ")));
+      /** 開いているタブの端末のそれぞれで、空のファイルを貼り付けて、ほかのタブに移る。 */
+      async function failOnEachThenLeave(titles: readonly string[]): Promise<void> {
+        await openSplit(DEVICES.desktop);
+        for (const [i] of titles.entries()) {
+          await page.waitForFunction(`document.querySelectorAll(".slot .xterm-screen")[${i}]?.textContent.includes("$")`);
+          await (await page.$$(".slot .xterm-screen"))[i]?.click();
+          await pasteEmpty(`${i + 1}.txt`);
+        }
+        await until(async () => (await page.$$(".stage .sending .actions")).length === titles.length);
+        expect(await recipients()).toEqual([]);
+        await page.locator(".tab:nth-child(2)").click();
+        await until(async () => (await recipients()).length === titles.length);
+      }
+
+      test("題が変われば合わせる。終わって一覧から消えても、最後の名前のまま", async () => {
+        await failOnEachThenLeave(["直す", "test", "server"]);
+        expect(await recipients()).toEqual(["送り先: 直す ~/code/app", "送り先: test ~", "送り先: server ~"]);
+        line.event("title", "t1", { title: "直した" });
+        await until(async () => (await recipients())[0] === "送り先: 直した ~/code/app");
+
+        // 見えている端末が、アプリで閉じられた。
+        await pasteEmpty("4.txt");
+        await page.waitForFunction('document.querySelector(".stage").textContent.includes("「4.txt」")');
+        line.event("title", "t4", { title: "書いた" });
+        await page.waitForSelector(slotOf("書いた"));
+        line.event("finished", "t4", { reason: "killed", exit_code: null, signal: 15, finished_ms: 1 });
+        line.event("removed", "t4", {});
+        core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", SPLIT), tab("logs", block("t3"))] }] });
+        line.documentChanged();
+        await until(async () => (await shown()).join() === "server");
+        await until(async () => (await recipients()).includes("送り先: 書いた ~/code/app"));
+      });
+
+      test("同じ名前とフォルダの端末がほかにもあれば、番号も出す", async () => {
+        core.terminals = TERMINALS.map((each) => (each.address === "t2" ? terminal("t2", { title: "server" }) : each));
+        await failOnEachThenLeave(["直す", "server", "server"]);
+        expect(await recipients()).toEqual(["送り先: 直す ~/code/app", "送り先: server ~ t2", "送り先: server ~ t3"]);
+        // 片方が一覧から消えても、見分けられる。
+        line.event("removed", "t2", {});
+        await pause(200);
+        expect(await recipients()).toEqual(["送り先: 直す ~/code/app", "送り先: server ~ t2", "送り先: server ~ t3"]);
+      });
+
+      test.each([320, 393])("長くても、iPhone の幅（%d）に 1 行で収まり、番号は切れない", async (width) => {
+        const long = { title: "とても長い題".repeat(12), cwd: `/home/me/${"long-folder-name".repeat(5)}` };
+        core.terminals = TERMINALS.map((each) => (each.address === "t1" || each.address === "t2" ? { ...each, ...long } : each));
+        await openPage({ ...DEVICES.iphone, width });
+        await page.locator('[data-space="web"]').click();
+        await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("$")');
+        await tap(".slot .xterm-screen");
+        await pasteEmpty("1.txt");
+        await page.$eval(".terminals .tab:nth-child(3)", (button) => (button as unknown as { click(): void }).click());
+        for (const within of [".stage", ".list"]) {
+          if (within === ".list") await tap(".back");
+          const to = `${within} .sending .to`;
+          await page.waitForSelector(to, { visible: true });
+          const [line, text, id] = [await rectOf(to), await rectOf(`${within} .sending .text`), await rectOf(`${to} :last-child`)];
+          expect(line.height).toBeLessThan(30);
+          expect(id.x + id.width).toBeLessThanOrEqual(text.x + text.width + 0.5);
+          expect(await page.$eval(`${to} :last-child`, (node) => [node.textContent, node.scrollWidth <= node.clientWidth])).toEqual(["t1", true]);
+          expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(width);
+        }
+      });
+    });
+
     test("打つ先が決まっていなければ、初めの端末に出す", async () => {
       await openSplit(DEVICES.desktop);
       await untilShown("server");

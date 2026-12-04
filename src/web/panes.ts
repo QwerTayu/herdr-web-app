@@ -1,3 +1,4 @@
+import type { Terminal } from "../protocol/index.ts";
 import { Drafts } from "./drafts.ts";
 import type { Machine } from "./machine.ts";
 import { Pane, type Target } from "./pane.ts";
@@ -7,6 +8,15 @@ import { type Readable, Store } from "./store.ts";
 
 /** 端末の見分け（`Pane.key`）と、今開くならどの道か。 */
 export type Wanted = ReadonlyMap<string, Target>;
+
+/** 見えなくなった端末に、送れなかったファイル。 */
+export type Left = {
+  readonly key: string;
+  readonly files: FileSender;
+  readonly target: Target;
+  /** 見えていた間に、最後に一覧にあった姿。一覧に出たことがなければ null。 */
+  readonly terminal: Terminal | null;
+};
 
 /**
  * いま見えている端末と、打つ先。見えている端末にだけつなぎ、見えなくなったら、つなぐのをやめて画面も捨てる。
@@ -19,8 +29,10 @@ export class Panes {
   readonly #createScreen: ((input: ScreenInput) => Screen) | undefined;
   readonly #drafts = new Drafts();
   readonly #senders = new Map<string, FileSender>();
+  /** 見せたことのある端末。見えなくなってから終わっても、名前を出せるように覚えておく。 */
+  readonly #seen = new Map<string, Pick<Left, "target" | "terminal">>();
   readonly #sendingTo = new Store<ReadonlySet<Machine>>(new Set());
-  readonly #left = new Store<readonly FileSender[]>([]);
+  readonly #left = new Store<readonly Left[]>([]);
   #shown: ReadonlyMap<string, Pane> = new Map();
   #active: Pane | null = null;
 
@@ -43,13 +55,16 @@ export class Panes {
     return this.#sendingTo;
   }
 
-  /** 見えなくなった端末に、送れなかったファイル。 */
-  get left(): Readable<readonly FileSender[]> {
+  get left(): Readable<readonly Left[]> {
     return this.#left;
   }
 
   /** 見せる端末と、打つ先を決める。もう見えている端末は、道が変わっても、そのまま使い続ける。 */
   show(wanted: Wanted, active: string | null): void {
+    for (const [key, target] of wanted) {
+      const terminal = listed(target) ?? this.#seen.get(key)?.terminal ?? null;
+      this.#seen.set(key, { target, terminal });
+    }
     const before = this.#shown;
     this.#shown = new Map([...wanted].map(([key, target]) => [key, before.get(key) ?? this.#open(key, target)]));
     const next = active === null ? null : (this.#shown.get(active) ?? null);
@@ -62,11 +77,12 @@ export class Panes {
     this.#review();
   }
 
-  /** 見るのをやめて、書きかけの文も、送っていないファイルも捨てる。 */
+  /** 見るのをやめて、書きかけの文も、送っていないファイルも、端末の名前も捨てる。 */
   dispose(): void {
     this.show(new Map(), null);
     this.#drafts.clear();
     for (const sender of this.#senders.values()) sender.cancel();
+    this.#seen.clear();
   }
 
   #open(key: string, target: Target): Pane {
@@ -82,10 +98,17 @@ export class Panes {
   }
 
   #review(): void {
-    const isLeft = ([key, sender]: readonly [string, FileSender]) => !this.#shown.has(key) && sender.state.get().kind !== "idle";
-    const left = [...this.#senders].filter(isLeft).map(([, sender]) => sender);
+    const left = [...this.#senders].flatMap(([key, files]) => {
+      const seen = this.#seen.get(key);
+      return seen && !this.#shown.has(key) && files.state.get().kind !== "idle" ? [{ key, files, ...seen }] : [];
+    });
     if (left.length > 0 || this.#left.get().length > 0) this.#left.set(left);
     const sending = [...this.#shown.values()].filter(({ files }) => files.isSending);
     this.#sendingTo.set(new Set(sending.map(({ target }) => target.machine)));
   }
+}
+
+/** 一覧にある、今の姿。もう一覧になければ undefined。 */
+export function listed({ machine, address }: Target): Terminal | undefined {
+  return machine.terminals.get().find((terminal) => terminal.address === address);
 }

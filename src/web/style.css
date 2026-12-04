@@ -692,6 +692,19 @@ small {
   overflow-wrap: anywhere;
 }
 
+/* 見えなくなった端末の名前。長ければ、名前とフォルダを縮める。 */
+.sending .to {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--sub);
+}
+
+.sending .to .id {
+  flex: none;
+}
+
 .sending .lost {
   margin-top: 4px;
   white-space: pre-wrap;

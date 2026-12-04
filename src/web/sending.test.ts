@@ -280,7 +280,7 @@ describe("途中で様子が変わったら", () => {
     const before = pane;
     const other = await open("t2");
     expect([state(before), state()]).toEqual([abandoned("left"), { kind: "idle" }]);
-    expect(panes.left.get()).toEqual([before.files]);
+    expect(panes.left.get().map(({ files }) => files)).toEqual([before.files]);
     hub.files.release();
     await until(() => hub.files.unfinished === 0);
     await vi.advanceTimersByTimeAsync(MINUTE);

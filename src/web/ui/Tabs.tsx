@@ -62,7 +62,8 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
   );
 }
 
-export const nameOfViewed = ({ terminal, address }: ViewedTerminal): string => (terminal ? shortNameOf(terminal) : address);
+export const nameOfViewed = ({ terminal, address }: Pick<ViewedTerminal, "terminal" | "address">): string =>
+  terminal ? shortNameOf(terminal) : address;
 
 type TerminalRowProps = { readonly view: View; readonly workspace: Workspace; readonly go: Go };
 

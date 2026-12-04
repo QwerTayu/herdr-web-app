@@ -332,7 +332,7 @@ describe("並べた端末に送るファイル", () => {
     files.send([text("a.txt")]);
     await until(() => hub.files.received > 0);
     show(["t2"], "t2");
-    expect(panes.left.get()).toEqual([files]);
+    expect(panes.left.get()).toMatchObject([{ files, target: { address: "t1" }, terminal: { address: "t1" } }]);
     expect(files.state.get()).toMatchObject({ kind: "failed", failures: [{ name: "a.txt", why: "left" }] });
     hub.files.release();
     await vi.advanceTimersByTimeAsync(60_000);

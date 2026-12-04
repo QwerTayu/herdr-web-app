@@ -8,7 +8,7 @@ import { filesIn } from "../prepare.ts";
 import { useStore } from "../store.ts";
 import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
-import { SendingNotice, sendFiles, useNoticeKey } from "./Files.tsx";
+import { LeftNotices, sendFiles, useNoticeKey } from "./Files.tsx";
 import { goIn } from "./go.ts";
 import { KeyBar } from "./KeyBar.tsx";
 import { StatusMark } from "./Mark.tsx";
@@ -97,7 +97,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
 
   const terminalsOf = (machine: string | undefined) => sources.find(({ name }) => name === machine)?.terminals ?? [];
   const isSplit = view?.place ? placePanes(view.place.tab).length > 1 : false;
-  const leftNotices = () => left.map((files, index) => <SendingNotice key={index} files={files} back={active} />);
+  const leftNotices = () => left.length > 0 && <LeftNotices left={left} sources={sources} back={active} />;
   /** 見えなくなった端末の知らせを、自分の知らせの下に出す端末。 */
   const host = active ?? shown?.panes.values().next().value ?? null;
   return (

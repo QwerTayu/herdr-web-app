@@ -1,10 +1,14 @@
-import type { VNode } from "preact";
+import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
+import type { Source } from "../overview.ts";
 import type { Pane } from "../pane.ts";
+import { type Left, listed } from "../panes.ts";
 import type { Picked } from "../prepare.ts";
 import type { Failure, FileSender } from "../sending.ts";
 import { useStore } from "../store.ts";
+import { folderOf } from "../terminals.ts";
 import { focusesTerminal, keepFocus } from "./focus.ts";
+import { nameOfViewed } from "./Tabs.tsx";
 
 /** その端末に、ファイルを送る。送ったあとは、続けて打てるようにする。 */
 export function sendFiles(pane: Pane, files: readonly Picked[]): void {
@@ -74,14 +78,50 @@ export function useNoticeKey(active: Pane | null): void {
   }, [active]);
 }
 
+type LeftProps = { readonly left: readonly Left[]; readonly sources: readonly Source[]; readonly back: Pane | null };
+
+/**
+ * 見えなくなった端末の知らせ。どの端末に送るものだったかを、見出しと同じ名前とフォルダで出す。
+ * 同じ名前とフォルダの端末がほかにもあれば、番号も出す。
+ */
+export function LeftNotices({ left, sources, back }: LeftProps) {
+  const call = (machine: string, address: string, terminal: Left["terminal"]) => ({
+    id: sources.length > 1 ? `${machine}/${address}` : address,
+    name: nameOfViewed({ address, terminal }),
+    folder: terminal && folderOf(terminal),
+  });
+  const recipients = left.map(({ key, files, target, terminal }) => ({
+    key,
+    files,
+    ...call(target.machine.name, target.address, listed(target) ?? terminal),
+  }));
+  const others = sources.flatMap(({ name, terminals }) => terminals.map((terminal) => call(name, terminal.address, terminal)));
+  return (
+    <>
+      {recipients.map(({ key, files, id, name, folder }) => {
+        const isShared = [...recipients, ...others].some((other) => other.id !== id && other.name === name && other.folder === folder);
+        return (
+          <SendingNotice key={key} files={files} back={back}>
+            <p class="to">
+              送り先: <span class="name">{name}</span> <small>{folder}</small> {isShared && <small class="id">{id}</small>}
+            </p>
+          </SendingNotice>
+        );
+      })}
+    </>
+  );
+}
+
 type SendingProps = {
   readonly files: FileSender;
   /** 知らせのボタンが消えたあとに、打つ先。 */
   readonly back: Pane | null;
+  /** 送れなかったわけの前に出すもの。 */
+  readonly children?: ComponentChildren;
 };
 
 /** 端末 1 つに送っているところと、送れなかったもの。ボタンを押しても、端末に続けて打てる。 */
-export function SendingNotice({ files, back }: SendingProps) {
+export function SendingNotice({ files, back, children }: SendingProps) {
   const state = useStore(files.state);
   const notice = useRef<HTMLDivElement>(null);
   const question = useId();
@@ -128,6 +168,7 @@ export function SendingNotice({ files, back }: SendingProps) {
       {state.kind === "failed" && (
         <div class="notice">
           <div class="text">
+            {children}
             {state.sent > 0 && <p>{state.sent} つは送りました。</p>}
             {Object.entries(Object.groupBy(state.failures, explain)).map(([why, failures = []]) => (
               <p key={why}>
