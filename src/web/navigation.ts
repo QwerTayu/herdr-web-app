@@ -15,10 +15,12 @@ export function currentSelection(): Selection | null {
   return readSelection(history.state);
 }
 
-/** ページを新しく開いたときの、前に見ていたもの。再読み込みと、一覧に戻ったあとは null。 */
-export function lastSelection(): Selection | null {
-  if (history.state !== null) return null;
-  return readStored();
+/** 新しく開いたページなら、前に見ていたものを開く。読み直したページは、見ていた端末か、一覧のまま。 */
+export function resumeLast(): void {
+  if (history.state !== null) return;
+  const last = readStored();
+  if (last) goTo(last);
+  else history.replaceState(LIST, "");
 }
 
 /** 端末から端末へ移るときは履歴を増やさず、「戻る」1 回で一覧に戻れるようにする。 */

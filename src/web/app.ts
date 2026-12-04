@@ -1,6 +1,6 @@
 import { type Barred, type Browsers, fetchMachines, registerBrowser, signOut, unregisterBrowsers } from "./hub.ts";
 import { Machine, retryDelay } from "./machine.ts";
-import { currentSelection, forgetLast, forgetSelection, goTo, lastSelection } from "./navigation.ts";
+import { currentSelection, forgetLast, forgetSelection, resumeLast } from "./navigation.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
 import { Workspace } from "./workspace.ts";
@@ -202,8 +202,7 @@ export class App {
       // 隠れている間に送り終えたら、次に調べるのを待たずに切る。
       workspace.panes.sendingTo.subscribe(() => this.#rest());
       this.#state.set(ready);
-      const last = lastSelection();
-      if (last) goTo(last);
+      resumeLast();
       this.#follow(true);
     } catch {
       this.#state.set({ kind: "unreachable" });

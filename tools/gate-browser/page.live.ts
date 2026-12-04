@@ -132,8 +132,15 @@ async function expectNoTerminals(on = page): Promise<void> {
   assert.doesNotMatch(await htmlOf(on), /fake|you typed/);
 }
 
+/** 新しく開いたページは、前に見ていた端末から始まる。狭い画面では、一覧に戻らないと見えない。 */
+async function showList(): Promise<void> {
+  await page.waitForSelector(".workspace");
+  if (await page.$('[data-wide="false"][data-view="terminal"]')) await button("‹ 一覧").click();
+}
+
 /** 一覧から端末を選び、1 行打つ。 */
 async function useTerminal(viewport: Viewport, text: string): Promise<void> {
+  await showList();
   await page.locator('[data-address="t1"]').click();
   if (viewport.hasTouch) await page.locator(".xterm-screen").click();
   await shown("fake>");
@@ -304,7 +311,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shoot(`${name}-6-signed-out`);
     await button("ログインする").click();
     await signIn();
-    await shown("接続中");
+    await shown("fake>");
     return `期限から ${late} ms で切れた`;
   });
 
@@ -328,7 +335,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     assert.equal(box.accepted, before);
     await evil.close();
     await page.reload();
-    await shown("接続中");
+    await shown("fake>");
   });
 
   await step("登録を外すと Access からもログアウトし、ほかのタブの端末もすぐに消える", async () => {
@@ -336,6 +343,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await useTerminal(viewport, "secret");
     page = await open(context, viewport);
     await page.goto(HUB);
+    await showList();
     await button("このブラウザの登録を外す").click();
     await shown("Access からもログアウトしますか。");
     await shoot(`${name}-7-unregister`);
