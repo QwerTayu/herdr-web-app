@@ -795,7 +795,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await openPage(DEVICES.desktop);
         const channel = await choose("t1");
         // xterm は Tab を端末に送るので、一覧の終わりから進む。
-        await page.focus(".unregister");
+        await page.focus(".unregister:last-of-type");
         await page.keyboard.press("Tab");
         expect(await page.$(`${BUTTON}:focus`)).not.toBeNull();
         const [chooser] = await Promise.all([page.waitForFileChooser(), page.keyboard.press("Enter")]);
