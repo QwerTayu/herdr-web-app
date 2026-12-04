@@ -1,7 +1,7 @@
 import { AttachChannel, type AttachOptions, type AttachStream } from "./attach.ts";
 import type { Channel } from "./channel.ts";
 import { DisconnectedError, ProtocolError } from "./errors.ts";
-import { EventChannel, type TerminalEvent } from "./events.ts";
+import { type CoreEvent, EventChannel } from "./events.ts";
 import { encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 import { parseJson, readInteger, readRecord } from "./json.ts";
 import { LineBuffer } from "./line.ts";
@@ -33,6 +33,9 @@ export interface TransportReceiver {
   receive(bytes: Uint8Array): void;
   closed(reason: string): void;
 }
+
+/** `value` の中身は確かめていない。`version` は、`doc.set` で書き換えるときに渡すもの。 */
+export type StoredDocument = { readonly value: unknown; readonly version: number };
 
 type State =
   | { readonly kind: "awaitingHello"; readonly line: LineBuffer }
@@ -150,11 +153,21 @@ export class HcConnection {
     });
   }
 
+  /** つないだ core が預かっている文書。書かれたことがなければ、`value` は null で `version` は 0。 */
+  getDocument(name: string): Promise<StoredDocument> {
+    return this.call("doc.get", { name }).then((result) => {
+      const document = readRecord(result, "doc.get");
+      return { value: document.value ?? null, version: readInteger(document.version, "doc.get.version") };
+    });
+  }
+
   /**
-   * 端末の一覧と、そのあとの変化を受け取る。`listener` には最初に snapshot が届く。
+   * 端末の一覧と、そのあとの変化、文書の変化を受け取る。`listener` には最初に snapshot が届く。
    * 接続が切れるまで続く。
+   *
+   * 何も絞らずに購読する。`docs` で文書を名指しすると、端末の変化が届かなくなり、snapshot の端末も空になる。
    */
-  subscribe(listener: (event: TerminalEvent) => void): Promise<void> {
+  subscribe(listener: (event: CoreEvent) => void): Promise<void> {
     return this.#call("events.subscribe", {}, (result) => {
       const reply = readRecord(result, "events.subscribe");
       const channel = readInteger(reply.channel, "events.subscribe.channel");

@@ -1,4 +1,4 @@
-import { HcConnection, HcError, type Terminal, type TerminalEvent } from "../protocol/index.ts";
+import { type CoreEvent, HcConnection, HcError, type Terminal, type TerminalEvent } from "../protocol/index.ts";
 import { type Barred, CLOSE, fetchMachines, Line } from "./hub.ts";
 import { type Readable, Store } from "./store.ts";
 import { applyEvent } from "./terminals.ts";
@@ -134,7 +134,10 @@ export class Machine {
       if (line !== this.#line) return connection.close();
 
       // 購読できなければ一覧が黙って古くなるので、接続ごとやり直す。
-      connection.subscribe((event) => this.#receive(event)).catch(() => connection.close());
+      const receive = (event: CoreEvent) => {
+        if (event.kind !== "document") this.#receive(event);
+      };
+      connection.subscribe(receive).catch(() => connection.close());
       this.#every(PING_MS, () => ping(connection));
       this.#timers.push(
         setTimeout(() => {

@@ -3,11 +3,11 @@ import { DisconnectedError, HcError, ProtocolError } from "./errors.ts";
 import {
   type AttachStream,
   type ChannelEnd,
+  type CoreEvent,
   encodeFrame,
   type Frame,
   FrameDecoder,
   HcConnection,
-  type TerminalEvent,
   type TransportReceiver,
 } from "./index.ts";
 
@@ -261,6 +261,36 @@ describe("call", () => {
   });
 });
 
+describe("getDocument", () => {
+  async function get(result: unknown) {
+    const { core, connection } = await openConnection();
+    const getting = connection.getDocument("herdr-app");
+    const request = core.takeRequest();
+    core.deliver(reply(request, result));
+    return { core, connection, getting, request };
+  }
+
+  test("名前で呼び、中身には手を付けずに返す", async () => {
+    const value = { spaces: [1, "x"] };
+    const { request, getting } = await get({ value, version: 4 });
+    expect(request).toMatchObject({ method: "doc.get", params: { name: "herdr-app" } });
+    expect(await getting).toEqual({ value, version: 4 });
+  });
+
+  test("書かれたことのない文書は、null になる", async () => {
+    expect(await (await get({ value: null, version: 0 })).getting).toEqual({ value: null, version: 0 });
+  });
+
+  test("読めない返事なら断るが、端末の接続はそのまま使える", async () => {
+    const { core, connection, getting } = await get({ value: 1 });
+    await expect(getting).rejects.toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(false);
+    const listing = connection.listTerminals();
+    core.deliver(reply(core.takeRequest(), { terminals: [] }));
+    expect(await listing).toEqual([]);
+  });
+});
+
 describe("listTerminals", () => {
   test("画面が使う項目だけにし、ない項目を補う", async () => {
     const { core, connection } = await openConnection();
@@ -482,7 +512,7 @@ describe("subscribe", () => {
 
   async function subscribe() {
     const { core, connection } = await openConnection();
-    const events: TerminalEvent[] = [];
+    const events: CoreEvent[] = [];
     const subscribing = connection.subscribe((event) => events.push(event));
     const request = core.takeRequest();
     return { core, connection, events, subscribing, request };
@@ -595,14 +625,42 @@ describe("subscribe", () => {
     ]);
   });
 
+  test("文書が書き換わると、名前と、どのマシンの文書かが届く。snapshot に含まれる分は飛ばす", async () => {
+    const { core, events, request } = await subscribe();
+    const doc = (seq: number, fields: object) => notification("event", { seq, type: "doc", ...fields });
+    core.deliver(
+      data(1, doc(10, { data: { name: "herdr-app", version: 1 } })),
+      reply(request, { channel: 1, seq: 10, terminals: [] }),
+      data(
+        1,
+        doc(11, { data: { name: "herdr-app", version: 2 } }) +
+          doc(12, { data: { name: "herdr-app", version: 7 }, machine: "rohan" }) +
+          notification("missed", { seq: 20, terminals: [] }) +
+          doc(20, { data: { name: "old", version: 1 } }) +
+          doc(21, { data: { name: "other", version: 1 } }),
+      ),
+    );
+    expect(events).toEqual([
+      { kind: "snapshot", terminals: [] },
+      { kind: "document", name: "herdr-app", machine: null },
+      { kind: "document", name: "herdr-app", machine: "rohan" },
+      { kind: "snapshot", terminals: [] },
+      { kind: "document", name: "other", machine: null },
+    ]);
+  });
+
+  test("文書を名指しして購読しない。端末の変化が届かなくなる", async () => {
+    const { request } = await subscribe();
+    expect(request.params).toEqual({});
+  });
+
   test("一覧に関わらないイベントと、知らないイベントは飛ばす", async () => {
     const { core, events, request } = await subscribe();
     core.deliver(
       reply(request, { channel: 1, seq: 10, terminals: [] }),
       data(
         1,
-        event(11, "turn", "t7", { turn: 2, state: "done" }) +
-          notification("event", { seq: 12, type: "doc", data: { name: "a", version: 2 } }) +
+        event(11, "keep", "t7", { keep: true }) +
           event(13, "later", "t7", 1) +
           `${JSON.stringify({ jsonrpc: "2.0", method: "later" })}\n` +
           event(14, "title", "t7", { title: "next" }),
@@ -613,7 +671,7 @@ describe("subscribe", () => {
 
   test("受け手が接続を閉じたら、同じかたまりの残りのイベントを渡さず、CREDIT も送らない", async () => {
     const { core, connection } = await openConnection();
-    const events: TerminalEvent[] = [];
+    const events: CoreEvent[] = [];
     const subscribing = connection.subscribe((event) => {
       events.push(event);
       if (event.kind === "update") connection.close();
