@@ -101,11 +101,12 @@ export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
 /**
  * Herdr アプリの Agents の一覧に出る状態。状態を伝えない端末は null で、エージェントではない。
+ * 終わった端末も null。アプリは、動いている端末の状態だけを見て、終わった端末をタブから外す（herdr-app の src/window.rs）。
  * 作業を終えたことを、まだ誰も見ていなければ「完了」、見ていれば「待機」。見た回は、アプリがラベル `herdr.seen` に書く
  * （herdr-app の docs/labels.md）。ラベルがなければ、プログラムの言葉のまま。
  */
-export function agentStatus({ status, turn, labels }: Terminal): AgentStatus | null {
-  if (!status) return null;
+export function agentStatus({ state, status, turn, labels }: Terminal): AgentStatus | null {
+  if (state !== "live" || !status) return null;
   if (status.state === "blocked" || status.state === "error") return "blocked";
   if (status.state === "working") return "working";
   const seen = labels["herdr.seen"] ?? "";

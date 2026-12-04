@@ -118,6 +118,10 @@ describe("Agents の一覧", () => {
     expect(show([box])).toEqual({ idle: ["a"] });
   });
 
+  test("作業中に終わった端末は、アプリが開いていなくてタブに残っていても、出さない", () => {
+    expect(show(together(doing("a", "idle"), doing("over", "working", { state: "finished" })))).toEqual({ idle: ["a"] });
+  });
+
   test("同じまとまりの中は、最近変わった順。時刻がわからないものは後ろ", () => {
     const sources = together(
       doing("unknown", "idle"),

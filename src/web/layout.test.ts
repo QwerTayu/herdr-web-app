@@ -141,6 +141,7 @@ describe("状態", () => {
     ["見た回が読めない", status("done", { turn: 2, seen: "x" }), "done"],
     ["知らない言葉は、待機とみなす", status("dreaming"), "idle"],
     ["状態を伝えないもの", { status: null, turn: 3 }, null],
+    ["作業中のまま終わったもの", { ...status("working"), state: "finished" }, null],
   ])("%s", (_, fields, expected) => {
     expect(agentStatus(terminal("t1", fields))).toBe(expected);
   });
@@ -151,6 +152,7 @@ describe("状態", () => {
     terminal("done", status("done")),
     terminal("blocked", status("blocked")),
     terminal("shell"),
+    terminal("over", { ...status("working"), state: "finished" }),
   ];
 
   test.each([
@@ -159,6 +161,7 @@ describe("状態", () => {
     [["shell", "working", "idle"], "working"],
     [["shell", "idle"], "idle"],
     [["shell", "gone"], null],
+    [["shell", "over"], null],
     [[], null],
   ])("タブの状態は、中の %j のうち、いちばん急ぐもの", (addresses, expected) => {
     const tab = tabOf(group("row", addresses.map((address) => shell(address))));
