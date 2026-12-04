@@ -83,9 +83,6 @@ async function run(command: string): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
-/** xterm は、決めた文字を setTimeout のあとに送る。人の打つ速さより詰めて次のキーを送ると、決めた文字が欠ける。 */
-const typingPause = () => new Promise((resolve) => setTimeout(resolve, 50));
-
 async function shoot(name: string): Promise<void> {
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`) as `${string}.png` });
 }
@@ -149,9 +146,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", windowsVirtualKeyCode: 229 });
       await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
     }
-    await typingPause();
     await cdp.send("Input.insertText", { text: "あいう" });
-    await typingPause();
     await run("-ok");
     const shown = await untilShown(/^ime-あいう-ok$/m);
     assert.equal(count(shown, "あいう"), 2, shown);
