@@ -1,0 +1,6 @@
+# 画面のファイルに Cloudflare が付けるヘッダー。Worker の答えには付かない。
+# style-src の 'unsafe-inline' は、xterm が端末の色と大きさを <style> で書き込むために要る。
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
