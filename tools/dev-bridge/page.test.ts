@@ -419,6 +419,9 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     const notice = (text: string) =>
       page.waitForFunction(`document.querySelector("${NOTICE}").innerText.includes(${JSON.stringify(text)})`);
     const pathsOf = () => core.files.landed.map(({ path }) => `${path} `).join("");
+    /** 大きすぎるなどで、このブラウザでは開けない画像にする。 */
+    const failToDecode = () => page.evaluate('Object.assign(window, { decode: createImageBitmap, createImageBitmap: () => Promise.reject(new Error("開けない")) })');
+    const decodeAgain = () => page.evaluate("Object.assign(window, { createImageBitmap: decode })");
 
     /** 届いた画像を Chrome で開き、大きさと、左上・右上・左下・右下の色を見る。 */
     async function look(bytes: Uint8Array | undefined) {
@@ -546,6 +549,44 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       });
     });
 
+    describe("撮った場所などの記録を除けない写真（Chrome での HEIC）は、送る前に聞く", () => {
+      const group = `${NOTICE} [role=group]`;
+
+      test.each([
+        ["そのまま送る", ["IMG_0001.HEIC"]],
+        ["送らない", []],
+      ])("「%s」", async (answer, names) => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await pick(save("IMG_0001.HEIC", UNREADABLE_HEIC), save("a.txt", "a"));
+        await notice("「IMG_0001.HEIC」から、撮った場所や日時の記録を除けません。送ると、記録も一緒に届きます。");
+        expect(core.files.landed.map(({ name }) => name)).toEqual(["a.txt"]);
+        await page.locator(`${group} ::-p-text(${answer})`).click();
+        await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
+        await until(() => line.typed(channel) === pathsOf());
+        expect(core.files.landed.map(({ name }) => name)).toEqual(["a.txt", ...names]);
+        if (names.length > 0) expect(Buffer.from(core.files.landed[1]?.bytes ?? [])).toEqual(UNREADABLE_HEIC);
+      });
+
+      test("キーボードだけで答えて、続けて打てる。読み上げでは、ボタンの前に問いがわかる", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        await pasteFile("IMG_0001.HEIC", UNREADABLE_HEIC);
+        // 読み上げる名前から探す。
+        await page.waitForSelector('::-p-aria([name="このブラウザでは、「IMG_0001.HEIC」から、撮った場所や日時の記録を除けません。送ると、記録も一緒に届きます。"][role="group"])');
+        await page.keyboard.type("look:");
+        await page.keyboard.press("F6");
+        expect(await page.evaluate("document.activeElement.textContent")).toBe("送らない");
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate("document.activeElement.textContent")).toBe("そのまま送る");
+        await page.keyboard.press("Enter");
+        await landed(1);
+        await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
+        await page.keyboard.type("!");
+        await until(() => line.typed(channel) === `look: ${pathsOf()}!`);
+      });
+    });
+
     test("途中で切れたら、「もう一度送る」で、送っていないものを送れる", async () => {
       await openPage(DEVICES.iphone);
       await choose("t1");
@@ -633,12 +674,35 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         const content = Buffer.from(bytes ?? []).toString("latin1");
         expect(content).not.toMatch(/Exif|SECRET-PLACE/);
         expect(photo.toString("latin1")).toMatch(/Exif.*SECRET-PLACE/s);
+
+        // 描き直せないときも、記録は届かず、向きは直る。画質は元のまま。
+        await failToDecode();
+        await pick(save("IMG_0002.JPG", photo));
+        const stripped = (await landed(2))[1];
+        expect(stripped?.name).toMatch(PHOTO);
+        await decodeAgain();
+        expect(await look(stripped?.bytes)).toEqual({ width: 40, height: 80, colors: ["red", "red", "blue", "blue"] });
+        expect(Buffer.from(stripped?.bytes ?? []).toString("latin1")).not.toContain("SECRET-PLACE");
       });
 
-      test("このブラウザで開けなければ、ほかのファイルと同じに、元の名前と中身で送る", async () => {
-        await pick(save("IMG_0001.HEIC", UNREADABLE_HEIC));
-        expect(await nameOfFirst()).toBe("IMG_0001.HEIC");
-        expect(Buffer.from(core.files.landed[0]?.bytes ?? [])).toEqual(UNREADABLE_HEIC);
+      test("描き直せない PNG も、記録だけを除いて送る", async () => {
+        const records = { tEXt: "Comment\0SECRET-PLACE" };
+        await failToDecode();
+        await pick(save("huge.png", makePng(600, 500, noise, { compressed: false, records })));
+        expect(await nameOfFirst()).toMatch(SHOT);
+        expect(Buffer.from(core.files.landed[0]?.bytes ?? [])).toEqual(makePng(600, 500, noise, { compressed: false }));
+      });
+
+      test("小さい GIF は、動きを残して、コメントを除く", async () => {
+        const start = Buffer.from("GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0", "latin1");
+        const loop = Buffer.from("!\xff\x0bNETSCAPE2.0\x03\x01\0\0\0", "latin1");
+        const comment = Buffer.from("!\xfe\x0cSECRET-PLACE\0", "latin1");
+        const frame = Buffer.from("!\xf9\x04\0\x0a\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0", "latin1");
+        await pick(save("loop.gif", Buffer.concat([start, loop, comment, frame, frame, Buffer.from(";")])));
+        expect(await nameOfFirst()).toMatch(/^image-\d{8}-\d{6}\.gif$/);
+        const bytes = core.files.landed[0]?.bytes;
+        expect(Buffer.from(bytes ?? [])).toEqual(Buffer.concat([start, loop, frame, frame, Buffer.from(";")]));
+        expect(await look(bytes)).toMatchObject({ width: 1, height: 1 });
       });
 
       test("名前ではなく中身で見分ける", async () => {

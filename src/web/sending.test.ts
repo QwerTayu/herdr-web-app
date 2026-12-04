@@ -319,6 +319,82 @@ describe("途中で様子が変わったら", () => {
   });
 });
 
+describe("撮った場所などの記録を除けない写真は", () => {
+  /** Node には、Chrome での HEIC と同じに、画像を開く仕組みがない。 */
+  const heic = (name: string) => {
+    const content = new Uint8Array(100).fill(7);
+    content.set(new TextEncoder().encode("\0\0\0\x18ftypheic"));
+    return { file: new File([content], name), isFolder: false };
+  };
+
+  /** 写真を 2 枚とほかのファイルを送り、写真のことを聞かれている。 */
+  async function asked(): Promise<Opened> {
+    const opened = await open("t1");
+    pane.files.send([heic("IMG_1.HEIC"), text("a.txt"), heic("IMG_2.HEIC")], opened.target);
+    await until(() => state().kind === "asking");
+    expect(state()).toEqual({ kind: "asking", names: ["IMG_1.HEIC", "IMG_2.HEIC"] });
+    return opened;
+  }
+
+  test("ほかを先に送ってから聞き、送ると決めたときだけ、元のまま送る", async () => {
+    const { socket, channel } = await asked();
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(landed()).toEqual(["a.txt"]);
+    pane.files.decide(true);
+    await sent();
+    expect(landed()).toEqual(["a.txt", "IMG_1.HEIC", "IMG_2.HEIC"]);
+    expect(hub.files.landed[1]?.bytes).toEqual(new Uint8Array(await heic("").file.arrayBuffer()));
+    expect(socket.typed(channel)).toBe("/state/files/t1/a.txt /state/files/t1/IMG_1.HEIC /state/files/t1/IMG_2.HEIC ");
+  });
+
+  test("送らないと決めたら、送らない", async () => {
+    await asked();
+    pane.files.decide(false);
+    expect(state()).toEqual({ kind: "idle" });
+    pane.files.decide(true);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(landed()).toEqual(["a.txt"]);
+  });
+
+  test("聞いている間に選んだものは、すぐに送る。そのあとで、また聞く", async () => {
+    const { target } = await asked();
+    pane.files.send([text("b.txt")], target);
+    await until(() => landed().includes("b.txt"));
+    await until(() => state().kind === "asking");
+    pane.files.decide(false);
+    expect(state()).toEqual({ kind: "idle" });
+  });
+
+  test("聞いている間に切れても、問いは残る。切れている間に決めても、つながったら送る", async () => {
+    const { socket } = await asked();
+    socket.drop();
+    expect(state().kind).toBe("asking");
+    pane.files.decide(true);
+    expect(state()).toEqual({ kind: "waiting", total: 3 });
+    const again = await reconnect("t1");
+    await sent();
+    expect(again.socket.typed(again.channel)).toBe("/state/files/t1/IMG_1.HEIC /state/files/t1/IMG_2.HEIC ");
+  });
+
+  test("別の端末に移ると、聞くのをやめて送らない。戻ってもう一度送るときは、また聞く", async () => {
+    await asked();
+    await open("t2");
+    const left = [
+      { name: "IMG_1.HEIC", why: "left" },
+      { name: "IMG_2.HEIC", why: "left" },
+    ];
+    expect(state()).toEqual({ kind: "failed", sent: 1, failures: left });
+    pane.files.decide(true);
+    expect(state().kind).toBe("failed");
+    await open("t1");
+    pane.files.retry();
+    await until(() => state().kind === "asking");
+    pane.files.cancel();
+    expect(state()).toEqual({ kind: "idle" });
+    expect(landed()).toEqual(["a.txt"]);
+  });
+});
+
 describe("何も届かないうちに切れたら", () => {
   test("送り始めてから、黙って切れていたとわかっても、つながったら 1 度だけ送る", async () => {
     const { target } = await open("t1");

@@ -452,8 +452,21 @@ h2 {
   flex: none;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.sending kbd {
+  font: 11px var(--sans);
+  color: var(--sub);
+}
+
+/* 指で使う端末のキーボードには、F6 がないことが多い。ボタンは指で押せる。 */
+@media (any-pointer: coarse) {
+  .sending kbd {
+    display: none;
+  }
 }
 
 .sending progress {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
 import type { Pane, Target } from "../pane.ts";
 import type { Picked } from "../prepare.ts";
 import type { Failure } from "../sending.ts";
@@ -52,6 +52,7 @@ export function SendingNotice({ pane }: { pane: Pane }) {
   const { files } = pane;
   const state = useStore(files.state);
   const notice = useRef<HTMLDivElement>(null);
+  const question = useId();
   useEffect(() => {
     // xterm は Tab も端末に送るので、ほかのキーで行き来する。
     const move = (event: KeyboardEvent) => {
@@ -89,6 +90,22 @@ export function SendingNotice({ pane }: { pane: Pane }) {
             やめる
           </button>
         </p>
+      )}
+      {state.kind === "asking" && (
+        <div class="notice" role="group" aria-labelledby={question}>
+          <p id={question}>
+            このブラウザでは、{state.names.map(quote).join("")}から、撮った場所や日時の記録を除けません。送ると、記録も一緒に届きます。
+          </p>
+          <div class="actions">
+            <kbd>F6 で選ぶ</kbd>
+            <button type="button" onClick={() => files.decide(false)}>
+              送らない
+            </button>
+            <button type="button" onClick={() => files.decide(true)}>
+              そのまま送る
+            </button>
+          </div>
+        </div>
       )}
       {state.kind === "failed" && (
         <div class="notice">
@@ -130,8 +147,10 @@ const WHY: Record<Exclude<Failure["why"], "refused">, string> = {
 const explain = (failure: Failure): string =>
   failure.why === "refused" ? `送れませんでした。${failure.message}` : WHY[failure.why];
 
+const quote = (name: string) => `「${name}」`;
+
 /** 同じわけのものが多いときは、初めの 2 つだけを名前で出す。 */
 function namesOf(failures: readonly Failure[]): string {
-  const names = failures.slice(0, 2).map(({ name }) => `「${name}」`);
+  const names = failures.slice(0, 2).map(({ name }) => quote(name));
   return names.join("") + (failures.length > 2 ? `ほか ${failures.length - 2} つ` : "");
 }

@@ -1,5 +1,6 @@
 import { MAX_PUT_BYTES } from "../protocol/index.ts";
 import { safeName, stampOf } from "./file-name.ts";
+import { withoutRecords } from "./records.ts";
 
 /** 人が選んだか、貼り付けたか、落としたもの。 */
 export type Picked = { readonly file: File; readonly isFolder: boolean };
@@ -8,7 +9,8 @@ export type Picked = { readonly file: File; readonly isFolder: boolean };
 export type Refusal = "folder" | "empty" | "tooBig" | "unreadable";
 
 export type Prepared =
-  | { readonly kind: "ready"; readonly name: string; readonly bytes: Uint8Array }
+  /** `keepsRecords` は、撮った場所などの記録がありそうなのに、このブラウザでは除けないもの。 */
+  | { readonly kind: "ready"; readonly name: string; readonly bytes: Uint8Array; readonly keepsRecords: boolean }
   | { readonly kind: "refused"; readonly why: Refusal };
 
 /** ここまでの PNG と GIF は、画質を落とさずに送る。1 Mbps の回線で 15 秒ほどかかる。 */
@@ -30,12 +32,11 @@ export async function prepare({ file, isFolder }: Picked, now: Date): Promise<Pr
   if (file.size === 0) return { kind: "refused", why: "empty" };
   try {
     const type = imageTypeOf(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
-    // HEIC などを開けないブラウザもある。開けなければ、ほかのファイルと同じに送る。
-    const image = type && (await remake(file, type).catch(() => null));
+    const image = type && (await remake(file, type));
     if ((image ?? file).size > MAX_PUT_BYTES) return { kind: "refused", why: "tooBig" };
     const bytes = new Uint8Array(await (image ?? file).arrayBuffer());
     const name = image ? `image-${stampOf(now)}${EXTENSION[image.type]}` : safeName(file.name, now);
-    return { kind: "ready", name, bytes };
+    return { kind: "ready", name, bytes, keepsRecords: type !== null && image === null };
   } catch {
     // 選んだあとで消えたか、読む権限がない。
     return { kind: "refused", why: "unreadable" };
@@ -57,19 +58,24 @@ function imageTypeOf(head: Uint8Array): ImageType | null {
   return null;
 }
 
-async function remake(file: File, type: ImageType): Promise<Blob> {
+/** 記録のない画像を作る。HEIC などを開けないブラウザでは、できずに null になることがある。 */
+async function remake(file: File, type: ImageType): Promise<Blob | null> {
+  const strip = async () => withoutRecords(type, new Uint8Array(await file.arrayBuffer()));
+  const keepsQuality = file.size <= SMALL_BYTES && (type === "png" || type === "gif");
+  return (keepsQuality ? await strip() : null) ?? (await redraw(file, type).catch(strip));
+}
+
+async function redraw(file: File, type: ImageType): Promise<Blob> {
   const bitmap = await createImageBitmap(new Blob([file], { type: `image/${type}` }));
   try {
-    if (file.size <= SMALL_BYTES && type === "png") return withoutPngRecords(new Uint8Array(await file.arrayBuffer()));
-    if (file.size <= SMALL_BYTES && type === "gif") return new Blob([file], { type: "image/gif" });
-    return await redraw(bitmap, type === "jpeg" || type === "heic");
+    return await draw(bitmap, type === "jpeg" || type === "heic");
   } finally {
     bitmap.close();
   }
 }
 
 /** 描き直すと、向きが直り、元のファイルにあった記録は残らない。元より大きくはしない。 */
-async function redraw(bitmap: ImageBitmap, isPhoto: boolean): Promise<Blob> {
+async function draw(bitmap: ImageBitmap, isPhoto: boolean): Promise<Blob> {
   const scale = Math.min(1, MAX_SIDE_PX / Math.max(bitmap.width, bitmap.height));
   const side = (length: number) => Math.max(1, Math.round(length * scale));
   const canvas = new OffscreenCanvas(side(bitmap.width), side(bitmap.height));
@@ -86,21 +92,4 @@ async function redraw(bitmap: ImageBitmap, isPhoto: boolean): Promise<Blob> {
   context.fillStyle = "white";
   context.fillRect(0, 0, canvas.width, canvas.height);
   return canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 });
-}
-
-/** 絵と色と動きに要るもの。ほかは、撮った場所・日時・使ったソフトなどの記録。 */
-const PNG_CHUNKS = /^(IHDR|PLTE|IDAT|IEND|tRNS|cHRM|gAMA|iCCP|sBIT|sRGB|cICP|pHYs|acTL|fcTL|fdAT)$/;
-
-/** PNG は [長さ u32 BE][種類 4 文字][中身][CRC] の並びなので、描き直さずに記録だけを除ける。 */
-function withoutPngRecords(png: Uint8Array<ArrayBuffer>): Blob {
-  const view = new DataView(png.buffer);
-  const kept = [png.subarray(0, 8)];
-  let type = "";
-  for (let at = 8; type !== "IEND" && at + 12 <= png.length; ) {
-    const end = at + 12 + view.getUint32(at);
-    type = String.fromCharCode(...png.subarray(at + 4, at + 8));
-    if (PNG_CHUNKS.test(type)) kept.push(png.subarray(at, end));
-    at = end;
-  }
-  return new Blob(kept, { type: "image/png" });
 }
