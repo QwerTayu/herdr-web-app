@@ -20,6 +20,12 @@ export type Ending = keyof typeof ENDINGS;
  */
 export const MAX_UNSENT_BYTES = 24 * 1024 * 1024;
 
+/**
+ * ブラウザからこの間なにも届かなければ、いなくなったとみなす。
+ * 画面は 30 秒ごとに小さな呼び出しを送り、裏に回ったタブでは、ブラウザがそれを 1 分ごとくらいまで遅らせる。
+ */
+const BROWSER_SILENCE_MS = 3 * 60_000;
+
 /** ブラウザとつながった WebSocket。 */
 export type Browser = Pick<WebSocket, "addEventListener" | "send" | "close">;
 
@@ -46,10 +52,12 @@ type State =
 export function pipe(browser: Browser, dial: Dial): void {
   let state: State = { kind: "connecting", waiting: [] };
   let unsent = 0;
+  let silence: ReturnType<typeof setTimeout> | undefined;
 
   const end = (ending: Ending, detail: string): void => {
     if (state.kind === "closed") return;
     state = { kind: "closed" };
+    clearTimeout(silence);
     hangUp();
     const { code, reason } = ENDINGS[ending];
     if (code !== 1000) console.warn(`${reason}（${code}）: ${detail}`);
@@ -82,7 +90,15 @@ export function pipe(browser: Browser, dial: Dial): void {
     previous = previous.then(step).catch((error: unknown) => end("failed", String(error)));
   };
 
+  const heard = (): void => {
+    clearTimeout(silence);
+    silence = setTimeout(() => end("left", ""), BROWSER_SILENCE_MS);
+  };
+  heard();
+
   browser.addEventListener("message", ({ data }: { data: ArrayBuffer | Blob | string }) => {
+    if (state.kind === "closed") return;
+    heard();
     const message = typeof data === "string" ? new Blob([data]) : data;
     unsent += message instanceof Blob ? message.size : message.byteLength;
     if (unsent > MAX_UNSENT_BYTES) return end("overflow", `${unsent} バイト`);

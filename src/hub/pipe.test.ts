@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { encodeFrame } from "../protocol/index.ts";
 import { type Browser, ENDINGS, type Ending, MAX_UNSENT_BYTES, pipe, type RemoteEvents } from "./pipe.ts";
 
@@ -146,6 +146,47 @@ describe("溜めておく量の上限", () => {
       await settle();
     }
     expect(log).toEqual(Array(4).fill(`remote< ${MAX_UNSENT_BYTES / 2} bytes`));
+  });
+});
+
+describe("ブラウザから何も届かないとき", () => {
+  const MINUTE = 60_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("3 分で、いなくなったとみなして切る。マシンから届くものは数えない", async () => {
+    const { log, opened, data } = start();
+    opened();
+    await vi.advanceTimersByTimeAsync(2.9 * MINUTE);
+    data(text("output"));
+    expect(log).toEqual(["browser< output"]);
+    await vi.advanceTimersByTimeAsync(0.1 * MINUTE);
+    expect(log).toEqual(["browser< output", "remote hung up", "browser closed 1000"]);
+  });
+
+  test("裏に回ったタブのように 1 分ごとに届けば、切らない", async () => {
+    const { log, opened, receive } = start();
+    opened();
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      receive(buffer("ping"));
+    }
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(log).toEqual(Array(10).fill("remote< ping"));
+  });
+
+  test("終わったあとは、遅れて何かが届いても、タイマーを残さない", async () => {
+    const { opened, ended, receive } = start();
+    opened();
+    receive(buffer("1"));
+    ended("ended");
+    receive(buffer("late"));
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
