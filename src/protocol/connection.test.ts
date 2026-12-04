@@ -1,0 +1,372 @@
+import { describe, expect, test } from "vitest";
+import { DisconnectedError, HcError, ProtocolError } from "./errors.ts";
+import {
+  type AttachStream,
+  type ChannelEnd,
+  encodeFrame,
+  type Frame,
+  FrameDecoder,
+  HcConnection,
+  type TransportReceiver,
+} from "./index.ts";
+
+const text = (value: string) => new TextEncoder().encode(value);
+const untext = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const concat = (...parts: Uint8Array[]) => Uint8Array.from(parts.flatMap((part) => [...part]));
+
+const HELLO = { generation: 1, version: "0.1.23", core: { id: "c1", name: "box" }, framed: true, methods: [], features: [] };
+
+const T7 = {
+  address: "t7",
+  name: "web",
+  title: "vim",
+  cwd: "/home/user",
+  argv: ["bash"],
+  foreground: { pid: 10, name: "vim", argv: ["vim"], cwd: "/home/user/src" },
+  state: "live",
+  status: { state: "working", msg: "testing" },
+  labels: { space: "web" },
+  cols: 80,
+  rows: 24,
+  created_ms: 1,
+  screen: "exact",
+};
+const T7_READ = {
+  address: "t7",
+  name: "web",
+  title: "vim",
+  cwd: "/home/user",
+  argv: ["bash"],
+  foreground: { name: "vim", cwd: "/home/user/src" },
+  state: "live",
+  status: { state: "working", msg: "testing" },
+  labels: { space: "web" },
+  cols: 80,
+  rows: 24,
+};
+
+type Request = { id: number; method: string; params: unknown };
+
+/** `hc connect` の代わり。送られたものを読み、決めたバイト列を返す。 */
+class FakeCore {
+  closed = false;
+  #receiver: TransportReceiver | null = null;
+  #plain: string | null = "";
+  readonly #decoder = new FrameDecoder();
+  /** 受け取って、まだ `takeFrames` で見ていないフレーム。 */
+  #frames: Frame[] = [];
+
+  readonly transport = {
+    send: (bytes: Uint8Array) => {
+      if (this.#plain === null) this.#frames.push(...this.#decoder.push(bytes));
+      else this.#plain += untext(bytes);
+    },
+    close: () => {
+      this.closed = true;
+    },
+    listen: (receiver: TransportReceiver) => {
+      this.#receiver = receiver;
+    },
+  };
+
+  /** hello の行を読み、そのあとをフレームとして読むようにする。 */
+  takeHello(): Request {
+    const line = this.#plain ?? "";
+    expect(line.endsWith("\n")).toBe(true);
+    this.#plain = null;
+    return JSON.parse(line);
+  }
+
+  takeFrames(): Frame[] {
+    const frames = this.#frames;
+    this.#frames = [];
+    return frames;
+  }
+
+  takeRequest(): Request {
+    const [frame, ...rest] = this.takeFrames();
+    expect(rest).toEqual([]);
+    if (frame?.kind !== "data" || frame.channel !== 0) throw new Error("JSON-RPC の呼び出しが届いていない");
+    return JSON.parse(untext(frame.data));
+  }
+
+  deliver(...parts: Uint8Array[]): void {
+    this.#receiver?.receive(concat(...parts));
+  }
+
+  hangUp(reason = "1006"): void {
+    this.#receiver?.closed(reason);
+  }
+}
+
+const line = (message: object) => text(`${JSON.stringify(message)}\n`);
+const rpc = (message: object) => encodeFrame({ channel: 0, kind: "data", data: text(JSON.stringify(message)) });
+const reply = (request: Request, result: unknown) => rpc({ jsonrpc: "2.0", id: request.id, result });
+const data = (channel: number, value: string) => encodeFrame({ channel, kind: "data", data: text(value) });
+const EXITED = { reason: "exited", exitCode: 0, signal: null };
+
+async function openConnection() {
+  const core = new FakeCore();
+  const opening = HcConnection.open(core.transport);
+  const request = core.takeHello();
+  core.deliver(line({ jsonrpc: "2.0", id: request.id, result: HELLO }));
+  return { core, connection: await opening };
+}
+
+async function attachT7() {
+  const { core, connection } = await openConnection();
+  const attaching = connection.attach({ terminal: "t7", cols: 80, rows: 24 });
+  core.deliver(reply(core.takeRequest(), { channel: 1, terminal: T7 }));
+  return { core, connection, stream: await attaching };
+}
+
+/** 届いたデータと終わりを、届いた順に書き留める。 */
+function record(stream: AttachStream): (string | ChannelEnd)[] {
+  const log: (string | ChannelEnd)[] = [];
+  stream.onClose((end) => log.push(end));
+  stream.onData((bytes) => log.push(untext(bytes)));
+  return log;
+}
+
+describe("HcConnection.open", () => {
+  test("世代 1 の framed mode を 1 行の JSON で頼み、core の版と名前を返す", async () => {
+    const core = new FakeCore();
+    const opening = HcConnection.open(core.transport);
+    const request = core.takeHello();
+    expect(request).toMatchObject({ jsonrpc: "2.0", method: "hello", params: { generation: 1, framed: true } });
+    core.deliver(line({ jsonrpc: "2.0", id: request.id, result: HELLO }));
+    expect((await opening).hello).toEqual({ version: "0.1.23", core: { name: "box" } });
+  });
+
+  test("hello の返事とフレームが 1 つのかたまりで届いても、どこで割れて届いても、フレームを失わない", async () => {
+    const bytes = concat(line({ jsonrpc: "2.0", id: 0, result: HELLO }), data(1, "behind hello"));
+    for (let at = 0; at <= bytes.length; at++) {
+      const core = new FakeCore();
+      const opening = HcConnection.open(core.transport);
+      core.takeHello();
+      core.deliver(bytes.subarray(0, at));
+      core.deliver(bytes.subarray(at));
+      const connection = await opening;
+      const attaching = connection.attach({ terminal: "t7", cols: 80, rows: 24 });
+      core.deliver(reply(core.takeRequest(), { channel: 1, terminal: T7 }));
+      expect(record(await attaching), `${at} で割ったとき`).toEqual(["behind hello"]);
+    }
+  });
+
+  test("core が断ったら、kind と hint を持った HcError になり、接続を閉じる", async () => {
+    const core = new FakeCore();
+    const opening = HcConnection.open(core.transport);
+    const error = { code: -32000, message: "no", data: { kind: "unsupported_generation", hint: "speaks 2" } };
+    core.deliver(line({ jsonrpc: "2.0", id: 0, error }));
+    const thrown = await opening.catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(HcError);
+    expect(thrown).toMatchObject({ kind: "unsupported_generation", message: "no", hint: "speaks 2" });
+    expect(core.closed).toBe(true);
+  });
+
+  test.each([
+    ["JSON ではない行", text("Welcome to box\n")],
+    ["framed ではない返事", line({ jsonrpc: "2.0", id: 0, result: { ...HELLO, framed: false } })],
+    ["版のない返事", line({ jsonrpc: "2.0", id: 0, result: { ...HELLO, version: undefined } })],
+  ])("%s が届いたら ProtocolError になり、接続を閉じる", async (_, bytes) => {
+    const core = new FakeCore();
+    const opening = HcConnection.open(core.transport);
+    core.deliver(bytes);
+    await expect(opening).rejects.toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(true);
+  });
+
+  test("返事の前に切れたら DisconnectedError になる", async () => {
+    const core = new FakeCore();
+    const opening = HcConnection.open(core.transport);
+    core.hangUp();
+    await expect(opening).rejects.toBeInstanceOf(DisconnectedError);
+  });
+});
+
+describe("call", () => {
+  test("返事の順が入れ替わっても、それぞれの呼び出しに返す", async () => {
+    const { core, connection } = await openConnection();
+    const first = connection.call("doc.get", { name: "a" });
+    const firstRequest = core.takeRequest();
+    const second = connection.call("doc.get", { name: "b" });
+    const secondRequest = core.takeRequest();
+    expect(firstRequest).toMatchObject({ method: "doc.get", params: { name: "a" } });
+    core.deliver(reply(secondRequest, "B"), reply(firstRequest, "A"));
+    expect(await Promise.all([first, second])).toEqual(["A", "B"]);
+  });
+
+  test("core のエラーの kind と hint を残し、接続はそのまま使える", async () => {
+    const { core, connection } = await openConnection();
+    const failing = connection.attach({ terminal: "t9", cols: 80, rows: 24 });
+    const error = { code: -32000, message: "no terminal t9", data: { kind: "not_found", hint: "see `hc ls`" } };
+    core.deliver(rpc({ jsonrpc: "2.0", id: core.takeRequest().id, error }));
+    const thrown = await failing.catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(HcError);
+    expect(thrown).toMatchObject({ kind: "not_found", message: "no terminal t9", hint: "see `hc ls`" });
+
+    const listing = connection.listTerminals();
+    core.deliver(reply(core.takeRequest(), { terminals: [] }));
+    expect(await listing).toEqual([]);
+  });
+
+  test("切れたら、待っている呼び出しも、そのあとの呼び出しも断り、closed が解決する", async () => {
+    const { core, connection } = await openConnection();
+    const waiting = [connection.call("terminal.wait"), connection.listTerminals()];
+    core.hangUp("1006");
+    for (const call of waiting) await expect(call).rejects.toBeInstanceOf(DisconnectedError);
+    await expect(connection.call("terminal.list")).rejects.toBeInstanceOf(DisconnectedError);
+    expect(await connection.closed).toMatchObject({ name: "DisconnectedError", message: "1006" });
+  });
+
+  test("こちらから閉じたら、通り道も閉じ、待っている呼び出しを断る", async () => {
+    const { core, connection } = await openConnection();
+    const waiting = connection.listTerminals();
+    connection.close();
+    await expect(waiting).rejects.toBeInstanceOf(DisconnectedError);
+    expect(core.closed).toBe(true);
+  });
+
+  test("仕様に合わないフレームが届いたら、接続を閉じて ProtocolError を伝える", async () => {
+    const { core, connection } = await openConnection();
+    const waiting = connection.listTerminals();
+    core.deliver(Uint8Array.of(0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff));
+    await expect(waiting).rejects.toBeInstanceOf(ProtocolError);
+    expect(await connection.closed).toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(true);
+  });
+
+  test("16 MiB を超える呼び出しは送らずに断り、接続はそのまま使える", async () => {
+    const { core, connection } = await openConnection();
+    await expect(connection.call("doc.set", { value: "x".repeat(16 * 1024 * 1024) })).rejects.toBeInstanceOf(RangeError);
+    expect(core.takeFrames()).toEqual([]);
+    expect(core.closed).toBe(false);
+  });
+});
+
+describe("listTerminals", () => {
+  test("画面が使う項目だけにし、ない項目を補う", async () => {
+    const { core, connection } = await openConnection();
+    const listing = connection.listTerminals();
+    const request = core.takeRequest();
+    expect(request.method).toBe("terminal.list");
+    const bare = { address: "box2/t1", argv: ["sh"], cwd: "/", state: "live", labels: {}, cols: 80, rows: 24 };
+    core.deliver(reply(request, { terminals: [T7, bare] }));
+    expect(await listing).toEqual([
+      T7_READ,
+      { ...bare, name: null, title: "", foreground: null, status: null },
+    ]);
+  });
+
+  test("型の合わない返事は ProtocolError にして、どの項目かを伝える", async () => {
+    const { core, connection } = await openConnection();
+    const listing = connection.listTerminals();
+    core.deliver(reply(core.takeRequest(), { terminals: [T7, { ...T7, cols: "80" }] }));
+    const thrown = await listing.catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(ProtocolError);
+    expect(String(thrown)).toContain("terminals[1].cols");
+  });
+});
+
+describe("attach", () => {
+  test("頼んだ値をそのまま送り、つないだ端末を返す", async () => {
+    const { core, connection } = await openConnection();
+    const options = { terminal: "t7", cols: 100, rows: 30, history: 200, resumed: true };
+    const attaching = connection.attach(options);
+    const request = core.takeRequest();
+    expect(request).toMatchObject({ method: "terminal.attach", params: options });
+    core.deliver(reply(request, { channel: 1, terminal: T7 }));
+    expect((await attaching).terminal).toEqual(T7_READ);
+  });
+
+  test("返事と同じかたまりで届いたデータと終わりを、あとから受け手を渡しても順に受け取る", async () => {
+    const { core, connection } = await openConnection();
+    const attaching = connection.attach({ terminal: "t7", cols: 80, rows: 24 });
+    core.deliver(
+      reply(core.takeRequest(), { channel: 1, terminal: T7 }),
+      data(1, "paint"),
+      data(1, "live"),
+      encodeFrame({ channel: 1, kind: "close", reason: EXITED }),
+    );
+    const stream = await attaching;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(record(stream)).toEqual(["paint", "live", { kind: "ended", ...EXITED }]);
+  });
+
+  test("ほかの channel のデータは混ざらない", async () => {
+    const { core, connection, stream } = await attachT7();
+    const log = record(stream);
+    const attaching = connection.attach({ terminal: "t8", cols: 80, rows: 24 });
+    core.deliver(reply(core.takeRequest(), { channel: 2, terminal: { ...T7, address: "t8" } }), data(2, "b"), data(1, "a"));
+    expect(log).toEqual(["a"]);
+    expect(record(await attaching)).toEqual(["b"]);
+  });
+
+  test("打鍵・大きさ・フォーカス・書き終えたバイト数を、その channel で送る", async () => {
+    const { core, stream } = await attachT7();
+    stream.write(text("ls\r"));
+    stream.resize(120, 40);
+    stream.focus(true);
+    stream.consumed(4096);
+    expect(core.takeFrames()).toEqual([
+      { channel: 1, kind: "data", data: text("ls\r") },
+      { channel: 1, kind: "resize", cols: 120, rows: 40 },
+      { channel: 1, kind: "focus", focused: true },
+      { channel: 1, kind: "credit", bytes: 4096 },
+    ]);
+  });
+
+  test("CREDIT は、書き終えたと伝えられるまで送らない", async () => {
+    const { core, stream } = await attachT7();
+    record(stream);
+    core.deliver(data(1, "output"));
+    expect(core.takeFrames()).toEqual([]);
+  });
+
+  test("こちらから閉じると CLOSE を 1 度だけ送り、残りのデータを捨て、core の返事で終わる", async () => {
+    const { core, stream } = await attachT7();
+    const log = record(stream);
+    stream.close();
+    stream.close();
+    stream.write(text("x"));
+    expect(core.takeFrames()).toEqual([{ channel: 1, kind: "close", reason: null }]);
+    core.deliver(data(1, "late"));
+    expect(log).toEqual([]);
+    core.deliver(encodeFrame({ channel: 1, kind: "close", reason: null }));
+    expect(log).toEqual([{ kind: "detached" }]);
+  });
+
+  test("プログラムが終わったあとの操作と、遅れて届いた 2 つ目の CLOSE は、何も起こさない", async () => {
+    const { core, connection, stream } = await attachT7();
+    const log = record(stream);
+    core.deliver(encodeFrame({ channel: 1, kind: "close", reason: { reason: "killed", exitCode: null, signal: 9 } }));
+    stream.write(text("x"));
+    stream.consumed(10);
+    stream.close();
+    expect(core.takeFrames()).toEqual([]);
+    core.deliver(encodeFrame({ channel: 1, kind: "close", reason: null }));
+    expect(log).toEqual([{ kind: "ended", reason: "killed", exitCode: null, signal: 9 }]);
+
+    const listing = connection.listTerminals();
+    core.deliver(reply(core.takeRequest(), { terminals: [] }));
+    expect(await listing).toEqual([]);
+  });
+
+  test("受け手が例外を出したら、続きを失ったまま進まずに接続を閉じる", async () => {
+    const { core, connection, stream } = await attachT7();
+    const error = new Error("画面に書けない");
+    stream.onData(() => {
+      throw error;
+    });
+    core.deliver(data(1, "a"));
+    expect(await connection.closed).toBe(error);
+    expect(core.closed).toBe(true);
+  });
+
+  test("接続が切れたら、そのわけで終わる", async () => {
+    const { core, stream } = await attachT7();
+    const log = record(stream);
+    core.hangUp("1006");
+    expect(log).toEqual([{ kind: "disconnected", error: expect.any(DisconnectedError) }]);
+  });
+});

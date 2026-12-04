@@ -1,0 +1,207 @@
+import { AttachChannel, type AttachOptions, type AttachStream } from "./attach.ts";
+import type { Channel } from "./channel.ts";
+import { DisconnectedError, ProtocolError } from "./errors.ts";
+import { encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
+import { parseJson, readInteger, readRecord } from "./json.ts";
+import { LineBuffer } from "./line.ts";
+import { type Hello, readHello, readTerminal, readTerminals, type Terminal } from "./model.ts";
+import { encodeRequest, readReply } from "./rpc.ts";
+
+const GENERATION = 1;
+const HELLO_ID = 0;
+
+/** `hc connect` とつながったバイト列の通り道。送れる状態になってから `HcConnection.open` に渡す。 */
+export interface Transport {
+  /** 呼んだ順に送る。閉じたあとは捨て、例外を出さない。 */
+  send(bytes: Uint8Array<ArrayBuffer>): void;
+  /** 何度呼んでもよい。 */
+  close(): void;
+  /** 1 度だけ呼ばれる。届いた順に `receive` へ渡し、閉じたら `closed` を呼ぶ。 */
+  listen(receiver: TransportReceiver): void;
+}
+
+export interface TransportReceiver {
+  /** 渡したあとで、`bytes` の中身を書き換えない。 */
+  receive(bytes: Uint8Array): void;
+  closed(reason: string): void;
+}
+
+type State =
+  | { readonly kind: "awaitingHello"; readonly line: LineBuffer }
+  | { readonly kind: "framed"; readonly decoder: FrameDecoder; readonly connection: HcConnection }
+  | { readonly kind: "closed" };
+
+type Call = { resolve(result: unknown): void; reject(error: Error): void };
+
+/** framed mode の接続 1 本。切れたらそれきりで、つなぎ直すときは新しく `open` する。 */
+export class HcConnection {
+  readonly hello: Hello;
+  /** 切れたら、そのわけで解決する。reject はしない。受け手が例外を出したときも、その例外で切る。 */
+  readonly closed: Promise<Error>;
+
+  readonly #transport: Transport;
+  readonly #send = (frame: Frame): void => this.#transport.send(encodeFrame(frame));
+  readonly #fail: (error: Error) => void;
+  readonly #resolveClosed: (error: Error) => void;
+  #closedBy: Error | null = null;
+  #nextId = HELLO_ID + 1;
+  readonly #calls = new Map<number, Call>();
+  readonly #channels = new Map<number, Channel>();
+  /** `events.subscribe` の channel には、返事より先にイベントが届くことがある。返事が来るまで取っておく。 */
+  readonly #early = new Map<number, Uint8Array[]>();
+
+  /** hello を送って framed mode に切り替える。 */
+  static open(transport: Transport): Promise<HcConnection> {
+    const { promise, resolve, reject } = Promise.withResolvers<HcConnection>();
+    let state: State = { kind: "awaitingHello", line: new LineBuffer() };
+
+    const fail = (error: Error) => {
+      const before = state;
+      if (before.kind === "closed") return;
+      state = { kind: "closed" };
+      transport.close();
+      if (before.kind === "framed") before.connection.#end(error);
+      else reject(error);
+    };
+
+    const receive = (bytes: Uint8Array): void => {
+      switch (state.kind) {
+        case "awaitingHello": {
+          const found = state.line.push(bytes);
+          if (!found) return;
+          const connection = new HcConnection(readHelloReply(found.line), transport, fail);
+          state = { kind: "framed", decoder: new FrameDecoder(), connection };
+          resolve(connection);
+          return receive(found.rest);
+        }
+        case "framed":
+          for (const frame of state.decoder.push(bytes)) state.connection.#receive(frame);
+          return;
+        case "closed":
+          return;
+      }
+    };
+
+    transport.listen({
+      receive(bytes) {
+        try {
+          receive(bytes);
+        } catch (error) {
+          fail(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
+      closed: (reason) => fail(new DisconnectedError(reason)),
+    });
+    const hello = encodeRequest(HELLO_ID, "hello", { generation: GENERATION, framed: true });
+    transport.send(Uint8Array.of(...hello, 0x0a));
+    return promise;
+  }
+
+  private constructor(hello: Hello, transport: Transport, fail: (error: Error) => void) {
+    const { promise, resolve } = Promise.withResolvers<Error>();
+    this.hello = hello;
+    this.closed = promise;
+    this.#resolveClosed = resolve;
+    this.#transport = transport;
+    this.#fail = fail;
+  }
+
+  /** 結果は確かめていないので、呼んだ側で型に直す。 */
+  call(method: string, params: object = {}): Promise<unknown> {
+    return this.#call(method, params, (result) => result);
+  }
+
+  listTerminals(): Promise<Terminal[]> {
+    return this.#call("terminal.list", {}, (result) =>
+      readTerminals(readRecord(result, "terminal.list").terminals, "terminal.list.terminals"),
+    );
+  }
+
+  attach(options: AttachOptions): Promise<AttachStream> {
+    return this.#call("terminal.attach", options, (result) => {
+      const reply = readRecord(result, "terminal.attach");
+      const channel = readInteger(reply.channel, "terminal.attach.channel");
+      const terminal = readTerminal(reply.terminal, "terminal.attach.terminal");
+      const stream = new AttachChannel(channel, terminal, this.#send);
+      this.#open(channel, stream);
+      return stream;
+    });
+  }
+
+  close(): void {
+    this.#fail(new DisconnectedError("こちらから閉じた"));
+  }
+
+  /** `read` は、返事のフレームを読んだその場で呼ばれる。同じかたまりの次のフレームより先に channel を用意できる。 */
+  #call<T>(method: string, params: object, read: (result: unknown) => T): Promise<T> {
+    return new Promise((resolve, reject) => {
+      if (this.#closedBy) throw this.#closedBy;
+      const id = this.#nextId++;
+      const request = encodeFrame({ channel: 0, kind: "data", data: encodeRequest(id, method, params) });
+      this.#calls.set(id, {
+        resolve(result) {
+          try {
+            resolve(read(result));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        reject,
+      });
+      this.#transport.send(request);
+    });
+  }
+
+  #open(number: number, channel: Channel): void {
+    this.#channels.set(number, channel);
+    const early = this.#early.get(number) ?? [];
+    this.#early.delete(number);
+    for (const data of early) channel.receive(data);
+  }
+
+  #receive(frame: Frame): void {
+    if (this.#closedBy) return;
+    if (frame.channel === 0) {
+      if (frame.kind === "data") this.#settle(parseJson(frame.data));
+      return;
+    }
+    const channel = this.#channels.get(frame.channel);
+    if (frame.kind === "data") {
+      if (channel) channel.receive(frame.data);
+      else this.#early.set(frame.channel, [...(this.#early.get(frame.channel) ?? []), frame.data]);
+    } else if (frame.kind === "close") {
+      // 両側が同時に閉じると、終わった channel にもう 1 つ CLOSE が届く。
+      this.#channels.delete(frame.channel);
+      channel?.end(frame.reason ? { kind: "ended", ...frame.reason } : { kind: "detached" });
+    }
+  }
+
+  #settle(message: unknown): void {
+    const reply = readReply(message);
+    if (!reply) return;
+    const call = this.#calls.get(reply.id);
+    this.#calls.delete(reply.id);
+    if (reply.ok) call?.resolve(reply.result);
+    else call?.reject(reply.error);
+  }
+
+  #end(error: Error): void {
+    this.#closedBy = error;
+    this.#resolveClosed(error);
+    const calls = [...this.#calls.values()];
+    const channels = [...this.#channels.values()];
+    this.#calls.clear();
+    this.#channels.clear();
+    this.#early.clear();
+    for (const call of calls) call.reject(error);
+    for (const channel of channels) channel.end({ kind: "disconnected", error });
+  }
+}
+
+function readHelloReply(line: Uint8Array): Hello {
+  const reply = readReply(parseJson(line));
+  if (reply?.id !== HELLO_ID) throw new ProtocolError("最初の行が hello の返事ではない");
+  if (!reply.ok) throw reply.error;
+  if (readRecord(reply.result, "hello").framed !== true) throw new ProtocolError("framed mode に切り替わらなかった");
+  return readHello(reply.result, "hello");
+}
