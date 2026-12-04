@@ -68,6 +68,8 @@ export function pipe(browser: Browser, dial: Dial): void {
       state = { kind: "piping", write };
       for (const bytes of waiting) send(write, bytes);
     },
+    // この向きには上限がない。画面が CREDIT を返すまで hc が止まることに頼っている。
+    // channel 0 の返事は CREDIT で止まらないので、ファイルの転送を足すときは、同時に呼ぶ数を呼ぶ側で抑える。
     data(bytes) {
       if (state.kind === "piping") browser.send(new Uint8Array(bytes).buffer);
     },
