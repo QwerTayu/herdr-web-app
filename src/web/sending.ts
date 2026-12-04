@@ -1,7 +1,6 @@
 import { DisconnectedError, HcError } from "../protocol/index.ts";
 import { pathToPaste } from "./file-name.ts";
-import type { Machine } from "./machine.ts";
-import type { Pane, Target } from "./pane.ts";
+import type { Pane } from "./pane.ts";
 import { type Picked, prepare, type Refusal } from "./prepare.ts";
 import { type Readable, Store } from "./store.ts";
 
@@ -18,7 +17,7 @@ export type Sending =
   | { readonly kind: "asking"; readonly names: readonly string[] }
   /**
    * 送っていないものがある。人が閉じるか、次に送るまで残る。
-   * `retriable` は、今開いている端末に、もう一度送れるものがあるとき。
+   * `retriable` は、端末を開いていて、もう一度送れるものがあるとき。
    */
   | {
       readonly kind: "failed";
@@ -31,7 +30,7 @@ export type Sending =
 export type Failure = {
   readonly name: string;
   /** もう一度送るときのもの。core に届いたかもしれないものと、何度送っても同じものは null。 */
-  readonly again: Again | null;
+  readonly again: Item | null;
 } & (
   | { readonly why: Refusal | Interruption | "uncertain" }
   | { readonly why: "refused"; readonly message: string }
@@ -40,17 +39,16 @@ export type Failure = {
 /** `agreed` は、撮った場所などの記録があっても送ると、人が決めたもの。 */
 type Item = Picked & { readonly agreed?: true };
 
-type Again = { readonly target: Target; readonly item: Item };
-
 /** 残りをすべてやめるわけ。送り直すかは、人が決める。 */
 type Interruption =
-  /** 別の端末に移ったか、一覧に戻った。 */
+  /** 端末が見えなくなった。別の端末に移ったか、一覧に戻った。 */
   | "left"
   | "disconnected"
   | "ended";
 
 type Batch = {
-  readonly target: Target;
+  /** 送り始めたときに開いていた画面。ここにだけ貼り付ける。 */
+  readonly pane: Pane;
   readonly files: Item[];
   /** `files` のうち、済んだ数。送り終えたものと、送れなかったものがある。 */
   done: number;
@@ -69,41 +67,46 @@ type Batch = {
   readonly aborting: AbortController;
 };
 
-/** 開き直した端末は、別の `Target` になる。 */
-const sameTerminal = (a: Target, b: Target) => a.machine === b.machine && a.address === b.address;
-
 /**
- * 選んだファイルを、選んだときに開いていた端末のそばに 1 つずつ置き、その場所を貼り付ける。
- * ほかの端末には貼り付けず、同じものを 2 度送らない。core が受け取り始めてから切れたら、人が決めるまで送り直さない。
+ * 選んだファイルを、端末 1 つのそばに 1 つずつ置き、その場所を貼り付ける。端末ごとに 1 つあり、ほかの端末には送らない。
+ * 同じものを 2 度送らない。core が受け取り始めてから切れたら、人が決めるまで送り直さない。
+ * 端末が見えなくなっても残り、送れなかったことを伝え、開き直したときに送り直せる。
  */
 export class FileSender {
-  readonly #pane: Pane;
+  /** 今この端末を写している画面。見えていなければ null。 */
+  #pane: Pane | null = null;
   readonly #state = new Store<Sending>({ kind: "idle" });
   #batch: Batch | null = null;
 
-  constructor(pane: Pane) {
+  /** `pane` は、この端末を写す画面。捨てるまで、そこに貼り付ける。 */
+  bind(pane: Pane): void {
     this.#pane = pane;
-    pane.state.subscribe(() => this.#follow());
+    const unwatch = pane.state.subscribe(({ kind }) => {
+      if (kind === "closed") {
+        unwatch();
+        if (this.#pane === pane) this.#pane = null;
+      }
+      this.#follow();
+    });
+    this.#follow();
   }
 
   get state(): Readable<Sending> {
     return this.#state;
   }
 
-  /** 今ファイルを送っているマシン。つながるのを待っている間は null。 */
-  get sendingTo(): Machine | null {
-    return this.#batch?.started ? this.#batch.target.machine : null;
+  /** つながるのを待っている間は、含まない。 */
+  get isSending(): boolean {
+    return this.#batch?.started ?? false;
   }
 
-  /** `target` は、人が選び始めたときに開いていた端末。送っている途中なら、続きに足す。 */
-  send(files: readonly Picked[], target: Target | null): void {
-    if (files.length === 0 || !target) return;
+  /** 送っている途中なら、続きに足す。選ぶ間に端末が見えなくなっていたら、送らずに、そう伝える。 */
+  send(files: readonly Picked[]): void {
+    if (files.length === 0) return;
     const batch = this.#batch;
     const state = this.#state.get();
     if (!batch) {
-      this.#start(target, files, []);
-    } else if (batch.target !== target) {
-      batch.failures.push(...files.map((picked) => unsent("left", target, picked)));
+      this.#start(files);
     } else {
       batch.files.push(...files);
       if (state.kind === "sending") return this.#state.set({ ...state, total: batch.files.length });
@@ -123,17 +126,13 @@ export class FileSender {
     this.#follow();
   }
 
-  /** 送っていないもののうち、今開いている端末に送るはずだったものを、もう一度送る。 */
+  /** 送っていないものを、もう一度送る。 */
   retry(): void {
     const state = this.#state.get();
-    const { target } = this.#pane;
-    if (state.kind !== "failed" || !state.retriable || !target) return;
-    const isOurs = ({ again }: Failure) => again !== null && sameTerminal(again.target, target);
-    const files = state.failures.filter(isOurs).flatMap(({ again }) => again?.item ?? []);
+    if (state.kind !== "failed" || !state.retriable) return;
     this.#start(
-      target,
-      files,
-      state.failures.filter((failure) => !isOurs(failure)),
+      state.failures.flatMap(({ again }) => again ?? []),
+      state.failures.filter(({ again }) => again === null),
     );
   }
 
@@ -145,9 +144,11 @@ export class FileSender {
   }
 
   /** `failures` は、前に送れなかったもののうち、今度も送らないもの。 */
-  #start(target: Target, files: readonly Item[], failures: readonly Failure[]): void {
+  #start(files: readonly Item[], failures: readonly Failure[] = []): void {
+    const pane = this.#pane;
+    if (!pane) return this.#fail(0, [...failures, ...files.map((item) => unsent("left", item))]);
     this.#wait({
-      target,
+      pane,
       files: [...files],
       done: 0,
       held: [],
@@ -155,7 +156,7 @@ export class FileSender {
       started: false,
       begun: false,
       landing: false,
-      entered: this.#pane.entered,
+      entered: pane.entered,
       failures: [...failures],
       aborting: new AbortController(),
     });
@@ -171,8 +172,8 @@ export class FileSender {
   #follow(): void {
     const batch = this.#batch;
     if (!batch) return this.#followFailed();
-    const { kind } = this.#pane.state.get();
-    if (this.#pane.target !== batch.target) this.#interrupt(batch, "left");
+    const { kind } = batch.pane.state.get();
+    if (kind === "closed") this.#interrupt(batch, "left");
     else if (kind === "ended" || kind === "refused") this.#interrupt(batch, "ended");
     else if (kind !== "open" && batch.started) this.#disconnect(batch);
     else if (kind === "open" && !batch.started && batch.done < batch.files.length) void this.#run(batch);
@@ -186,9 +187,8 @@ export class FileSender {
   }
 
   #canRetry(failures: readonly Failure[]): boolean {
-    const { target, state } = this.#pane;
-    if (!target || ["ended", "refused"].includes(state.get().kind)) return false;
-    return failures.some(({ again }) => again !== null && sameTerminal(again.target, target));
+    if (!this.#pane || ["ended", "refused"].includes(this.#pane.state.get().kind)) return false;
+    return failures.some(({ again }) => again !== null);
   }
 
   async #run(batch: Batch): Promise<void> {
@@ -217,6 +217,7 @@ export class FileSender {
   }
 
   async #sendOne(batch: Batch, item: Item): Promise<Failure | "sent" | "held"> {
+    const { pane } = batch;
     const { name } = item.file;
     batch.landing = false;
     const show = (progress: number | null) => {
@@ -229,10 +230,10 @@ export class FileSender {
     if (prepared.kind === "refused") return { name, again: null, why: prepared.why };
     if (prepared.keepsRecords && !item.agreed) return "held";
     try {
-      const machine = batch.target.machine.state.get();
+      const machine = pane.target.machine.state.get();
       if (machine.kind !== "online") throw new DisconnectedError("マシンとつながっていない");
       const path = await machine.connection.put({
-        terminal: batch.target.address,
+        terminal: pane.target.address,
         name: prepared.name,
         bytes: prepared.bytes,
         signal: batch.aborting.signal,
@@ -244,8 +245,8 @@ export class FileSender {
       });
       if (batch === this.#batch && path !== null) {
         // 送る間に打った文字に、パスが続いて付かないようにする。
-        this.#pane.paste(pathToPaste(path), this.#pane.entered === batch.entered ? "" : " ");
-        batch.entered = this.#pane.entered;
+        pane.paste(pathToPaste(path), pane.entered === batch.entered ? "" : " ");
+        batch.entered = pane.entered;
       }
       return "sent";
     } catch (error) {
@@ -253,7 +254,7 @@ export class FileSender {
       if (gone) this.#interrupt(batch, "ended");
       else if (error instanceof DisconnectedError) this.#disconnect(batch);
       // core の先のマシンに送ったときは、断られても、置かれていることがある。
-      const again = batch.landing ? null : { target: batch.target, item };
+      const again = batch.landing ? null : item;
       return { name, again, why: "refused", message: error instanceof Error ? error.message : String(error) };
     }
   }
@@ -270,7 +271,7 @@ export class FileSender {
   #interrupt(batch: Batch, why: Interruption): void {
     if (batch !== this.#batch) return;
     batch.aborting.abort();
-    const rest = [...batch.files.slice(batch.done), ...batch.held].map((item) => unsent(why, batch.target, item));
+    const rest = [...batch.files.slice(batch.done), ...batch.held].map((item) => unsent(why, item));
     const [current] = rest;
     if (batch.landing && current && why !== "ended") rest[0] = { name: current.name, again: null, why: "uncertain" };
     batch.failures.push(...rest);
@@ -279,12 +280,16 @@ export class FileSender {
 
   #finish({ failures, sent }: Batch): void {
     this.#batch = null;
-    const retriable = this.#canRetry(failures);
-    this.#state.set(failures.length === 0 ? { kind: "idle" } : { kind: "failed", sent, failures, retriable });
+    if (failures.length > 0) this.#fail(sent, failures);
+    else this.#state.set({ kind: "idle" });
+  }
+
+  #fail(sent: number, failures: readonly Failure[]): void {
+    this.#state.set({ kind: "failed", sent, failures, retriable: this.#canRetry(failures) });
   }
 }
 
 /** 送る前か、途中でやめたので、端末のそばにないもの。 */
-function unsent(why: Interruption, target: Target, item: Item): Failure {
-  return { name: item.file.name, again: why === "ended" ? null : { target, item }, why };
+function unsent(why: Interruption, item: Item): Failure {
+  return { name: item.file.name, again: why === "ended" ? null : item, why };
 }

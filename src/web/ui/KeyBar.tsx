@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { readClipboard } from "../clipboard.ts";
 import { finishComposing } from "../composition.ts";
 import type { Pane } from "../pane.ts";
@@ -15,13 +15,12 @@ import { WriteField } from "./WriteField.tsx";
 const HINT_MS = 8_000;
 
 /** ソフトキーボードにないキーと、入力欄と、ファイルを選ぶところ。 */
-export function KeyBar({ pane }: { pane: Pane }) {
-  const state = useStore(pane.state);
-  const terminal = state.kind === "empty" ? null : `${state.target.machine.name}/${state.target.address}`;
-  const files = useFilePicker(pane);
+export function KeyBar({ pane }: { pane: Pane | null }) {
+  const files = useFilePicker();
   return (
     <>
-      <TerminalKeys key={terminal} pane={pane} pickFiles={files.open} />
+      {/* 打つ先がない間も、場所を取っておく。 */}
+      {pane ? <TerminalKeys key={pane.id} pane={pane} pickFiles={(button) => files.open(button, pane)} /> : <div class="keys" />}
       {files.field}
     </>
   );
@@ -86,8 +85,8 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     if (!typing) focus();
   };
 
-  // 端末を触ると、端末に打つほうに戻る。
-  useEffect(() => {
+  // 端末を触ると、端末に打つほうに戻る。並べた別の端末を触って作り直したときも、続けて届く click を受ける。
+  useLayoutEffect(() => {
     if (!writing) return;
     const touched = ({ target }: Event) => {
       if (target instanceof Element && target.closest(".xterm")) void closeField();
@@ -108,19 +107,18 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     };
   }, [nothingToPaste]);
 
-  /** 押したその場でクリップボードを読み、文字なら `use` に渡す。画像なら、押したときの端末に送る。 */
+  /** 押したその場でクリップボードを読み、文字なら `use` に渡す。画像なら、この端末に送る。 */
   const paste = (use: (text: string) => unknown) => {
-    const { target } = pane;
     readClipboard().then(
       (clip) => {
-        if (clip.kind === "image") return pane.files.send([{ file: clip.file, isFolder: false }], target);
-        // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
-        if (pane.target !== target) return;
+        if (clip.kind === "image") return pane.files.send([{ file: clip.file, isFolder: false }]);
+        // 確認を待つ間に別の端末に移っていたら、やめる。
+        if (!pane.isActive) return;
         if (clip.kind === "neither") setNothingToPaste(true);
         else use(clip.text);
       },
       // 読ませてもらえなければ、入力欄に貼り付けてもらう。
-      () => pane.target === target && openField(),
+      () => pane.isActive && openField(),
     );
   };
 

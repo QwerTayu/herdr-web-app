@@ -17,9 +17,7 @@ type Props = {
 
 /** 長い文を、ほかのアプリと同じように書いてから、端末に入れるところ。端末ごとに作り直す。 */
 export function WriteField({ pane, field, offline, onFocus, send, paste, leave }: Props) {
-  // 初めの端末を覚えておく。端末を移る途中で届いた文字を、移った先のものにしない。
-  const [target] = useState(pane.target);
-  const [draft] = useState(target ? pane.drafts.read(target) : "");
+  const [draft] = useState(pane.draft);
   const [empty, setEmpty] = useState(draft === "");
   return (
     <div class="card" role="group" aria-label="入力欄" onMouseDown={(event) => event.target !== field.current && keepFocus(event)}>
@@ -31,7 +29,7 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave }
         placeholder="メッセージかコマンド"
         onFocus={onFocus}
         onInput={({ currentTarget: { value } }) => {
-          if (target) pane.drafts.write(target, value);
+          pane.draft = value;
           setEmpty(value === "");
         }}
         onPaste={(event) => {
@@ -39,7 +37,7 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave }
           const files = event.clipboardData ? pastedFiles(event.clipboardData) : [];
           if (files.length === 0) return;
           event.preventDefault();
-          pane.files.send(files, pane.target);
+          pane.files.send(files);
         }}
         onKeyDown={(event) => {
           // 変換中のキーは IME のもの。Safari は、変換を終わらせたキーを、変換のあとに番号 229 で知らせる。

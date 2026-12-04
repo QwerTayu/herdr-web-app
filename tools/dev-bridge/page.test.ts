@@ -5,7 +5,7 @@ import { join } from "node:path";
 import puppeteer, { type Browser, type FileChooser, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { type Attach, FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
@@ -86,9 +86,11 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await page.goto(bridge.url);
   }
 
+  const answered = new WeakSet<Attach>();
   /** つなぐ頼みを待って、core の代わりに答える。最初の画面を写し終えるまで待つ。 */
   async function accept(address: string): Promise<number> {
-    const attach = await until(() => line.attaches.findLast(({ terminal }) => terminal === address));
+    const attach = await until(() => line.attaches.find((attach) => attach.terminal === address && !answered.has(attach)));
+    answered.add(attach);
     attach.accept();
     line.data(attach.channel, "$ ");
     await until(() => line.credit(attach.channel) > 0);
@@ -1043,7 +1045,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
           await press("貼り付け");
           const channel = await choose("t2");
           await page.evaluate("answer()");
-          await page.waitForFunction('document.querySelector(".notices .sending").innerText.includes("「クリップボードの画像.png」: 端末を離れたので、送っていません。")');
+          await page.waitForFunction('document.querySelector(".left .sending")?.innerText.includes("「クリップボードの画像.png」: 端末を離れたので、送っていません。")');
           expect([core.files.received, line.typed(channel)]).toEqual([0, ""]);
         });
 
@@ -1685,7 +1687,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       test("別の端末に移ると、どこにも貼り付けず、送っていないと出る", async () => {
         await startSending(DEVICES.ipad);
         const channel = await choose("t2");
-        await notice("「long.bin」: 端末を離れたので、送っていません。");
+        await page.waitForFunction('document.querySelector(".left .sending")?.innerText.includes("「long.bin」: 端末を離れたので、送っていません。")');
         core.files.release();
         await until(() => core.files.unfinished === 0);
         // 届いた順に並ぶので、次に押したものだけが届いていれば、パスは貼り付けていない。
@@ -1697,7 +1699,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       test("狭い画面で一覧に戻っても、送っていないと出る", async () => {
         await startSending(DEVICES.iphone);
         await page.locator(".back").click();
-        await page.waitForFunction('document.querySelector(".list > .sending").innerText.includes("「long.bin」: 端末を離れたので、送っていません。")');
+        await page.waitForFunction('document.querySelector(".list > .sending")?.innerText.includes("「long.bin」: 端末を離れたので、送っていません。")');
         expect(await page.$eval(".list > .sending", (node) => node.getBoundingClientRect().height)).toBeGreaterThan(0);
       });
 
@@ -1802,7 +1804,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       });
 
       test.each([
-        ["別の端末に移ると", DEVICES.ipad, () => choose("t2"), NOTICE],
+        ["別の端末に移ると", DEVICES.ipad, () => choose("t2"), ".left .sending"],
         ["一覧に戻ると", DEVICES.iphone, () => page.goBack(), ".list > .sending"],
       ])("%s、どこにも貼り付けず、送っていないと出る", async (_, viewport, leave, where) => {
         await openPage(viewport);
@@ -1811,7 +1813,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await leave();
         await expectFieldKept();
         await chooser.accept([save("photo.bin", "x")]);
-        await page.waitForFunction(`document.querySelector("${where}").innerText.includes("「photo.bin」: 端末を離れたので、送っていません。")`);
+        await page.waitForFunction(`document.querySelector("${where}")?.innerText.includes("「photo.bin」: 端末を離れたので、送っていません。")`);
         expect([core.files.received, line.typed(channel), line.typed(channel + 1)]).toEqual([0, "", ""]);
       });
     });

@@ -1,0 +1,175 @@
+import type { Space } from "../protocol/index.ts";
+import { terminalsOf } from "./layout.ts";
+import type { Machine } from "./machine.ts";
+import { forgetSelection, goTo, type Selection } from "./navigation.ts";
+import { type ListedTerminal, type Source, sourceOf, type TabPlace } from "./overview.ts";
+import type { Pane, Target } from "./pane.ts";
+import { Panes } from "./panes.ts";
+import type { Screen, ScreenInput } from "./screen.ts";
+import { type Readable, Store } from "./store.ts";
+import { type View, viewOf } from "./view.ts";
+
+export type Opened =
+  /** 選んだ端末がどこにあるかを、まだ読めていない。 */
+  | { readonly kind: "waiting"; readonly machine: Machine }
+  /** `view` に見えている端末は、どれも `panes` にある。`active` が、打つ先。 */
+  | { readonly kind: "view"; readonly view: View; readonly panes: ReadonlyMap<string, Pane>; readonly active: Pane | null };
+
+export type WorkspaceState = {
+  readonly sources: readonly Source[];
+  /** 何も選んでいなければ null。 */
+  readonly opened: Opened | null;
+};
+
+const keyOf = (machine: string, id: string) => JSON.stringify([machine, id]);
+
+/** 入れてもらっている間の画面。人が選んだものと、マシンの並びに合わせて、見せる端末と打つ先を決める。 */
+export class Workspace {
+  readonly machines: readonly Machine[];
+  readonly panes: Panes;
+  /** 分けて並べる広さがある。 */
+  readonly wide: Readable<boolean>;
+  readonly #state: Store<WorkspaceState>;
+  readonly #stops: readonly (() => void)[];
+  #selection: Selection | null = null;
+  /** 全面にした端末の住所。このブラウザの中だけのこと。 */
+  #zoomed: string | null = null;
+  /** space で最後に見ていたタブ。 */
+  readonly #lastTabs = new Map<string, string>();
+  /** タブで最後に打つ先だった端末の住所。 */
+  readonly #lastTerminals = new Map<string, string>();
+
+  constructor(machines: readonly Machine[], wide: Readable<boolean>, createScreen?: (input: ScreenInput) => Screen) {
+    this.machines = machines;
+    this.wide = wide;
+    this.panes = new Panes((key) => this.#focused(key), createScreen);
+    this.#state = new Store<WorkspaceState>({ sources: machines.map(sourceOf), opened: null });
+    const update = () => this.#update();
+    this.#stops = [wide, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
+      store.subscribe(update),
+    );
+  }
+
+  get state(): Readable<WorkspaceState> {
+    return this.#state;
+  }
+
+  /** 人が一覧かタブの段から、タブを選んだ。前に見ていた端末か、初めの端末を打つ先にする。 */
+  openTab({ machine, tab }: TabPlace): void {
+    const addresses = terminalsOf(tab);
+    const last = this.#lastTerminals.get(keyOf(machine, tab.id));
+    const address = last !== undefined && addresses.includes(last) ? last : (addresses[0] ?? null);
+    this.#go({ machine, tab: tab.id, address });
+    this.#chooseOnly();
+  }
+
+  openSpace(machine: string, space: Space): void {
+    const last = this.#lastTabs.get(keyOf(machine, space.id));
+    const tab = space.tabs.find(({ id }) => id === last) ?? space.tabs[0];
+    if (tab) this.openTab({ machine, space, tab });
+  }
+
+  /** 人が一覧から、端末を 1 つ選んだ。 */
+  openTerminal({ tabs, routes }: ListedTerminal): void {
+    const [place] = tabs;
+    this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address } : { ...routes[0], tab: null });
+    this.panes.active?.choose();
+  }
+
+  /** 人が、いま開いているタブの端末を 1 つ選んだ。 */
+  choose(key: string): void {
+    this.#focused(key);
+    this.panes.active?.choose();
+  }
+
+  /** 端末を 1 つだけ全面にするか、元の並びに戻す。 */
+  toggleZoom(key: string): void {
+    const view = this.#view;
+    const terminal = view?.terminals.find((terminal) => terminal.key === key);
+    if (!view || !terminal) return;
+    // 重ねた裏にあるものは、打つ先にしている間だけ、全面で見えている。
+    const isBehind = view.zoomed && this.#zoomed === null;
+    this.#zoomed = view.zoomed ? null : terminal.address;
+    if (isBehind) return this.#go(this.#selection && { ...this.#selection, address: null });
+    this.#update();
+    this.choose(key);
+  }
+
+  /** 履歴にあるものを開く。`resumed` は、ページを開き直したとき。人が今選んだのではないので、端末の大きさを変えない。 */
+  follow(selection: Selection | null, resumed = false): void {
+    const isKnown = this.machines.some(({ name }) => name === selection?.machine);
+    // 設定から消えたマシン。
+    if (selection && !isKnown) forgetSelection();
+    this.#zoomed = null;
+    this.#selection = isKnown ? selection : null;
+    this.#update();
+    if (!resumed) this.#chooseOnly();
+  }
+
+  dispose(): void {
+    for (const stop of this.#stops) stop();
+    this.panes.dispose();
+    for (const machine of this.machines) machine.dispose();
+  }
+
+  get #view(): View | null {
+    const { opened } = this.#state.get();
+    return opened?.kind === "view" ? opened.view : null;
+  }
+
+  /** 見えている端末に打てるようになったら、打つ先にする。 */
+  #focused(key: string): void {
+    const view = this.#view;
+    const terminal = view?.terminals.find((terminal) => terminal.key === key);
+    if (!view?.place || !terminal || view.active?.key === key) return;
+    this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: terminal.address };
+    goTo(this.#selection);
+    this.#update();
+  }
+
+  #go(selection: Selection | null): void {
+    this.#zoomed = null;
+    this.#selection = selection;
+    if (selection) goTo(selection);
+    this.#update();
+  }
+
+  /** タブを選ぶと、その中のどれかが打つ先になる。見えるのがそれだけなら、人がその端末を選んだのと同じ。 */
+  #chooseOnly(): void {
+    if (this.panes.shown.size === 1) this.panes.active?.choose();
+  }
+
+  #update(): void {
+    const sources = this.machines.map(sourceOf);
+    this.#state.set({ sources, opened: this.#open(sources) });
+  }
+
+  #open(sources: readonly Source[]): Opened | null {
+    const selection = this.#selection;
+    const machine = this.machines.find(({ name }) => name === selection?.machine);
+    if (!selection || !machine) {
+      this.panes.show(new Map(), null);
+      return null;
+    }
+    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed });
+    if (!view) {
+      this.panes.show(new Map(), null);
+      return { kind: "waiting", machine };
+    }
+    this.#remember(view);
+    const wanted = new Map<string, Target>();
+    for (const { content } of view.slots) {
+      if (content.kind !== "terminal") continue;
+      const { key, route } = content.terminal;
+      wanted.set(key, { machine: this.machines.find(({ name }) => name === route.machine) ?? machine, address: route.address });
+    }
+    this.panes.show(wanted, view.active?.key ?? null);
+    return { kind: "view", view, panes: this.panes.shown, active: this.panes.active };
+  }
+
+  #remember({ place, active }: View): void {
+    if (!place) return;
+    this.#lastTabs.set(keyOf(place.machine, place.space.id), place.tab.id);
+    if (active) this.#lastTerminals.set(keyOf(place.machine, place.tab.id), active.address);
+  }
+}

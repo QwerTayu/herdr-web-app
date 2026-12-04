@@ -344,6 +344,23 @@ h2 {
   flex: 1;
   min-height: 0;
   position: relative;
+}
+
+.slot {
+  position: absolute;
+  padding: 1px;
+}
+
+.pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
   /* 重ねて出す知らせの高さを、ここの高さで決める。 */
   container-type: size;
 }
@@ -510,6 +527,11 @@ h2 {
   border-top: 1px solid var(--line);
   /* 帯の上で指を動かしても、ページは動かない。めくるところだけ、横に動く。 */
   touch-action: none;
+}
+
+/* 打つ先がないとき。 */
+.keys:empty {
+  height: calc(63px + var(--bottom));
 }
 
 .keys:has(.fixed > :nth-child(2)) {

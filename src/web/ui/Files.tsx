@@ -1,30 +1,29 @@
 import type { VNode } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
-import type { Pane, Target } from "../pane.ts";
+import type { Pane } from "../pane.ts";
 import type { Picked } from "../prepare.ts";
-import type { Failure } from "../sending.ts";
+import type { Failure, FileSender } from "../sending.ts";
 import { useStore } from "../store.ts";
 import { focusesTerminal, keepFocus } from "./focus.ts";
 
-/** 開いている端末に、ファイルを送る。送ったあとは、続けて打てるようにする。 */
-export function sendFiles(pane: Pane, files: readonly Picked[], target: Target | null): void {
-  pane.files.send(files, target);
-  if (focusesTerminal()) pane.focus();
+/** その端末に、ファイルを送る。送ったあとは、続けて打てるようにする。 */
+export function sendFiles(pane: Pane, files: readonly Picked[]): void {
+  pane.files.send(files);
+  if (pane.isActive && focusesTerminal()) pane.focus();
 }
 
 /**
- * ファイルを選ぶ画面。`open` は、人が `button` を押したその場で呼ぶ。
+ * ファイルを選ぶ画面。`open` は、人が `button` を押したその場で呼ぶ。選んだものは、押したときの端末に送る。
  * `field` は、選んでいる間に切れても、帯をめくっても、端末が替わっても、選んだものを受け取れるように、置いたままにする。
  */
-export function useFilePicker(pane: Pane): { readonly field: VNode; open(button: Element): void } {
+export function useFilePicker(): { readonly field: VNode; open(button: Element, pane: Pane): void } {
   const input = useRef<HTMLInputElement>(null);
-  /** 選び始めたときに開いていた端末。 */
-  const target = useRef<Target | null>(null);
+  const picking = useRef<Pane | null>(null);
   return {
-    open(button) {
+    open(button, pane) {
       const field = input.current;
       if (!field) return;
-      target.current = pane.target;
+      picking.current = pane;
       // iPhone と iPad は、この欄のあるところを起点に、メニューを出す。
       const at = button.getBoundingClientRect();
       const frame = field.offsetParent?.getBoundingClientRect();
@@ -47,37 +46,49 @@ export function useFilePicker(pane: Pane): { readonly field: VNode; open(button:
           const files = [...(currentTarget.files ?? [])].map((file) => ({ file, isFolder: false }));
           // 空にしないと、続けて同じファイルを選んだときに知らされない。
           currentTarget.value = "";
-          sendFiles(pane, files, target.current);
+          if (picking.current) sendFiles(picking.current, files);
         }}
       />
     ),
   };
 }
 
-/** 送っているところと、送れなかったもの。ボタンを押しても、端末に続けて打てる。 */
-export function SendingNotice({ pane }: { pane: Pane }) {
-  const { files } = pane;
-  const state = useStore(files.state);
-  const notice = useRef<HTMLDivElement>(null);
-  const question = useId();
+/** F6 で、打つ先と、送っているファイルの知らせを行き来する。xterm は Tab も端末に送るので、ほかのキーを使う。 */
+export function useNoticeKey(active: Pane | null): void {
   useEffect(() => {
-    // xterm は Tab も端末に送るので、ほかのキーで行き来する。
     const move = (event: KeyboardEvent) => {
-      const button = notice.current?.querySelector("button");
       const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
-      if (key !== "F6" || shiftKey || ctrlKey || altKey || metaKey || !button?.getClientRects().length) return;
+      if (key !== "F6" || shiftKey || ctrlKey || altKey || metaKey) return;
+      const buttons = [...document.querySelectorAll<HTMLElement>(".sending button:first-of-type")];
+      const visible = buttons.filter((button) => button.getClientRects().length > 0);
+      // 打つ先の知らせを先に選ぶ。
+      const button = visible.find((button) => button.closest("[data-active=true]")) ?? visible[0];
+      if (!button) return;
       event.preventDefault();
       event.stopPropagation();
-      if (notice.current?.contains(document.activeElement)) pane.focus();
+      if (document.activeElement?.closest(".sending")) active?.focus();
       else button.focus();
     };
     addEventListener("keydown", move, { capture: true });
     return () => removeEventListener("keydown", move, { capture: true });
-  }, [pane]);
+  }, [active]);
+}
+
+type SendingProps = {
+  readonly files: FileSender;
+  /** 知らせのボタンが消えたあとに、打つ先。 */
+  readonly back: Pane | null;
+};
+
+/** 端末 1 つに送っているところと、送れなかったもの。ボタンを押しても、端末に続けて打てる。 */
+export function SendingNotice({ files, back }: SendingProps) {
+  const state = useStore(files.state);
+  const notice = useRef<HTMLDivElement>(null);
+  const question = useId();
   // キーボードで移ったボタンは、押すか送り終えると消える。指とマウスでは、初めからフォーカスは端末にある。
   const hadFocus = notice.current?.contains(document.activeElement);
   useLayoutEffect(() => {
-    if (hadFocus && !notice.current?.contains(document.activeElement)) pane.focus();
+    if (hadFocus && !notice.current?.contains(document.activeElement)) back?.focus();
   });
   return (
     <div class="sending" role="status" ref={notice} onMouseDown={keepFocus}>

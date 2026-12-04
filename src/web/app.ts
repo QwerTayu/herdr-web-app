@@ -1,8 +1,9 @@
 import { type Barred, type Browsers, fetchMachines, registerBrowser, signOut, unregisterBrowsers } from "./hub.ts";
 import { Machine, retryDelay } from "./machine.ts";
-import { currentPlace, forgetPlace, goTo, goToList } from "./navigation.ts";
-import { Pane, type Target } from "./pane.ts";
+import { currentSelection, forgetLast, forgetSelection, goTo, lastSelection } from "./navigation.ts";
+import type { Screen, ScreenInput } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
+import { Workspace } from "./workspace.ts";
 
 export type AppState =
   | { readonly kind: "loading" }
@@ -17,7 +18,7 @@ export type AppState =
   | Ready;
 
 /** Hub に入れてもらっている間。端末の中身は、ここから先にだけある。 */
-type Ready = { readonly kind: "ready"; readonly machines: readonly Machine[]; readonly pane: Pane };
+type Ready = { readonly kind: "ready"; readonly workspace: Workspace };
 
 /** 登録の番号を送ったところ。 */
 export type Attempt =
@@ -49,9 +50,9 @@ const MAX_CHECKS = 6;
 /** 人が頼んだ、登録を外すこと。 */
 type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
 
-/** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、選んだ端末を 1 つ開く。 */
+/** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、入れてもらえなくなったら、中身を捨てる。 */
 export class App {
-  readonly #createPane: () => Pane;
+  readonly #createWorkspace: (machines: readonly Machine[]) => Workspace;
   readonly #state = new Store<AppState>({ kind: "loading" });
   /** 同じブラウザのほかのタブ。ログインと登録は、どのタブも同じものを使う。 */
   readonly #tabs = new BroadcastChannel("herdr-web-app");
@@ -63,8 +64,9 @@ export class App {
   /** 外せたかどうかが、まだわからないもの。答えが届かなくても、Hub では外れていることがある。ページを開き直すと忘れる。 */
   #unregistering: Unregistering | null = null;
 
-  constructor(createPane = () => new Pane()) {
-    this.#createPane = createPane;
+  /** `wide` は、端末を分けて並べる広さがあるか。 */
+  constructor(wide: Readable<boolean>, createScreen?: (input: ScreenInput) => Screen) {
+    this.#createWorkspace = (machines) => new Workspace(machines, wide, createScreen);
     this.#tabs.onmessage = ({ data }: MessageEvent<Barred | { readonly kind: "registered" }>) => {
       if (data.kind !== "registered") this.#leave(data);
       else if (this.#state.get().kind === "registrationNeeded") void this.#load();
@@ -79,18 +81,6 @@ export class App {
 
   get state(): Readable<AppState> {
     return this.#state;
-  }
-
-  /** 人が一覧から端末を選んだ。 */
-  open(target: Target): void {
-    const state = this.#state.get();
-    if (state.kind !== "ready") return;
-    goTo({ machine: target.machine.name, address: target.address });
-    state.pane.open(target);
-  }
-
-  backToList(): void {
-    goToList();
   }
 
   /** 人が入れた番号で、このブラウザを登録する。 */
@@ -154,7 +144,7 @@ export class App {
     const state = this.#state.get();
     // つなぎ直す前に聞く。つなぎ直しを断られてからでは、前の中身がその分長く見える。
     void this.#confirm();
-    if (state.kind === "ready") for (const machine of state.machines) machine.wake();
+    if (state.kind === "ready") for (const machine of state.workspace.machines) machine.wake();
     if (state.kind === "unreachable") void this.#load();
   }
 
@@ -174,8 +164,9 @@ export class App {
     const state = this.#state.get();
     // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
     if (state.kind !== "ready" || document.visibilityState === "visible" || this.#checks === 0) return;
-    const inUse = this.#checks < MAX_CHECKS ? state.pane.files.sendingTo : null;
-    for (const machine of state.machines) if (machine !== inUse) machine.pause();
+    const { machines, panes } = state.workspace;
+    const inUse = this.#checks < MAX_CHECKS ? panes.sendingTo.get() : new Set();
+    for (const machine of machines) if (!inUse.has(machine)) machine.pause();
   }
 
   /**
@@ -186,7 +177,7 @@ export class App {
     const state = this.#state.get();
     const unregistering = this.#unregistering;
     if (state.kind !== "ready" || unregistering?.sending) return;
-    const resting = state.machines.every((machine) => ["paused", "stopped"].includes(machine.state.get().kind));
+    const resting = state.workspace.machines.every((machine) => ["paused", "stopped"].includes(machine.state.get().kind));
     if (!resting && !unregistering) return;
     const reply = await fetchMachines().catch(() => null);
     if (reply === null || this.#state.get() !== state) return;
@@ -200,16 +191,19 @@ export class App {
     try {
       const reply = await fetchMachines();
       if (this.#state.get().kind === "ready") return;
+      if (reply.kind === "registrationNeeded") forgetLast();
       if (reply.kind !== "ok") return this.#state.set(screenFor(reply));
       // 捨てた Machine から遅れて届いた知らせで、次の画面を捨てない。
       const barred = (why: Barred) => {
         if (this.#state.get() === ready) this.#barred(why);
       };
-      const machines = reply.machines.map((name) => new Machine(name, barred));
-      const ready: Ready = { kind: "ready", machines, pane: this.#createPane() };
+      const workspace = this.#createWorkspace(reply.machines.map((name) => new Machine(name, barred)));
+      const ready: Ready = { kind: "ready", workspace };
       // 隠れている間に送り終えたら、次に調べるのを待たずに切る。
-      ready.pane.files.state.subscribe(() => this.#rest());
+      workspace.panes.sendingTo.subscribe(() => this.#rest());
       this.#state.set(ready);
+      const last = lastSelection();
+      if (last) goTo(last);
       this.#follow(true);
     } catch {
       this.#state.set({ kind: "unreachable" });
@@ -232,9 +226,8 @@ export class App {
     if (state.kind !== "ready") return;
     const signsOut = why.kind === "registrationNeeded" && this.#unregistering?.browsers === "this";
     this.#unregistering = null;
-    if (why.kind === "registrationNeeded") forgetPlace();
-    state.pane.dispose();
-    for (const machine of state.machines) machine.dispose();
+    if (why.kind === "registrationNeeded") forgetSelection();
+    state.workspace.dispose();
     this.#state.set(screen);
     if (signsOut) signOut();
   }
@@ -242,13 +235,7 @@ export class App {
   /** 履歴にある端末を開く。なければ一覧に戻る。 */
   #follow(resumed: boolean): void {
     const state = this.#state.get();
-    if (state.kind !== "ready") return;
-    const place = currentPlace();
-    const machine = state.machines.find(({ name }) => name === place?.machine);
-    if (place && machine) return state.pane.open({ machine, address: place.address }, resumed);
-    // 設定から消えたマシン。
-    if (place) forgetPlace();
-    state.pane.close();
+    if (state.kind === "ready") state.workspace.follow(currentSelection(), resumed);
   }
 }
 

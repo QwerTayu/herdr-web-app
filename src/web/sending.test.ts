@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Machine } from "./machine.ts";
-import { Pane, type Target } from "./pane.ts";
+import type { Pane } from "./pane.ts";
+import { Panes } from "./panes.ts";
 import { Screen, type ScreenInput } from "./screen.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 
@@ -8,6 +9,8 @@ const MINUTE = 60_000;
 
 let hub: FakeHub;
 let machine: Machine;
+let panes: Panes;
+/** 最後に開いた端末と、その画面。 */
 let pane: Pane;
 let browser: ScreenInput;
 
@@ -19,33 +22,40 @@ beforeEach(async () => {
   machine = new Machine("box", () => {});
   hub.latest.open();
   await settle();
-  pane = new Pane((input) => {
-    browser = input;
-    return new Screen(input);
-  });
-  browser.fitted({ cols: 45, rows: 30 });
+  panes = new Panes(
+    () => {},
+    (input) => {
+      browser = input;
+      return new Screen(input);
+    },
+  );
 });
 
 afterEach(() => {
-  pane.close();
+  panes.dispose();
   machine.dispose();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-type Opened = { readonly socket: FakeSocket; readonly channel: number; readonly target: Target };
+type Opened = { readonly socket: FakeSocket; readonly channel: number };
 
 /** つなぐ頼みに、core が答える。 */
 async function accept(address: string): Promise<Opened> {
   const attach = hub.latest.attaches.findLast((attach) => attach.terminal === address);
-  if (!attach || !pane.target) throw new Error(`${address} につないでいない`);
+  if (!attach) throw new Error(`${address} につないでいない`);
   attach.accept();
   await settle();
-  return { socket: hub.latest, channel: attach.channel, target: pane.target };
+  return { socket: hub.latest, channel: attach.channel };
 }
 
+/** 人が端末を 1 つ選んだ。前の端末は見えなくなる。 */
 function open(address: string): Promise<Opened> {
-  pane.open({ machine, address });
+  panes.show(new Map([[address, { machine, address }]]), address);
+  if (!panes.active) throw new Error("端末を開いていない");
+  pane = panes.active;
+  pane.choose();
+  browser.fitted({ cols: 45, rows: 30 });
   return accept(address);
 }
 
@@ -60,14 +70,14 @@ async function reconnect(address: string): Promise<Opened> {
 
 const text = (name: string, size = 10) => ({ file: new File(["x".repeat(size)], name), isFolder: false });
 /** 送り直すためのものは除く。送り直せるかは `retriable` と、送り直した結果で見る。 */
-function state() {
-  const state = pane.files.state.get();
+function state({ files } = pane) {
+  const state = files.state.get();
   if (state.kind !== "failed") return state;
   const failures = state.failures.map(({ again: _, ...failure }) => failure);
   return { kind: state.kind, sent: state.sent, failures };
 }
-function retriable(): boolean {
-  const state = pane.files.state.get();
+function retriable({ files } = pane): boolean {
+  const state = files.state.get();
   return state.kind === "failed" && state.retriable;
 }
 const landed = () => hub.files.landed.map(({ name }) => name);
@@ -78,8 +88,8 @@ const sent = () => until(() => state().kind === "idle");
 
 describe("選んだファイルを送る", () => {
   test("開いている端末に 1 つずつ置き、置いた場所を、選んだ順に、Enter なしで貼り付ける", async () => {
-    const { socket, channel, target } = await open("t1");
-    pane.files.send([text("b.txt"), text("a.pdf"), text("a.pdf")], target);
+    const { socket, channel } = await open("t1");
+    pane.files.send([text("b.txt"), text("a.pdf"), text("a.pdf")]);
     await sent();
     expect(hub.files.landed).toMatchObject([
       { terminal: "t1", name: "b.txt", bytes: new TextEncoder().encode("x".repeat(10)) },
@@ -90,39 +100,39 @@ describe("選んだファイルを送る", () => {
   });
 
   test("プログラムが頼んでいれば、貼り付けの印を付ける", async () => {
-    const { socket, channel, target } = await open("t1");
+    const { socket, channel } = await open("t1");
     socket.data(channel, "\x1b[?2004h");
     await settle();
-    pane.files.send([text("a.txt")], target);
+    pane.files.send([text("a.txt")]);
     await sent();
     expect(socket.typed(channel)).toBe("\x1b[200~/state/files/t1/a.txt \x1b[201~");
   });
 
   test.each(["", "\x1b[?2004h"])("敵意のある名前でも、印を抜け出さず、改行も打たない（%j）", async (mode) => {
-    const { socket, channel, target } = await open("t1");
+    const { socket, channel } = await open("t1");
     socket.data(channel, `${mode}$ `);
     await settle();
-    pane.files.send([text("a\x1b[201~\rtouch pwned\r;$(id)`id`'\".txt"), text("-rf\n/")], target);
+    pane.files.send([text("a\x1b[201~\rtouch pwned\r;$(id)`id`'\".txt"), text("-rf\n/")]);
     await sent();
     const typed = socket.typed(channel).replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "");
     expect(typed).toBe("/state/files/t1/a_201_touch_pwned_id_id.txt /state/files/t1/rf ");
   });
 
   test("core の先にあるマシンの端末にも送れる", async () => {
-    const { socket, channel, target } = await open("box2/t1");
-    pane.files.send([text("a.txt")], target);
+    const { socket, channel } = await open("box2/t1");
+    pane.files.send([text("a.txt")]);
     await sent();
     expect(socket.calls).toContain("terminal.put");
     expect(socket.typed(channel)).toBe("/state/files/box2/t1/a.txt ");
   });
 
   test("送っている途中に選んだものは、続きに送る", async () => {
-    const { target } = await open("t1");
+    await open("t1");
     hub.files.holding = true;
-    pane.files.send([text("a.txt")], target);
+    pane.files.send([text("a.txt")]);
     await until(() => hub.files.received > 0);
     expect(state()).toMatchObject({ kind: "sending", index: 1, total: 1 });
-    pane.files.send([text("b.txt"), text("c.txt")], target);
+    pane.files.send([text("b.txt"), text("c.txt")]);
     expect(state()).toMatchObject({ kind: "sending", index: 1, total: 3 });
     hub.files.release();
     await sent();
@@ -132,11 +142,11 @@ describe("選んだファイルを送る", () => {
   describe("送っている間に", () => {
     /** 2 つ送り始め、1 つ目の答えを待つ間に `act` をする。 */
     async function typeWhileSending(act: () => void, mode = ""): Promise<string> {
-      const { socket, channel, target } = await open("t1");
+      const { socket, channel } = await open("t1");
       socket.data(channel, `${mode}$ `);
       await settle();
       hub.files.holding = true;
-      pane.files.send([text("a.txt"), text("b.txt")], target);
+      pane.files.send([text("a.txt"), text("b.txt")]);
       await until(() => hub.files.received > 0);
       act();
       hub.files.release();
@@ -165,26 +175,26 @@ describe("選んだファイルを送る", () => {
   });
 
   test("送り始める前に打った文字には、これまでどおり、続けて貼り付ける", async () => {
-    const { socket, channel, target } = await open("t1");
+    const { socket, channel } = await open("t1");
     browser.typed("cat ");
-    pane.files.send([text("a.txt")], target);
+    pane.files.send([text("a.txt")]);
     await sent();
     expect(socket.typed(channel)).toBe("cat /state/files/t1/a.txt ");
   });
 
   test("何も選ばなければ、何もしない", async () => {
-    const { target } = await open("t1");
-    pane.files.send([], target);
+    await open("t1");
+    pane.files.send([]);
     expect(state()).toEqual({ kind: "idle" });
   });
 });
 
 describe("送れないもの", () => {
   test("フォルダ・空のファイル・8 MB を超えるファイルは、送り始める前に断り、残りは送る", async () => {
-    const { socket, channel, target } = await open("t1");
+    const { socket, channel } = await open("t1");
     const limit = 8 * 1024 * 1024;
     const folder = { ...text("folder"), isFolder: true };
-    pane.files.send([folder, text("empty.txt", 0), text("big.bin", limit + 1), text("just.bin", limit)], target);
+    pane.files.send([folder, text("empty.txt", 0), text("big.bin", limit + 1), text("just.bin", limit)]);
     await until(() => state().kind === "failed");
     expect(state()).toEqual({
       kind: "failed",
@@ -204,18 +214,18 @@ describe("送れないもの", () => {
   });
 
   test("選んだあとで読めなくなったファイルは、そう伝えて、残りは送る", async () => {
-    const { target } = await open("t1");
+    await open("t1");
     const lost = text("lost.txt");
     vi.spyOn(lost.file, "arrayBuffer").mockRejectedValue(new DOMException("gone", "NotFoundError"));
-    pane.files.send([lost, text("a.txt")], target);
+    pane.files.send([lost, text("a.txt")]);
     await until(() => state().kind === "failed");
     expect(state()).toEqual({ kind: "failed", sent: 1, failures: [{ name: "lost.txt", why: "unreadable" }] });
   });
 
   test("core が断ったら、そのわけを伝え、何も貼り付けない", async () => {
-    const { socket, channel, target } = await open("t1");
+    const { socket, channel } = await open("t1");
     hub.files.refuse = { kind: "internal", message: "cannot write the file: no space" };
-    pane.files.send([text("a.txt")], target);
+    pane.files.send([text("a.txt")]);
     await until(() => state().kind === "failed");
     const failure = { name: "a.txt", why: "refused", message: "cannot write the file: no space" };
     expect(state()).toEqual({ kind: "failed", sent: 0, failures: [failure] });
@@ -228,9 +238,9 @@ describe("送れないもの", () => {
   });
 
   test("端末が終わっていると core が答えたら、残りもやめる", async () => {
-    const { target } = await open("t1");
+    await open("t1");
     hub.files.refuse = { kind: "finished", message: "t1 has finished" };
-    pane.files.send([text("a.txt"), text("b.txt")], target);
+    pane.files.send([text("a.txt"), text("b.txt")]);
     await until(() => state().kind === "failed");
     expect(state()).toEqual({
       kind: "failed",
@@ -248,11 +258,11 @@ describe("途中で様子が変わったら", () => {
   /** 1 つ目は送り終え、2 つ目は core の答えを待っている。 */
   async function halfway(): Promise<Opened> {
     const opened = await open("t1");
-    pane.files.send([text("first.txt")], opened.target);
+    pane.files.send([text("first.txt")]);
     await sent();
     hub.files.holding = true;
     const before = hub.files.received;
-    pane.files.send([text("a.txt", 9_000), text("b.txt")], opened.target);
+    pane.files.send([text("a.txt", 9_000), text("b.txt")]);
     await until(() => hub.files.received > before);
     return opened;
   }
@@ -267,8 +277,10 @@ describe("途中で様子が変わったら", () => {
 
   test("別の端末に移ると、どこにも貼り付けず、core に残った分を消す", async () => {
     const { socket } = await halfway();
+    const before = pane;
     const other = await open("t2");
-    expect(state()).toEqual(abandoned("left"));
+    expect([state(before), state()]).toEqual([abandoned("left"), { kind: "idle" }]);
+    expect(panes.left.get()).toEqual([before.files]);
     hub.files.release();
     await until(() => hub.files.unfinished === 0);
     await vi.advanceTimersByTimeAsync(MINUTE);
@@ -278,7 +290,7 @@ describe("途中で様子が変わったら", () => {
 
   test("一覧に戻ってから同じ端末を開き直しても、続きを送らない", async () => {
     await halfway();
-    pane.close();
+    panes.show(new Map(), null);
     expect(state()).toEqual(abandoned("left"));
     const again = await open("t1");
     hub.files.release();
@@ -306,12 +318,12 @@ describe("途中で様子が変わったら", () => {
   });
 
   test("人がやめると、何も貼り付けず、core に残った分を消す。次に選んだものは送れる", async () => {
-    const { socket, channel, target } = await halfway();
+    const { socket, channel } = await halfway();
     pane.files.cancel();
     expect(state()).toEqual({ kind: "idle" });
     hub.files.release();
     await until(() => hub.files.unfinished === 0);
-    pane.files.send([text("c.txt")], target);
+    pane.files.send([text("c.txt")]);
     await until(() => landed().length === 2);
     await sent();
     expect(landed()).toEqual(["first.txt", "c.txt"]);
@@ -330,7 +342,7 @@ describe("撮った場所などの記録を除けない写真は", () => {
   /** 写真を 2 枚とほかのファイルを送り、写真のことを聞かれている。 */
   async function asked(): Promise<Opened> {
     const opened = await open("t1");
-    pane.files.send([heic("IMG_1.HEIC"), text("a.txt"), heic("IMG_2.HEIC")], opened.target);
+    pane.files.send([heic("IMG_1.HEIC"), text("a.txt"), heic("IMG_2.HEIC")]);
     await until(() => state().kind === "asking");
     expect(state()).toEqual({ kind: "asking", names: ["IMG_1.HEIC", "IMG_2.HEIC"] });
     return opened;
@@ -357,8 +369,8 @@ describe("撮った場所などの記録を除けない写真は", () => {
   });
 
   test("聞いている間に選んだものは、すぐに送る。そのあとで、また聞く", async () => {
-    const { target } = await asked();
-    pane.files.send([text("b.txt")], target);
+    await asked();
+    pane.files.send([text("b.txt")]);
     await until(() => landed().includes("b.txt"));
     await until(() => state().kind === "asking");
     pane.files.decide(false);
@@ -378,14 +390,15 @@ describe("撮った場所などの記録を除けない写真は", () => {
 
   test("別の端末に移ると、聞くのをやめて送らない。戻ってもう一度送るときは、また聞く", async () => {
     await asked();
+    const first = pane;
     await open("t2");
     const left = [
       { name: "IMG_1.HEIC", why: "left" },
       { name: "IMG_2.HEIC", why: "left" },
     ];
-    expect(state()).toEqual({ kind: "failed", sent: 1, failures: left });
-    pane.files.decide(true);
-    expect(state().kind).toBe("failed");
+    expect(state(first)).toEqual({ kind: "failed", sent: 1, failures: left });
+    first.files.decide(true);
+    expect(state(first).kind).toBe("failed");
     await open("t1");
     pane.files.retry();
     await until(() => state().kind === "asking");
@@ -397,10 +410,10 @@ describe("撮った場所などの記録を除けない写真は", () => {
 
 describe("何も届かないうちに切れたら", () => {
   test("送り始めてから、黙って切れていたとわかっても、つながったら 1 度だけ送る", async () => {
-    const { target } = await open("t1");
+    await open("t1");
     hub.silent = true;
     await vi.advanceTimersByTimeAsync(10_000);
-    pane.files.send([text("photo.txt")], target);
+    pane.files.send([text("photo.txt")]);
     await until(() => state().kind === "sending");
     machine.wake();
     await vi.advanceTimersByTimeAsync(4_100);
@@ -415,9 +428,9 @@ describe("何も届かないうちに切れたら", () => {
   });
 
   test("頼みは届いていても、答えがなければ、つながったら送る。先に断ったものは、もう一度断らない", async () => {
-    const { socket, target } = await open("t1");
+    const { socket } = await open("t1");
     hub.files.holding = "terminal.put_begin";
-    pane.files.send([text("empty.txt", 0), text("a.txt"), text("b.txt")], target);
+    pane.files.send([text("empty.txt", 0), text("a.txt"), text("b.txt")]);
     await until(() => socket.calls.includes("terminal.put_begin"));
     socket.drop();
     expect(state()).toEqual({ kind: "waiting", total: 3 });
@@ -433,12 +446,12 @@ describe("何も届かないうちに切れたら", () => {
 describe("もう一度送ると", () => {
   /** 1 つ目は送り終え、2 つ目の途中で切れた。 */
   async function dropHalfway(address: string, holding: FakeHub["files"]["holding"]): Promise<void> {
-    const { socket, target } = await open(address);
-    pane.files.send([text("first.txt")], target);
+    const { socket } = await open(address);
+    pane.files.send([text("first.txt")]);
     await sent();
     hub.files.holding = holding;
     const before = socket.calls.length;
-    pane.files.send([text("a.txt"), text("b.txt")], target);
+    pane.files.send([text("a.txt"), text("b.txt")]);
     const held = holding === true ? /put(_chunk)?$/ : /put_finish$/;
     await until(() => socket.calls.slice(before).some((method) => held.test(method)));
     socket.drop();
@@ -474,15 +487,16 @@ describe("もう一度送ると", () => {
   });
 
   test("ほかの端末には送らない。選んだ端末に戻れば送れる", async () => {
-    const { target } = await open("t1");
+    await open("t1");
+    const first = pane;
     const other = await open("t2");
-    pane.files.send([text("a.txt")], target);
-    expect([state().kind, retriable()]).toEqual(["failed", false]);
-    pane.files.retry();
-    expect(state().kind).toBe("failed");
+    first.files.send([text("a.txt")]);
+    expect([state(first).kind, retriable(first), state().kind]).toEqual(["failed", false, "idle"]);
+    first.files.retry();
+    expect(state(first).kind).toBe("failed");
 
     const { socket, channel } = await open("t1");
-    expect(retriable()).toBe(true);
+    expect([retriable(), panes.left.get()]).toEqual([true, []]);
     pane.files.retry();
     await sent();
     expect(hub.files.landed).toMatchObject([{ terminal: "t1", name: "a.txt" }]);
@@ -494,22 +508,22 @@ describe("分けて送れない端末では", () => {
   const puts = (socket: FakeSocket) => socket.calls.filter((method) => method === "terminal.put").length;
 
   /** 選んで、中身を読み終え、送れるようになるまで待つ。 */
-  async function sendAndRead(name: string, target: Target): Promise<void> {
+  async function sendAndRead(name: string): Promise<void> {
     const picked = text(name);
     const reading = vi.spyOn(picked.file, "arrayBuffer");
-    pane.files.send([picked], target);
+    pane.files.send([picked]);
     await until(() => reading.mock.settledResults[0]?.type === "fulfilled");
     await settle();
   }
 
   test("やめたものが回線に残っていれば、終わるまで次を送らない。待つ間にやめたものは送らない", async () => {
-    const { socket, channel, target } = await open("box2/t1");
+    const { socket, channel } = await open("box2/t1");
     hub.files.holding = true;
-    await sendAndRead("a.txt", target);
+    await sendAndRead("a.txt");
     pane.files.cancel();
-    await sendAndRead("b.txt", target);
+    await sendAndRead("b.txt");
     pane.files.cancel();
-    await sendAndRead("c.txt", target);
+    await sendAndRead("c.txt");
     expect(puts(socket)).toBe(1);
 
     hub.files.release();
@@ -521,11 +535,11 @@ describe("分けて送れない端末では", () => {
 
 describe("選んでいる間に", () => {
   test("画面が 5 分より長く隠れて接続を休んでも、戻ったら、選んだ端末に送る", async () => {
-    const { target } = await open("t1");
+    await open("t1");
     // カメラなどが画面を覆っている。
     machine.pause();
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
-    pane.files.send([text("photo.txt")], target);
+    pane.files.send([text("photo.txt")]);
     expect(state()).toEqual({ kind: "waiting", total: 1 });
     expect(hub.files.received).toBe(0);
     machine.wake();
@@ -537,19 +551,20 @@ describe("選んでいる間に", () => {
   });
 
   test("別の端末に移っていたら、どちらにも送らない", async () => {
-    const before = await open("t1");
+    await open("t1");
+    const before = pane;
     const after = await open("t2");
-    pane.files.send([text("a.txt")], before.target);
-    expect(state()).toEqual({ kind: "failed", sent: 0, failures: [{ name: "a.txt", why: "left" }] });
+    before.files.send([text("a.txt")]);
+    expect(state(before)).toEqual({ kind: "failed", sent: 0, failures: [{ name: "a.txt", why: "left" }] });
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(hub.files.received).toBe(0);
     expect(hub.latest.typed(after.channel)).toBe("");
   });
 
   test("つながるのを待っている間に、人がやめられる", async () => {
-    const { target, socket } = await open("t1");
+    const { socket } = await open("t1");
     socket.drop();
-    pane.files.send([text("a.txt")], target);
+    pane.files.send([text("a.txt")]);
     expect(state().kind).toBe("waiting");
     pane.files.cancel();
     await reconnect("t1");

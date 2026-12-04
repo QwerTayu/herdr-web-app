@@ -1,8 +1,9 @@
 import type { Terminal as Xterm } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Machine } from "./machine.ts";
-import { Pane } from "./pane.ts";
-import { Screen, type ScreenInput } from "./screen.ts";
+import type { Pane } from "./pane.ts";
+import { Panes } from "./panes.ts";
+import { Screen, type ScreenInput, type Size } from "./screen.ts";
 import { type Attach, FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 
 // 画面は本物の xterm で、DOM に置かずに使う。大きさと打鍵は、ブラウザの代わりにテストが伝える。
@@ -25,6 +26,8 @@ const SOMEONE_ELSES = { cols: 200, rows: 60 };
 
 let hub: FakeHub;
 let machine: Machine;
+let panes: Panes;
+/** 最後に開いた端末と、その画面。 */
 let pane: Pane;
 let browser: ScreenInput;
 
@@ -36,14 +39,17 @@ beforeEach(async () => {
   machine = new Machine("box", () => {});
   hub.latest.open();
   await settle();
-  pane = new Pane((input) => {
-    browser = input;
-    return new Screen(input);
-  });
+  panes = new Panes(
+    () => {},
+    (input) => {
+      browser = input;
+      return new Screen(input);
+    },
+  );
 });
 
 afterEach(() => {
-  pane.close();
+  panes.dispose();
   machine.dispose();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -62,10 +68,22 @@ const attachTo = (socket: FakeSocket, address: string): Attach => {
   return attach;
 };
 
+/** 人が端末を 1 つ選んだ。`size` は、画面に入る大きさ。 */
+function choose(address: string, size: Size | null = PHONE): void {
+  panes.show(new Map([[address, { machine, address }]]), address);
+  if (!panes.active) throw new Error("端末を開いていない");
+  if (pane === panes.active) return;
+  pane = panes.active;
+  pane.choose();
+  if (size) browser.fitted(size);
+}
+
+/** 一覧に戻った。 */
+const leave = () => panes.show(new Map(), null);
+
 /** 端末を選び、core が認めて、最初の画面が届いたところ。 */
 async function openT1(size = PHONE) {
-  browser.fitted(size);
-  pane.open({ machine, address: "t1" });
+  choose("t1", size);
   const { accept, channel } = attachTo(hub.latest, "t1");
   accept();
   hub.latest.data(channel, "$ ");
@@ -88,7 +106,7 @@ const resizes = (socket: FakeSocket, channel: number) =>
 
 describe("つなぐ", () => {
   test("選んだ端末に、画面に入る大きさでつなぐ。大きさがわかるまでは待つ", async () => {
-    pane.open({ machine, address: "t1" });
+    choose("t1", null);
     expect(hub.latest.attaches).toEqual([]);
     expect(pane.state.get().kind).toBe("opening");
     browser.fitted(PHONE);
@@ -104,7 +122,7 @@ describe("つなぐ", () => {
 
   test("同じ端末をもう 1 度選んでも、つなぎ直さない", async () => {
     const { socket } = await openT1();
-    pane.open({ machine, address: "t1" });
+    choose("t1");
     expect(socket.attaches).toHaveLength(1);
   });
 
@@ -118,8 +136,7 @@ describe("つなぐ", () => {
   });
 
   test("core が断ったら、そのわけを伝える。端末が戻ってきたら開く", async () => {
-    browser.fitted(PHONE);
-    pane.open({ machine, address: "t1" });
+    choose("t1");
     attachTo(hub.latest, "t1").refuse("finished");
     await settle();
     expect(pane.state.get()).toMatchObject({ kind: "refused", error: { kind: "finished" } });
@@ -132,8 +149,7 @@ describe("つなぐ", () => {
 
   describe("core が、今はつなげないと断ったら", () => {
     beforeEach(async () => {
-      browser.fitted(PHONE);
-      pane.open({ machine, address: "t1" });
+      choose("t1");
       attachTo(hub.latest, "t1").refuse("unavailable");
       await settle();
     });
@@ -147,7 +163,7 @@ describe("つなぐ", () => {
         socket.heartbeat();
         if (socket.attaches.length === times.length) continue;
         times.push(Date.now());
-        expect(pane.state.get()).toMatchObject({ kind: "unavailable", target: { address: "t1" } });
+        expect(pane.state.get()).toMatchObject({ kind: "unavailable" });
         attachTo(socket, "t1").refuse("unavailable");
       }
       const waits = times.slice(1).map((time, i) => time - (times[i] ?? 0));
@@ -163,7 +179,7 @@ describe("つなぐ", () => {
     });
 
     test("別の端末を選んだら、もう試さない", async () => {
-      pane.open({ machine, address: "t2" });
+      choose("t2");
       await vi.advanceTimersByTimeAsync(60_000);
       expect(hub.latest.attaches.map((attach) => attach.terminal)).toEqual(["t1", "t2"]);
     });
@@ -184,8 +200,7 @@ describe("つなぐ", () => {
 describe("つないだ返事と同じかたまりで", () => {
   /** 返事のすぐあとに `next` が届いてから、画面が返事を読む。 */
   async function openWith(next: (socket: FakeSocket, channel: number) => void) {
-    browser.fitted(PHONE);
-    pane.open({ machine, address: "t1" });
+    choose("t1");
     const socket = hub.latest;
     const { accept, channel } = attachTo(socket, "t1");
     accept();
@@ -232,7 +247,7 @@ describe("つないだ返事と同じかたまりで", () => {
 describe("端末を切り替える", () => {
   test("前の端末から離れ、前の画面は残らない", async () => {
     const { socket, channel } = await openT1();
-    pane.open({ machine, address: "t2" });
+    choose("t2");
     expect(socket.frames).toContainEqual({ channel, kind: "close", reason: null });
     await settle();
     expect(shown()).toBe("");
@@ -240,7 +255,7 @@ describe("端末を切り替える", () => {
 
   test("前の端末から遅れて届いたデータと終わりは、今の画面に関わらない", async () => {
     const { socket, channel } = await openT1();
-    pane.open({ machine, address: "t2" });
+    choose("t2");
     const second = attachTo(socket, "t2");
     second.accept();
     socket.data(second.channel, "second");
@@ -249,13 +264,13 @@ describe("端末を切り替える", () => {
     socket.end(channel, null);
     await settle();
     expect(shown()).toBe("second");
-    expect(pane.state.get()).toMatchObject({ kind: "open", target: { address: "t2" } });
+    expect(pane.state.get()).toMatchObject({ kind: "open" });
   });
 
   test("前の端末の、まだ書き終えていないデータへの応答を、今の端末に送らない", async () => {
     const { socket, channel } = await openT1();
     socket.data(channel, "\x1b[c");
-    pane.open({ machine, address: "t2" });
+    choose("t2");
     const second = attachTo(socket, "t2");
     second.accept();
     await settle();
@@ -271,8 +286,7 @@ describe("端末を切り替える", () => {
   });
 
   test("続けて切り替えると、返事の順にかかわらず、最後に選んだ端末になる", async () => {
-    browser.fitted(PHONE);
-    for (const address of ["t1", "t2", "t3"]) pane.open({ machine, address });
+    for (const address of ["t1", "t2", "t3"]) choose(address);
     const socket = hub.latest;
     for (const address of ["t3", "t1", "t2"]) {
       const { accept, channel } = attachTo(socket, address);
@@ -281,7 +295,7 @@ describe("端末を切り替える", () => {
     }
     await settle();
     expect(shown()).toBe("I am t3");
-    expect(pane.state.get()).toMatchObject({ kind: "open", target: { address: "t3" } });
+    expect(pane.state.get()).toMatchObject({ kind: "open" });
     const closed = socket.frames.filter(({ kind }) => kind === "close").map(({ channel }) => channel);
     expect(closed.sort()).toEqual([attachTo(socket, "t1").channel, attachTo(socket, "t2").channel]);
 
@@ -291,7 +305,7 @@ describe("端末を切り替える", () => {
 
   test("一覧に戻ると、端末から離れ、つなぎ直しもしない", async () => {
     const { socket, channel } = await openT1();
-    pane.close();
+    leave();
     expect(socket.frames).toContainEqual({ channel, kind: "close", reason: null });
     expect((await reconnect()).attaches).toEqual([]);
   });
@@ -306,7 +320,7 @@ describe("切れたとき", () => {
     const before = shown();
     socket.drop();
     await settle();
-    expect(pane.state.get()).toMatchObject({ kind: "reconnecting", target: { address: "t1" } });
+    expect(pane.state.get()).toMatchObject({ kind: "reconnecting" });
     expect(shown()).toBe(before);
 
     const next = await reconnect();
@@ -409,13 +423,11 @@ describe("切れたとき", () => {
 });
 
 describe("選んでから、つながるまで", () => {
-  beforeEach(() => browser.fitted(PHONE));
-
   /** 切れている間に選び、`ms` のあとにマシンがつながった。 */
   async function openAfter(ms: number): Promise<FakeSocket> {
     hub.latest.drop(4003);
     await settle();
-    pane.open({ machine, address: "t1" });
+    choose("t1");
     await vi.advanceTimersByTimeAsync(ms);
     hub.latest.open();
     await settle();
@@ -437,13 +449,13 @@ describe("選んでから、つながるまで", () => {
   });
 
   test("返事が来る前に切れたら、すぐにつなぎ直しても、人の操作に数えない", async () => {
-    pane.open({ machine, address: "t1" });
+    choose("t1");
     expect(hub.latest.attaches).toMatchObject([{ resumed: false }]);
     expect((await reconnect()).attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
   });
 
   test("断られたら、すぐに端末が戻ってきても、人の操作に数えない", async () => {
-    pane.open({ machine, address: "t1" });
+    choose("t1");
     attachTo(hub.latest, "t1").refuse("unavailable");
     await settle();
     hub.latest.event("restarted", "t1", terminal("t1"));
@@ -621,7 +633,7 @@ describe("打つ", () => {
   test("押してあった Ctrl と Alt を、次の端末に持ち込まない", async () => {
     const { socket } = await openT1();
     arm(BOTH);
-    pane.open({ machine, address: "t2" });
+    choose("t2");
     const second = attachTo(socket, "t2");
     second.accept();
     await settle();
@@ -723,7 +735,7 @@ describe("打つ", () => {
     test("別の端末に移ると、止まる", async () => {
       const { socket } = await openT1();
       pane.keys.hold("down");
-      pane.open({ machine, address: "t2" });
+      choose("t2");
       const second = attachTo(socket, "t2");
       second.accept();
       await vi.advanceTimersByTimeAsync(5_000);
@@ -734,7 +746,7 @@ describe("打つ", () => {
   test("貼り付けは、プログラムが頼んだときだけ印で囲む", async () => {
     const paste = () => pane.paste("one\ntwo\r\nthree");
     expect(await typedAfter("", paste)).toBe("one\rtwo\rthree");
-    pane.close();
+    leave();
     expect(await typedAfter(BRACKETED_PASTE, paste)).toBe("\x1b[200~one\rtwo\rthree\x1b[201~");
   });
 
@@ -749,31 +761,28 @@ describe("打つ", () => {
 
   test("入力欄の文は、書いた端末にだけ、1 度だけ貼り付ける。送れなければ残る", async () => {
     const { socket, channel } = await openT1();
-    const [t1, t2] = [
-      { machine, address: "t1" },
-      { machine, address: "t2" },
-    ];
-    pane.drafts.write(t1, "for t1");
-    pane.open(t2);
+    const first = pane;
+    first.draft = "for t1";
+    choose("t2");
     const second = attachTo(socket, "t2");
-    expect([pane.drafts.read(t2), pane.sendDraft()]).toEqual(["", true]);
-    pane.drafts.write(t2, "for t2");
+    expect([pane.draft, pane.sendDraft()]).toEqual(["", true]);
+    pane.draft = "for t2";
     // まだつながっていない。
-    expect([pane.sendDraft(), pane.drafts.read(t2)]).toEqual([false, "for t2"]);
+    expect([pane.sendDraft(), pane.draft]).toEqual([false, "for t2"]);
     second.accept();
     await settle();
     expect([pane.sendDraft(), pane.sendDraft()]).toEqual([true, true]);
     expect([socket.typed(channel), socket.typed(second.channel)]).toEqual(["", "for t2"]);
-    expect([pane.drafts.read(t1), pane.drafts.read(t2)]).toEqual(["for t1", ""]);
+    expect([first.draft, pane.draft]).toEqual(["for t1", ""]);
   });
 
   test("入力欄の文は、貼り付けと同じ形で送る。終わりの改行は送らない", async () => {
     const send = () => {
-      pane.drafts.write({ machine, address: "t1" }, "one\n  two \n\n  ");
+      pane.draft = "one\n  two \n\n  ";
       pane.sendDraft();
     };
     expect(await typedAfter(BRACKETED_PASTE, send)).toBe("\x1b[200~one\r  two \x1b[201~");
-    pane.close();
+    leave();
     expect(await typedAfter("", send)).toBe("one\r  two ");
   });
 

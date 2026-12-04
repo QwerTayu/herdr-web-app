@@ -35,6 +35,10 @@ export const DISPLAY: Display = { fg: THEME.foreground, bg: THEME.background, cu
 /** 画面より前の行を、どれだけ遡れるか。つないだときに core からもらう行数も同じにする。 */
 export const HISTORY_LINES = 1000;
 
+const FONT_SIZE = 13;
+/** 縮めるときの、いちばん小さい文字。 */
+const MIN_FONT_SIZE = 4;
+
 /** 途中で終わった制御の並びを打ち切り（CAN）、端末を初めの状態に戻す（RIS）。遡れる行も消える。 */
 const RESET = "\x18\x1bc";
 
@@ -51,19 +55,24 @@ const FIT_DELAY_MS = 60;
  */
 type XtermInternals = { readonly _core: { readonly coreService: { onUserInput(listener: () => void): unknown } } };
 
-/** 端末を 1 つ写す画面。つなぎ先を替えても同じものを使い続けるので、ソフトキーボードが閉じない。 */
+/** 端末を 1 つ写す画面。 */
 export class Screen {
   readonly #input: ScreenInput;
+  /** 打つ先でない端末は、上でホイールを回しても、プログラムに伝えない。打鍵と同じく、端末の大きさを変えてしまう。 */
+  isActive = false;
+  /** いつもの大きさの文字で、今の場所に入る文字数。隠れていて測れなければ null。 */
+  #room: Size | null = null;
+  #showsWhole = false;
   readonly #xterm = new Xterm({
     // Unicode の表を替える API に要る。
     allowProposedApi: true,
     fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", "Hiragino Sans", "Noto Sans CJK JP", monospace',
-    fontSize: 13,
+    fontSize: FONT_SIZE,
     scrollback: HISTORY_LINES,
     theme: THEME,
   });
   readonly #fit = new FitAddon();
-  /** xterm が今読んでいるバイト列の出どころ。xterm は遅れて読むので、つなぎ先を替えた直後は前の端末のことがある。 */
+  /** xterm が今読んでいるバイト列の出どころ。xterm は遅れて読むので、つなぎ直した直後は前のつながりのことがある。 */
   #source: AttachStream | null = null;
 
   constructor(input: ScreenInput) {
@@ -114,7 +123,30 @@ export class Screen {
 
   /** core が決めた大きさに合わせる。それまでに届いた分を、前の大きさで書き終えてから変える。 */
   resize({ cols, rows }: Size): void {
-    this.#xterm.write("", () => this.#xterm.resize(cols, rows));
+    this.#xterm.write("", () => {
+      this.#xterm.resize(cols, rows);
+      this.#fitFont();
+    });
+  }
+
+  /** ほかの画面の大きさで写っていて、ここに入りきらなければ、全体が見えるように文字を縮める。 */
+  showWhole(whole: boolean): void {
+    this.#showsWhole = whole;
+    // 先に頼んだ大きさになってから決める。
+    this.#xterm.write("", () => this.#fitFont());
+  }
+
+  #fitFont(): void {
+    const { options, cols, rows } = this.#xterm;
+    const scale = this.#showsWhole && this.#room ? Math.min(1, this.#room.cols / cols, this.#room.rows / rows) : 1;
+    let size = Math.ceil(FONT_SIZE * scale * 2) / 2;
+    // 1 文字の大きさはピクセルに丸められるので、入るまで試す。
+    for (;;) {
+      options.fontSize = Math.max(MIN_FONT_SIZE, size);
+      const room = this.#fit.proposeDimensions();
+      if (scale === 1 || !room || size <= MIN_FONT_SIZE || (room.cols >= cols && room.rows >= rows)) return;
+      size -= 0.5;
+    }
   }
 
   focus(): void {
@@ -144,7 +176,12 @@ export class Screen {
 
     let visible = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const fit = () => this.#input.fitted((visible && this.#fit.proposeDimensions()) || null);
+    const fit = () => {
+      this.#xterm.options.fontSize = FONT_SIZE;
+      this.#room = (visible && this.#fit.proposeDimensions()) || null;
+      this.#fitFont();
+      this.#input.fitted(this.#room);
+    };
     const observer = new ResizeObserver(() => {
       const wasVisible = visible;
       visible = container.clientWidth > 0 && container.clientHeight > 0;
@@ -177,6 +214,18 @@ export class Screen {
       if (reported && !focused && event.buttons === 0) event.stopPropagation();
     };
     element.addEventListener("mousemove", pass, { capture: true });
+    const scroll = (event: WheelEvent) => {
+      if (!this.isActive && this.#scrollsItself) event.stopPropagation();
+    };
+    element.addEventListener("wheel", scroll, { capture: true });
+    // 触れると、この画面の大きさになる。前の大きさで押した場所を、プログラムに伝えない。
+    const press = (event: MouseEvent) => {
+      if (!this.#showsWhole) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.focus();
+    };
+    element.addEventListener("mousedown", press, { capture: true });
     // xterm に任せると、貼り付けた中の ESC を落とさずに送る。
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();

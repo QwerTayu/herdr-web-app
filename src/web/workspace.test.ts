@@ -1,0 +1,251 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Machine } from "./machine.ts";
+import { findTerminal } from "./overview.ts";
+import { Screen, type ScreenInput } from "./screen.ts";
+import { Store } from "./store.ts";
+import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
+import { Workspace } from "./workspace.ts";
+
+const block = (address: string) => ({ id: `p-${address}`, type: "block", content: { terminal: address } });
+const tab = (id: string, ...addresses: string[]) => ({ id, name: id, root: { type: "row", children: addresses.map(block) } });
+const LAYOUT = {
+  spaces: [
+    { id: "web", name: "web", tabs: [tab("dev", "t1", "t2"), tab("logs", "t3")] },
+    { id: "notes", name: "notes", tabs: [tab("draft", "t4")] },
+  ],
+};
+const HALF = { cols: 60, rows: 40 };
+
+let hub: FakeHub;
+let socket: FakeSocket;
+let history: { state: unknown; entries: unknown[] };
+let wide: Store<boolean>;
+let workspace: Workspace;
+/** 作られた順の、画面で起きたことを伝える先。 */
+let browsers: ScreenInput[];
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  hub = new FakeHub();
+  hub.terminals = ["t1", "t2", "t3", "t4", "loose"].map((address) => terminal(address));
+  hub.layout.write(LAYOUT);
+  vi.stubGlobal("document", { visibilityState: "visible" });
+  history = {
+    entries: [null],
+    get state() {
+      return this.entries.at(-1);
+    },
+  };
+  vi.stubGlobal("history", {
+    get state() {
+      return history.state;
+    },
+    pushState: (state: unknown) => history.entries.push(state),
+    replaceState: (state: unknown) => history.entries.splice(-1, 1, state),
+  });
+  wide = new Store(true);
+  browsers = [];
+  workspace = new Workspace([new Machine("box", () => {})], wide, (input) => {
+    browsers.push(input);
+    return new Screen(input);
+  });
+  socket = hub.latest;
+  socket.open();
+  await settle();
+});
+
+afterEach(() => {
+  workspace.dispose();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const opened = () => workspace.state.get().opened;
+const shown = () => [...workspace.panes.shown.values()].map(({ target }) => target.address);
+const active = () => workspace.panes.active?.target.address ?? null;
+
+/** 置いて、大きさがわかり、core が認めたところ。 */
+async function mount(): Promise<void> {
+  for (const browser of browsers.splice(0)) browser.fitted(HALF);
+  for (const { channel, accept } of socket.attaches) if (!socket.frames.some((frame) => frame.channel === channel)) accept();
+  await settle();
+}
+
+const attaches = () => socket.attaches.map(({ terminal, resumed }) => `${terminal}${resumed ? "" : " chosen"}`);
+
+function openTab(id: string): void {
+  for (const space of workspace.state.get().sources[0]?.layout?.spaces ?? []) {
+    for (const tab of space.tabs) if (tab.id === id) workspace.openTab({ machine: "box", space, tab });
+  }
+}
+
+function openTerminal(address: string): void {
+  const found = findTerminal(workspace.state.get().sources, { machine: "box", address });
+  if (!found) throw new Error(`${address} が一覧にない`);
+  workspace.openTerminal(found);
+}
+
+async function rewrite(layout: object): Promise<void> {
+  hub.layout.write(layout);
+  socket.documentChanged();
+  await vi.advanceTimersByTimeAsync(1_000);
+}
+
+describe("タブを開くと", () => {
+  test("見えている端末のすべてにつなぐ。どれも人が選んだのではないので、大きさを変えない", async () => {
+    openTab("dev");
+    await mount();
+    expect([shown(), active(), attaches()]).toEqual([["t1", "t2"], "t1", ["t1", "t2"]]);
+  });
+
+  test("見えるのが 1 つだけなら、人がその端末を選んだのと同じ", async () => {
+    openTab("logs");
+    await mount();
+    expect([shown(), active(), attaches()]).toEqual([["t3"], "t3", ["t3 chosen"]]);
+  });
+
+  test("前に打っていた端末を、また打つ先にする。space も、前に見ていたタブに戻る", async () => {
+    openTab("dev");
+    workspace.choose([...workspace.panes.shown.keys()][1] ?? "");
+    expect(active()).toBe("t2");
+    const [web, notes] = workspace.state.get().sources[0]?.layout?.spaces ?? [];
+    if (!web || !notes) throw new Error("space が読めていない");
+    workspace.openSpace("box", notes);
+    expect(active()).toBe("t4");
+    workspace.openSpace("box", web);
+    expect(active()).toBe("t2");
+    openTab("logs");
+    workspace.openSpace("box", notes);
+    workspace.openSpace("box", web);
+    expect(active()).toBe("t3");
+  });
+
+  test("狭い画面では、打つ先の端末にだけつなぐ。1 つずつ替えると、前の端末から離れる", async () => {
+    wide.set(false);
+    openTab("dev");
+    await mount();
+    const view = opened();
+    const second = view?.kind === "view" ? view.view.terminals[1] : undefined;
+    workspace.choose(second?.key ?? "");
+    await mount();
+    expect([shown(), attaches()]).toEqual([["t2"], ["t1 chosen", "t2 chosen"]]);
+    expect(socket.frames).toContainEqual({ channel: socket.attaches[0]?.channel, kind: "close", reason: null });
+  });
+});
+
+describe("端末を選ぶと", () => {
+  test("その端末のあるタブを開く。大きさを変えてよいのは、選んだ端末だけ", async () => {
+    openTerminal("t2");
+    await mount();
+    expect([shown(), active(), attaches()]).toEqual([["t1", "t2"], "t2", ["t1", "t2 chosen"]]);
+  });
+
+  test("どのタブにもない端末も開ける", async () => {
+    openTerminal("loose");
+    await mount();
+    expect([shown(), active(), attaches()]).toEqual([["loose"], "loose", ["loose chosen"]]);
+  });
+
+  test("画面を押すと、そこが打つ先になる。「戻る」1 回で一覧に戻れ、開き直すと、同じ端末に戻る", async () => {
+    openTab("dev");
+    const [, second] = browsers;
+    await mount();
+    second?.focused(true);
+    expect(active()).toBe("t2");
+    expect(history.entries).toEqual(["list", { machine: "box", tab: "dev", address: "t2" }]);
+    second?.typed("ls");
+    expect(socket.typed(socket.attaches[1]?.channel ?? 0)).toBe("ls");
+  });
+});
+
+describe("全面にすると", () => {
+  test("ほかの端末から離れ、戻すと、またつなぐ。全面にした端末は、つないだまま", async () => {
+    openTab("dev");
+    await mount();
+    const [first, second] = [...workspace.panes.shown.values()];
+    workspace.toggleZoom(second?.key ?? "");
+    expect([shown(), active()]).toEqual([["t2"], "t2"]);
+    expect(socket.frames).toContainEqual({ channel: socket.attaches[0]?.channel, kind: "close", reason: null });
+    expect(first?.state.get().kind).toBe("closed");
+
+    workspace.toggleZoom(second?.key ?? "");
+    await mount();
+    expect([shown(), active(), attaches()]).toEqual([["t1", "t2"], "t2", ["t1", "t2", "t1"]]);
+    expect(workspace.panes.active).toBe(second);
+  });
+
+  test("別のタブに移って戻ると、元の並び", async () => {
+    openTab("dev");
+    workspace.toggleZoom(workspace.panes.active?.key ?? "");
+    openTab("logs");
+    openTab("dev");
+    expect(shown()).toEqual(["t1", "t2"]);
+  });
+});
+
+describe("アプリで並びが変わったら", () => {
+  test("分かれた端末が増え、打っている端末はつないだまま", async () => {
+    openTab("logs");
+    await mount();
+    const typing = workspace.panes.active;
+    await rewrite({ spaces: [{ id: "web", tabs: [tab("logs", "t4", "t3")] }] });
+    await mount();
+    expect([shown(), workspace.panes.active]).toEqual([["t4", "t3"], typing]);
+    expect(attaches()).toEqual(["t3 chosen", "t4"]);
+  });
+
+  test("打っている端末が閉じられたら、打つ先はなくなり、隣の端末には入らない", async () => {
+    openTerminal("t1");
+    const [typing] = browsers;
+    await mount();
+    await rewrite({ spaces: [{ id: "web", tabs: [tab("dev", "t2")] }] });
+    typing?.typed("rm -rf x\r");
+    expect([shown(), active()]).toEqual([["t2"], null]);
+    for (const { channel } of socket.attaches) expect(socket.typed(channel)).toBe("");
+  });
+
+  test("打っている端末が別のタブに移ったら、つないだまま付いていく", async () => {
+    openTerminal("t1");
+    await mount();
+    const typing = workspace.panes.active;
+    await rewrite({ spaces: [{ id: "notes", tabs: [tab("draft", "t4", "t1")] }] });
+    expect([shown(), workspace.panes.active]).toEqual([["t4", "t1"], typing]);
+  });
+
+  test("並びが消えても、開いている端末は使い続けられる", async () => {
+    openTerminal("t1");
+    await mount();
+    const typing = workspace.panes.active;
+    await rewrite({ spaces: [] });
+    expect([shown(), workspace.panes.active, typing?.state.get().kind]).toEqual([["t1"], typing, "open"]);
+  });
+});
+
+test("画面の広さが変わると、見えなくなった端末から離れ、打つ先はつないだまま", async () => {
+  openTerminal("t2");
+  await mount();
+  const typing = workspace.panes.active;
+  wide.set(false);
+  expect([shown(), workspace.panes.active]).toEqual([["t2"], typing]);
+  wide.set(true);
+  await mount();
+  expect([shown(), workspace.panes.active, attaches()]).toEqual([["t1", "t2"], typing, ["t1", "t2 chosen", "t1"]]);
+});
+
+test("開き直したページでは、並びを読むまで待ってから、前と同じ端末を resumed で開く", async () => {
+  socket.drop();
+  await vi.advanceTimersByTimeAsync(1_000);
+  const machine = new Machine("box", () => {});
+  socket = hub.latest;
+  const again = new Workspace([machine], wide, (input) => {
+    browsers.push(input);
+    return new Screen(input);
+  });
+  again.follow({ machine: "box", tab: "dev", address: "t2" }, true);
+  expect(again.state.get().opened).toEqual({ kind: "waiting", machine });
+  socket.open();
+  await settle();
+  await mount();
+  expect([again.panes.active?.target.address, attaches()]).toEqual(["t2", ["t1", "t2"]]);
+  again.dispose();
+});

@@ -2,11 +2,13 @@ import type { Core, Space, Tab, Terminal } from "../protocol/index.ts";
 import { AGENT_STATUSES, type AgentStatus, agentStatus, terminalsOf, worstStatus } from "./layout.ts";
 import type { MachineLayout } from "./layout-watch.ts";
 import type { Machine } from "./machine.ts";
-import type { Place } from "./navigation.ts";
 
 // 全部のマシンを合わせて、画面が知りたいこと。
 // core は、足したマシンの端末も `server/t7` の住所で同じ一覧に入れる。そのマシンに Hub からもつないでいると、
 // 同じ端末が `t7` としても見える。core の id で見分けて、1 つにまとめる。
+
+/** 端末を開く道。`address` は、`machine` から見た住所。 */
+export type Place = { readonly machine: string; readonly address: string };
 
 /** マシン 1 台について、今わかっていること。 */
 export type Source = {
@@ -22,7 +24,11 @@ export function sourceOf({ name, state, terminals, layout }: Machine): Source {
   return { name, online: state.get().kind === "online", terminals: terminals.get(), layout: layout.get() };
 }
 
+/** `machine` から見たタブ。 */
 export type TabPlace = { readonly machine: string; readonly space: Space; readonly tab: Tab };
+
+/** `address` は、`machine` から見た、その端末の住所。 */
+export type TerminalPlace = TabPlace & { readonly address: string };
 
 export type ListedTerminal = {
   /** どのマシンから見ても、つなぎ直しても変わらない。 */
@@ -32,7 +38,7 @@ export type ListedTerminal = {
   /** 開き方。勧める順に並べてあり、ふつうは先頭で開く。`terminal` は先頭で見えているもの。 */
   readonly routes: readonly [Place, ...Place[]];
   /** この端末があるタブ。アプリの並びになければ空。 */
-  readonly tabs: readonly TabPlace[];
+  readonly tabs: readonly TerminalPlace[];
 };
 
 /** エージェントが始めた端末。アプリは、始めたエージェントの下に置く。 */
@@ -48,10 +54,15 @@ export type Agent = ListedTerminal & {
 export type AgentGroup = { readonly kind: "pinned" | AgentStatus; readonly agents: readonly Agent[] };
 
 /** その端末の開き方と、あるタブ。もうない端末と、並びがまだ読めていないマシンの端末は null。 */
-export function findTerminal(sources: readonly Source[], { machine, address }: Place): ListedTerminal | null {
+export function findTerminal(sources: readonly Source[], place: Place): ListedTerminal | null {
+  const key = terminalKey(sources, place);
+  return key === null ? null : (survey(sources).get(key) ?? null);
+}
+
+/** `ListedTerminal.key` と同じもの。もうない端末でも決まる。並びがまだ読めていないマシンの端末は null。 */
+export function terminalKey(sources: readonly Source[], { machine, address }: Place): string | null {
   const layout = sources.find(({ name }) => name === machine)?.layout;
-  if (!layout) return null;
-  return survey(sources).get(identify(address, layout, coresOf(sources))) ?? null;
+  return layout ? identify(address, layout, coresOf(sources)) : null;
 }
 
 /** 動いているのに、どのタブにもない端末。`hc run` で始めたものや、エージェントが始めたもの。急いで見るものが先。 */
@@ -100,7 +111,7 @@ export function agentGroups(sources: readonly Source[]): readonly AgentGroup[] {
   ].filter((group) => group.agents.length > 0);
 }
 
-type Entry = ListedTerminal & { readonly parent: string | null; readonly tabs: TabPlace[] };
+type Entry = ListedTerminal & { readonly parent: string | null; readonly tabs: TerminalPlace[] };
 
 type ReadSource = Source & { readonly layout: MachineLayout };
 
@@ -108,8 +119,17 @@ const isRead = (source: Source): source is ReadSource => source.layout !== null;
 
 const coresOf = (sources: readonly Source[]): Core[] => sources.filter(isRead).map(({ layout }) => layout.core);
 
-/** 全部のマシンの端末を、同じものを 1 つにまとめて、マシンの順、core の順に並べる。 */
+/** 1 度描く間に、同じ `sources` から何度も聞かれる。 */
+const surveys = new WeakMap<readonly Source[], ReadonlyMap<string, Entry>>();
+
 function survey(sources: readonly Source[]): ReadonlyMap<string, Entry> {
+  const entries = surveys.get(sources) ?? gather(sources);
+  surveys.set(sources, entries);
+  return entries;
+}
+
+/** 全部のマシンの端末を、同じものを 1 つにまとめて、マシンの順、core の順に並べる。 */
+function gather(sources: readonly Source[]): ReadonlyMap<string, Entry> {
   const read = sources.filter(isRead);
   const cores = coresOf(sources);
   const seen = read.flatMap((source) => source.terminals.map((terminal) => ({ source, terminal })));
@@ -131,7 +151,7 @@ function survey(sources: readonly Source[]): ReadonlyMap<string, Entry> {
     for (const space of layout.spaces) {
       for (const tab of space.tabs) {
         for (const address of terminalsOf(tab)) {
-          entries.get(identify(address, layout, cores))?.tabs.push({ machine, space, tab });
+          entries.get(identify(address, layout, cores))?.tabs.push({ machine, space, tab, address });
         }
       }
     }

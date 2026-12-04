@@ -2,8 +2,10 @@ import type { Terminal as Xterm } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App, type AppState } from "./app.ts";
 import type { Machine } from "./machine.ts";
-import { Pane } from "./pane.ts";
-import { Screen } from "./screen.ts";
+import { goToList } from "./navigation.ts";
+import { findTerminal } from "./overview.ts";
+import { Screen, type ScreenInput } from "./screen.ts";
+import { Store } from "./store.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 
 const created: Xterm[] = vi.hoisted(() => []);
@@ -62,12 +64,12 @@ afterEach(() => {
 });
 
 async function start() {
-  const createPane = () =>
-    new Pane((input) => {
-      input.fitted({ cols: 80, rows: 24 });
-      return new Screen(input);
-    });
-  const app = new App(createPane);
+  // 置いてから大きさがわかるまでの代わり。
+  const createScreen = (input: ScreenInput) => {
+    queueMicrotask(() => input.fitted({ cols: 80, rows: 24 }));
+    return new Screen(input);
+  };
+  const app = new App(new Store(false), createScreen);
   await settle();
   return app;
 }
@@ -81,12 +83,22 @@ function readyOf(app: App): Extract<AppState, { kind: "ready" }> {
 async function startReady() {
   const before = hub.sockets.length;
   const app = await start();
-  const { machines, pane } = readyOf(app);
-  const [box, asleep] = machines as [Machine, Machine];
+  const { workspace } = readyOf(app);
+  const [box, asleep] = workspace.machines as [Machine, Machine];
+  const { panes } = workspace;
   const [boxSocket, asleepSocket] = hub.sockets.slice(before) as [FakeSocket, FakeSocket];
   boxSocket.open();
   await settle();
-  return { app, pane, box, asleep, boxSocket, asleepSocket };
+  /** 人が一覧から選んだ。 */
+  const choose = async (address: string) => {
+    const found = findTerminal(workspace.state.get().sources, { machine: "box", address });
+    if (!found) throw new Error(`${address} が一覧にない`);
+    workspace.openTerminal(found);
+    await settle();
+    if (!panes.active) throw new Error(`${address} を開いていない`);
+    return panes.active;
+  };
+  return { app, panes, choose, box, asleep, boxSocket, asleepSocket };
 }
 
 const refusal = (status: number, body: object) => async () => ({ ok: false, status, json: async () => body });
@@ -435,7 +447,7 @@ describe("Hub に入れてもらえなくなったら", () => {
   /** 端末を開き、中身が写っていて、入力欄にも書きかけの文があるタブ。 */
   async function openTab() {
     const tab = await startReady();
-    tab.app.open({ machine: tab.box, address: "t1" });
+    const pane = await tab.choose("t1");
     const [attach] = tab.boxSocket.attaches;
     if (!attach) throw new Error("端末につないでいない");
     attach.accept();
@@ -446,17 +458,17 @@ describe("Hub に入れてもらえなくなったら", () => {
     /** 遡れる行も含めた、xterm の中身。 */
     const kept = () => Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true)).join("");
     expect(kept()).toMatch(/^(history){100}secret$/);
-    tab.pane.drafts.write({ machine: tab.box, address: "t1" }, "half-written secret");
-    return { ...tab, channel: attach.channel, kept };
+    pane.draft = "half-written secret";
+    return { ...tab, pane, channel: attach.channel, kept };
   }
 
   /** 端末の中身も、書きかけの文も、接続も、つなぎ直しも残っていない。 */
-  async function expectDropped({ pane, box, kept }: Awaited<ReturnType<typeof openTab>>): Promise<void> {
+  async function expectDropped({ pane, panes, kept }: Awaited<ReturnType<typeof openTab>>): Promise<void> {
     // タイマーの中で頼まれた xterm の書き込みは、1 ミリ秒あとになる。
     await vi.advanceTimersByTimeAsync(1);
     expect(kept()).toBe("");
-    expect(pane.drafts.read({ machine: box, address: "t1" })).toBe("");
-    expect(pane.state.get()).toEqual({ kind: "empty" });
+    expect(pane.draft).toBe("");
+    expect([pane.state.get().kind, panes.active]).toEqual(["closed", null]);
     expect(hub.sockets.every(({ closedByPage, readyState }) => closedByPage || readyState === 3)).toBe(true);
     const before = hub.sockets.length;
     await vi.advanceTimersByTimeAsync(60 * 60_000);
@@ -483,7 +495,7 @@ describe("Hub に入れてもらえなくなったら", () => {
     await app.unregister(browsers);
     await settle();
     expect(other.app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
-    expect(browserHistory.state).toBe(null);
+    expect(browserHistory.state).toBe("list");
     await expectDropped(other);
   });
 
@@ -625,8 +637,8 @@ describe("画面が隠れている間", () => {
   const openSockets = () => hub.sockets.filter(({ closedByPage, readyState }) => !closedByPage && readyState < 2).length;
 
   test("5 分で接続を切り、見えたらすぐに、同じ端末に resumed で戻る。失敗には見せない", async () => {
-    const { app, pane, box, boxSocket } = await startReady();
-    app.open({ machine: box, address: "t1" });
+    const { choose, box, boxSocket } = await startReady();
+    const pane = await choose("t1");
     boxSocket.attaches[0]?.accept();
     await settle();
     const seen: string[] = [];
@@ -650,19 +662,19 @@ describe("画面が隠れている間", () => {
     expect(socket?.attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
     socket?.attaches[0]?.accept();
     await settle();
-    expect(pane.state.get()).toMatchObject({ kind: "open", target: { address: "t1" } });
+    expect(pane.state.get()).toMatchObject({ kind: "open" });
     expect(seen).toEqual(["paused", "connecting", "online"]);
   });
 
   describe("ファイルを送っていれば", () => {
     /** 送り始めてから画面を隠した。core は、届いたかたまりに答えていない。 */
     async function hideWhileSending() {
-      const { app, pane, box, boxSocket } = await startReady();
-      app.open({ machine: box, address: "t1" });
+      const { choose, box, boxSocket } = await startReady();
+      const pane = await choose("t1");
       boxSocket.attaches[0]?.accept();
       await settle();
       hub.files.holding = true;
-      pane.files.send([{ file: new File(["x"], "a.txt"), isFolder: false }], pane.target);
+      pane.files.send([{ file: new File(["x"], "a.txt"), isFolder: false }]);
       await vi.waitUntil(() => hub.files.received > 0);
       setVisibility("hidden");
       return { pane, box, boxSocket, channel: boxSocket.attaches[0]?.channel ?? 0 };
@@ -767,18 +779,18 @@ describe("待っている途中で", () => {
 
 describe("開いている端末と、ブラウザの履歴", () => {
   test("端末を何度切り替えても、「戻る」1 回で一覧に戻り、端末から離れる", async () => {
-    const { app, pane, box, boxSocket } = await startReady();
-    app.open({ machine: box, address: "t1" });
-    app.open({ machine: box, address: "t2" });
+    const { choose, panes, boxSocket } = await startReady();
+    await choose("t1");
+    const pane = await choose("t2");
     const last = boxSocket.attaches.at(-1);
     last?.accept();
     await settle();
-    expect(pane.state.get()).toMatchObject({ kind: "open", target: { address: "t2" } });
+    expect([pane.target.address, pane.state.get().kind]).toEqual(["t2", "open"]);
 
-    app.backToList();
-    expect(pane.state.get()).toEqual({ kind: "empty" });
+    goToList();
+    expect([panes.shown.size, pane.state.get().kind]).toEqual([0, "closed"]);
     expect(boxSocket.frames).toContainEqual({ channel: last?.channel, kind: "close", reason: null });
-    expect(browserHistory.entries).toEqual([null]);
+    expect(browserHistory.entries).toEqual(["list"]);
   });
 
   test("ページを開き直したら、開いていた端末に resumed でつなぎ直す", async () => {
@@ -789,9 +801,9 @@ describe("開いている端末と、ブラウザの履歴", () => {
 
   test("開いていた端末のマシンが設定から消えていたら、一覧に戻る", async () => {
     browserHistory.entries = [null, { machine: "gone", address: "t2" }];
-    const { pane, boxSocket } = await startReady();
-    expect(pane.state.get()).toEqual({ kind: "empty" });
+    const { panes, boxSocket } = await startReady();
+    expect(panes.shown.size).toBe(0);
     expect(boxSocket.attaches).toEqual([]);
-    expect(browserHistory.state).toBe(null);
+    expect(browserHistory.state).toBe("list");
   });
 });

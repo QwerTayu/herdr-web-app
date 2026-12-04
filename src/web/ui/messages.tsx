@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "preact/hooks";
 import { type CloseReason, HcError } from "../../protocol/index.ts";
 import type { Machine, MachineState, StopReason } from "../machine.ts";
-import type { PaneState } from "../pane.ts";
+import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
 
 const STOPPED: Record<StopReason, string> = {
@@ -71,28 +71,30 @@ export function endLabel({ exitCode }: CloseReason): string {
 }
 
 /** 開いた端末が、ふつうに打てる状態でないときに、画面の上に重ねて出す。 */
-export function PaneNotice({ state, takeSize }: { state: PaneState; takeSize: () => void }) {
+export function PaneNotice({ pane }: { pane: Pane }) {
+  const state = useStore(pane.state);
+  const { machine } = pane.target;
   switch (state.kind) {
-    case "empty":
-      return null;
     case "opening":
-      return <Waiting machine={state.target.machine} online="開いています。" />;
+      return <Waiting machine={machine} online="開いています。" />;
     case "reconnecting":
-      return <Waiting machine={state.target.machine} online="つなぎ直しています。" />;
+      return <Waiting machine={machine} online="つなぎ直しています。" />;
     case "unavailable":
-      return <Waiting machine={state.target.machine} online="今はこの端末につなげません。つながるまで試し続けます。" />;
+      return <Waiting machine={machine} online="今はこの端末につなげません。つながるまで試し続けます。" />;
     case "open":
-      if (state.fitted) return null;
+      // 並べて見せているだけの端末は、触れば合う。
+      if (state.fitted || !pane.isActive) return null;
       return (
         <p class="notice late">
           <span>ほかの画面の大きさで表示しています。</span>
-          <button type="button" onClick={takeSize}>
+          <button type="button" onClick={() => pane.takeSize()}>
             この画面に合わせる
           </button>
         </p>
       );
     case "ended":
-      // 最後の画面を隠さないように、見出しに出す。
+    case "closed":
+      // 終わり方は、最後の画面を隠さないように、見出しに出す。
       return null;
     case "refused":
       return <p class="notice problem">{refusal(state.error)}</p>;

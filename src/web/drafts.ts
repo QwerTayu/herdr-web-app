@@ -1,7 +1,4 @@
-import type { Target } from "./pane.ts";
 import { Store } from "./store.ts";
-
-const keyOf = ({ machine, address }: Target) => JSON.stringify([machine.name, address]);
 
 /** 入力欄と、端末ごとの書きかけの文。ページの中だけに持ち、画面と一緒に捨てる。 */
 export class Drafts {
@@ -9,13 +6,13 @@ export class Drafts {
   readonly shown = new Store(false);
   readonly #texts = new Map<string, string>();
 
-  /** その端末に書きかけた文。なければ空。 */
-  read(target: Target): string {
-    return this.#texts.get(keyOf(target)) ?? "";
+  /** `key` は端末の `Pane.key`。書きかけがなければ空。 */
+  read(key: string): string {
+    return this.#texts.get(key) ?? "";
   }
 
-  write(target: Target, text: string): void {
-    this.#texts.set(keyOf(target), text);
+  write(key: string, text: string): void {
+    this.#texts.set(key, text);
   }
 
   clear(): void {
