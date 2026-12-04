@@ -1111,6 +1111,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
           expect([core.files.received, await page.evaluate("reads")]).toEqual([0, ["read"]]);
         });
 
+        test("文字があれば、一緒にある画像が読めなくても、文字を貼り付ける", async () => {
+          await openPage(DEVICES.iphone);
+          const channel = await choose("t1");
+          await page.evaluate(`navigator.clipboard.read = async () => [{ types: ["text/plain", "image/png"], getType: async (type) => {
+            if (type !== "text/plain") throw new DOMException("読めない", "NotFoundError");
+            return new Blob(["cells"], { type });
+          } }]`);
+          await press("貼り付け");
+          await until(() => line.typed(channel) === "cells");
+          expect(await isShown(FIELD)).toBe(false);
+        });
+
         test("画像を読む間に別の端末に移ったら、どこにも送らず、そう出す", async () => {
           await openPage(DEVICES.ipad);
           await choose("t1");
