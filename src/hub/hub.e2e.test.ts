@@ -258,6 +258,15 @@ describe("設定", () => {
     expect(readGateConfig({ ...example.vars, TOTP_SECRET: "A".repeat(32) }).issuer).toBe("https://example.cloudflareaccess.com");
   });
 
+  test("wrangler.example.jsonc は、Access をかける独自ドメインにだけ出す", () => {
+    const { routes, workers_dev, preview_urls } = example;
+    expect({ routes, workers_dev, preview_urls }).toEqual({
+      routes: [{ pattern: "hub.example.com", custom_domain: true }],
+      workers_dev: false,
+      preview_urls: false,
+    });
+  });
+
   /** 開いてから、Hub の設定のせいだと伝えて閉じる。 */
   async function expectMisconfigured(broken: LocalHub, place: RegExp): Promise<void> {
     await withoutSsh(async () => {

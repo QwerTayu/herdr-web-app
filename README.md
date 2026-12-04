@@ -104,6 +104,8 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
 
 ### 設定する
 
+手元で動かすだけなら、1 から 3 まででよい。
+
 1. Hub がログインに使う鍵を作る。パスフレーズは付けない。
 
    ```sh
@@ -124,13 +126,7 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
    | `user` | SSH のユーザー名 |
    | `hostKey` | マシンの `/etc/ssh/ssh_host_ed25519_key.pub` の中身。`ssh-ed25519` だけを使える |
 
-4. 秘密鍵を Worker の secret に入れる。
-
-   ```sh
-   npx wrangler secret put SSH_KEY < <鍵のファイル>
-   ```
-
-5. Cloudflare Access に、このアプリのドメインのアプリケーション（self-hosted）を作り、自分だけを通すポリシーを付ける。`wrangler.jsonc` に次の値を書く。
+4. Cloudflare Access に、このアプリのアプリケーションを作る。ドメインより先に作り、Access のかかっていない時間を作らない。Zero Trust の Access controls > Applications で self-hosted を選び、次の手順の `routes` と同じホスト名を、パスを付けずに入れる。自分のメールアドレスだけを通す Allow のポリシーを付け、セッションの長さは 24 時間以下にする。`wrangler.jsonc` に次の値を書く。
 
    | 項目 | 値 |
    |---|---|
@@ -139,9 +135,32 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
 
    値が違うと、Access にログインしても「ログインが必要です」が続く。`npx wrangler tail` のログに、JWT を断ったわけが出る。
 
+5. `wrangler.jsonc` の `routes` に、このアプリを出すホスト名を書く。Cloudflare に置いたドメインの下の、ほかで使っていない名前にする。DNS の記録と証明書は、上げるときに Cloudflare が作る。
+
+   ```jsonc
+   "routes": [{ "pattern": "hub.example.com", "custom_domain": true }],
+   ```
+
+   `workers_dev` と `preview_urls` は `false` のままにする。そちらの URL は Access を通らない。
+
+   前の `wrangler.example.jsonc` から作った `wrangler.jsonc` には、次のものも足す。
+
+   | 足すもの | なければ |
+   |---|---|
+   | `routes` | 上げても、どこからも開けない |
+   | `vars` の `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` | 画面に「Hub の設定が間違っています」と出る |
+   | `secrets` の `required` に `TOTP_SECRET` | 入れ忘れたまま上がる |
+   | `durable_objects` の `GATE` と、`migrations` の `v2` | 登録を確かめられず、どのリクエストも断る |
+
 6. Cloudflare のドメインの設定（SSL/TLS > Edge Certificates）で「Always Use HTTPS」を有効にする。http で開いても https に移り、番号や画面が平文で流れない。Hub も http を断り、画面のファイルは HSTS のヘッダーで、次からは https で開くようにブラウザに頼む。「Always Use HTTPS」はドメイン全体に効くので、http が要るほかのサブドメインがあれば、代わりに Redirect Rules で、このアプリのホスト名だけを https に移す。
 
-7. 登録に使う番号の種を作り、Worker の secret と 1Password に入れる。種を知っている人は番号を作れるので、コマンドの引数に書かず、画面にも出さない。
+7. 秘密鍵を Worker の secret に入れる。初めてなら、先に `npx wrangler login` でログインしておく。Worker をまだ上げていなければ、wrangler が URL のない空の Worker を作ってから入れる。
+
+   ```sh
+   npx wrangler secret put SSH_KEY < <鍵のファイル>
+   ```
+
+8. 登録に使う番号の種を作り、Worker の secret と 1Password に入れる。種を知っている人は番号を作れるので、コマンドの引数に書かず、画面にも出さない。
 
    ```sh
    seed="$(mktemp)"        # 自分だけが読めるファイル
@@ -158,6 +177,30 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
    ```
 
    種を入れ替えても、もう登録したブラウザはそのまま使える。
+
+### 本番に出す
+
+「設定する」を 1 から 8 まで済ませてから上げる。
+
+```sh
+npx wrangler deploy
+```
+
+`secrets` の `required` にある secret が 1 つでも入っていなければ、上げる前に止まる。初めてのときのエラーの文は `--secrets-file` を勧めるが、値のファイルを作らずに、「設定する」の 7 と 8 のとおり `secret put` で入れてから上げ直せばよい。初めは、証明書ができるまで開けないことがある。
+
+使う前に、ログインしていないブラウザ（シークレットウインドウなど）と `curl` で、Access が手前で止めることを確かめる。
+
+1. `https://hub.example.com/` を開くと、`<team 名>.cloudflareaccess.com` のログインの画面が出る。「このブラウザを登録する」や「ログインが必要です」が出たら、Access がかかっていない。Access のアプリのホスト名が `routes` と同じで、パスが付いていないかを見る。
+2. `/api/machines` も、ログインの画面に転送される。
+
+   ```sh
+   curl -sI https://hub.example.com/api/machines | grep -iE '^(HTTP|location)'   # 302 と、cloudflareaccess.com
+   curl -sI http://hub.example.com/ | grep -iE '^(HTTP|location)'                # 301 と、https://hub.example.com/
+   ```
+
+3. Cloudflare の Workers & Pages でこの Worker の Settings > Domains & Routes を開くと、`workers.dev` と Preview URLs が無効になっている。
+
+そのあと、いつものブラウザでログインし、1Password の番号で登録して、端末を開く。
 
 ### 手元で動かす
 

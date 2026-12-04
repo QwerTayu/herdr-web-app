@@ -19,7 +19,7 @@ export async function startHub(options: {
   /** false なら、MESH のバインディングを付けない。 */
   readonly mesh?: boolean;
 }): Promise<LocalHub> {
-  const { vpc_networks: _, secrets: __, build: ___, ...config } = example;
+  const { vpc_networks: _, secrets: __, build: ___, routes: ____, ...config } = example;
   const hub = createTestHarness({
     workers: [
       {
