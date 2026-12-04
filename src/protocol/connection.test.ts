@@ -7,6 +7,7 @@ import {
   type Frame,
   FrameDecoder,
   HcConnection,
+  type TerminalEvent,
   type TransportReceiver,
 } from "./index.ts";
 
@@ -368,5 +369,129 @@ describe("attach", () => {
     const log = record(stream);
     core.hangUp("1006");
     expect(log).toEqual([{ kind: "disconnected", error: expect.any(DisconnectedError) }]);
+  });
+});
+
+describe("subscribe", () => {
+  const event = (seq: number, type: string, terminal: string, data: unknown) =>
+    JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq, type, terminal, data } }) + "\n";
+  const notification = (method: string, params: object) => `${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`;
+
+  async function subscribe() {
+    const { core, connection } = await openConnection();
+    const events: TerminalEvent[] = [];
+    const subscribing = connection.subscribe((event) => events.push(event));
+    const request = core.takeRequest();
+    return { core, connection, events, subscribing, request };
+  }
+
+  test("最初に snapshot、そのあと変化が届いた順に届く", async () => {
+    const { core, events, subscribing, request } = await subscribe();
+    expect(request.method).toBe("events.subscribe");
+    core.deliver(
+      reply(request, { channel: 1, seq: 10, terminals: [T7] }),
+      data(
+        1,
+        event(11, "created", "t8", { ...T7, address: "t8" }) +
+          event(12, "status", "t8", { status: null, records: {}, reported: true, status_ms: null }) +
+          event(13, "title", "t8", { title: "less" }) +
+          event(14, "labels", "t8", { labels: { space: "b" } }) +
+          event(15, "size", "t8", { cols: 120, rows: 40 }) +
+          event(16, "foreground", "t8", { pid: 1, name: "less", argv: ["less"], cwd: "/tmp" }) +
+          event(17, "foreground", "t8", null) +
+          event(18, "lost", "t8", { reason: "signaled", exit_code: null, signal: 9, finished_ms: null }) +
+          event(19, "restarted", "t8", { ...T7, address: "t8" }) +
+          event(20, "finished", "t8", { reason: "exited", exit_code: 0, signal: null, finished_ms: 1 }) +
+          event(21, "removed", "t8", {}) +
+          notification("heartbeat", { seq: 21 }),
+      ),
+    );
+    await subscribing;
+    const t8 = { ...T7_READ, address: "t8" };
+    const update = (fields: object) => ({ kind: "update", address: "t8", fields });
+    expect(events).toEqual([
+      { kind: "snapshot", terminals: [T7_READ] },
+      { kind: "put", terminal: t8, restarted: false },
+      update({ status: null }),
+      update({ title: "less" }),
+      update({ labels: { space: "b" } }),
+      update({ cols: 120, rows: 40 }),
+      update({ foreground: { name: "less", cwd: "/tmp" } }),
+      update({ foreground: null }),
+      update({ foreground: null }),
+      { kind: "put", terminal: t8, restarted: true },
+      update({ state: "finished", foreground: null }),
+      { kind: "remove", address: "t8" },
+      { kind: "heartbeat" },
+    ]);
+  });
+
+  test("購読の返事より先に届いたイベントを、snapshot のあとに渡す", async () => {
+    const { core, events, subscribing, request } = await subscribe();
+    core.deliver(data(1, event(11, "title", "t7", { title: "a" })), data(1, event(12, "title", "t7", { title: "b" })));
+    expect(events).toEqual([]);
+    core.deliver(reply(request, { channel: 1, seq: 10, terminals: [T7] }));
+    await subscribing;
+    expect(events).toEqual([
+      { kind: "snapshot", terminals: [T7_READ] },
+      { kind: "update", address: "t7", fields: { title: "a" } },
+      { kind: "update", address: "t7", fields: { title: "b" } },
+    ]);
+  });
+
+  test("1 行がフレームをまたいで、文字の途中で割れても読み、読んだ分の CREDIT を返す", async () => {
+    const { core, events, request } = await subscribe();
+    core.deliver(reply(request, { channel: 1, seq: 10, terminals: [] }));
+    const bytes = text(event(11, "title", "t7", { title: "日本語" }));
+    const at = bytes.indexOf(0xe6) + 1;
+    for (const part of [bytes.subarray(0, at), bytes.subarray(at)]) {
+      core.deliver(encodeFrame({ channel: 1, kind: "data", data: part }));
+    }
+    expect(events.slice(1)).toEqual([{ kind: "update", address: "t7", fields: { title: "日本語" } }]);
+    expect(core.takeFrames()).toEqual([
+      { channel: 1, kind: "credit", bytes: at },
+      { channel: 1, kind: "credit", bytes: bytes.length - at },
+    ]);
+  });
+
+  test("missed が届いたら snapshot にし、それより前のイベントを捨てる", async () => {
+    const { core, events, request } = await subscribe();
+    core.deliver(
+      reply(request, { channel: 1, seq: 10, terminals: [] }),
+      data(
+        1,
+        notification("missed", { seq: 57, terminals: [T7] }) +
+          event(57, "title", "t7", { title: "old" }) +
+          event(58, "title", "t7", { title: "new" }),
+      ),
+    );
+    expect(events.slice(1)).toEqual([
+      { kind: "snapshot", terminals: [T7_READ] },
+      { kind: "update", address: "t7", fields: { title: "new" } },
+    ]);
+  });
+
+  test("一覧に関わらないイベントと、知らないイベントは飛ばす", async () => {
+    const { core, events, request } = await subscribe();
+    core.deliver(
+      reply(request, { channel: 1, seq: 10, terminals: [] }),
+      data(
+        1,
+        event(11, "turn", "t7", { turn: 2, state: "done" }) +
+          notification("event", { seq: 12, type: "doc", data: { name: "a", version: 2 } }) +
+          event(13, "later", "t7", 1) +
+          `${JSON.stringify({ jsonrpc: "2.0", method: "later" })}\n` +
+          event(14, "title", "t7", { title: "next" }),
+      ),
+    );
+    expect(events.slice(1)).toEqual([{ kind: "update", address: "t7", fields: { title: "next" } }]);
+  });
+
+  test("イベントの channel だけが閉じたら、一覧が古いままにならないように接続を閉じる", async () => {
+    const { core, connection, request } = await subscribe();
+    core.deliver(reply(request, { channel: 1, seq: 10, terminals: [] }));
+    core.deliver(encodeFrame({ channel: 1, kind: "close", reason: null }));
+    expect(await connection.closed).toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(true);
   });
 });

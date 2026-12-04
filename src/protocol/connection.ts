@@ -1,6 +1,7 @@
 import { AttachChannel, type AttachOptions, type AttachStream } from "./attach.ts";
 import type { Channel } from "./channel.ts";
 import { DisconnectedError, ProtocolError } from "./errors.ts";
+import { EventChannel, type TerminalEvent } from "./events.ts";
 import { encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 import { parseJson, readInteger, readRecord } from "./json.ts";
 import { LineBuffer } from "./line.ts";
@@ -125,6 +126,21 @@ export class HcConnection {
       const stream = new AttachChannel(channel, terminal, this.#send);
       this.#open(channel, stream);
       return stream;
+    });
+  }
+
+  /**
+   * 端末の一覧と、そのあとの変化を受け取る。`listener` には最初に snapshot が届く。
+   * 接続が切れるまで続く。
+   */
+  subscribe(listener: (event: TerminalEvent) => void): Promise<void> {
+    return this.#call("events.subscribe", {}, (result) => {
+      const reply = readRecord(result, "events.subscribe");
+      const channel = readInteger(reply.channel, "events.subscribe.channel");
+      const seq = readInteger(reply.seq, "events.subscribe.seq");
+      const terminals = readTerminals(reply.terminals, "events.subscribe.terminals");
+      listener({ kind: "snapshot", terminals });
+      this.#open(channel, new EventChannel(seq, listener, (bytes) => this.#send({ channel, kind: "credit", bytes })));
     });
   }
 

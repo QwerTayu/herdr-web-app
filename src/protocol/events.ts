@@ -1,0 +1,97 @@
+import type { Channel, ChannelEnd } from "./channel.ts";
+import { ProtocolError } from "./errors.ts";
+import { parseJson, readInteger, readRecord, readString } from "./json.ts";
+import { LineBuffer } from "./line.ts";
+import { readForeground, readLabels, readStatus, readTerminal, readTerminals, type Terminal } from "./model.ts";
+
+/** 端末の一覧に起きたこと。届いた順に手元の一覧へ当てはめると、core の一覧と同じになる。 */
+export type TerminalEvent =
+  /** 一覧を丸ごと入れ替える。購読の最初と、core がイベントを間引いたときに届く。 */
+  | { readonly kind: "snapshot"; readonly terminals: readonly Terminal[] }
+  /** 端末を足す。同じ address があれば入れ替える。`restarted` なら、つなぎ直すと新しいシェルが見える。 */
+  | { readonly kind: "put"; readonly terminal: Terminal; readonly restarted: boolean }
+  | { readonly kind: "update"; readonly address: string; readonly fields: Partial<Terminal> }
+  | { readonly kind: "remove"; readonly address: string }
+  /** ほかに何もなければ 15 秒ごとに届く。 */
+  | { readonly kind: "heartbeat" };
+
+/** `Terminal` に関わらないイベントと、知らないイベントは null。 */
+function readEvent(params: Record<string, unknown>): TerminalEvent | null {
+  const type = readString(params.type, "event.type");
+  const data = () => readRecord(params.data, type);
+  const update = (fields: Partial<Terminal>): TerminalEvent => ({
+    kind: "update",
+    address: readString(params.terminal, "event.terminal"),
+    fields,
+  });
+  switch (type) {
+    case "created":
+    case "restarted":
+      return { kind: "put", terminal: readTerminal(params.data, type), restarted: type === "restarted" };
+    case "removed":
+      return { kind: "remove", address: readString(params.terminal, "event.terminal") };
+    case "lost":
+      return update({ foreground: null });
+    case "finished":
+      return update({ state: "finished", foreground: null });
+    case "status":
+      return update({ status: readStatus(data().status, "status.status") });
+    case "title":
+      return update({ title: readString(data().title, "title.title") });
+    case "labels":
+      return update({ labels: readLabels(data().labels, "labels.labels") });
+    case "size":
+      return update({ cols: readInteger(data().cols, "size.cols"), rows: readInteger(data().rows, "size.rows") });
+    case "foreground":
+      return update({ foreground: readForeground(params.data, "foreground") });
+    default:
+      return null;
+  }
+}
+
+/** `events.subscribe` の channel。改行で区切った JSON が届く。 */
+export class EventChannel implements Channel {
+  readonly #lines = new LineBuffer();
+  readonly #listener: (event: TerminalEvent) => void;
+  readonly #consumed: (bytes: number) => void;
+  /** 手元の一覧がどこまでのイベントを含むか。 */
+  #seq: number;
+
+  constructor(seq: number, listener: (event: TerminalEvent) => void, consumed: (bytes: number) => void) {
+    this.#seq = seq;
+    this.#listener = listener;
+    this.#consumed = consumed;
+  }
+
+  receive(data: Uint8Array): void {
+    let found = this.#lines.push(data);
+    while (found) {
+      this.#notify(readRecord(parseJson(found.line), "イベント"));
+      found = this.#lines.push(found.rest);
+    }
+    this.#consumed(data.length);
+  }
+
+  end(end: ChannelEnd): void {
+    // 一覧が黙って古くなるので、接続ごとやり直す。
+    if (end.kind !== "disconnected") throw new ProtocolError("イベントの channel だけが閉じた");
+  }
+
+  #notify(message: Record<string, unknown>): void {
+    switch (message.method) {
+      case "heartbeat":
+        return this.#listener({ kind: "heartbeat" });
+      case "missed": {
+        const params = readRecord(message.params, "missed");
+        this.#seq = readInteger(params.seq, "missed.seq");
+        return this.#listener({ kind: "snapshot", terminals: readTerminals(params.terminals, "missed.terminals") });
+      }
+      case "event": {
+        const params = readRecord(message.params, "event");
+        if (readInteger(params.seq, "event.seq") <= this.#seq) return;
+        const event = readEvent(params);
+        if (event) this.#listener(event);
+      }
+    }
+  }
+}
