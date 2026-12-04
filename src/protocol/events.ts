@@ -4,7 +4,11 @@ import { parseJson, readInteger, readRecord, readString } from "./json.ts";
 import { LineBuffer } from "./line.ts";
 import { readForeground, readLabels, readStatus, readTerminal, readTerminals, type Terminal } from "./model.ts";
 
-/** 端末の一覧に起きたこと。届いた順に手元の一覧へ当てはめると、core の一覧と同じになる。 */
+/**
+ * 端末の一覧に起きたこと。届いた順に手元の一覧へ当てはめると、core の一覧と同じになる。
+ * この一覧には、snapshot も含めて、終わった端末も入る。`listTerminals` が返すのは動いている端末だけなので、
+ * 画面で同じものを見せるなら `state === "live"` で選ぶ。
+ */
 export type TerminalEvent =
   /** 一覧を丸ごと入れ替える。購読の最初と、core がイベントを間引いたときに届く。 */
   | { readonly kind: "snapshot"; readonly terminals: readonly Terminal[] }
