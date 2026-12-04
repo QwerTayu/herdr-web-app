@@ -15,6 +15,7 @@ export const MACHINE_LABEL: Record<MachineState["kind"], string> = {
   connecting: "つないでいます",
   online: "接続中",
   waiting: "切れています",
+  paused: "休んでいます",
   stopped: "つなげません",
 };
 
@@ -40,6 +41,8 @@ export function MachineNotice({ machine }: { machine: Machine }) {
           </button>
         </p>
       );
+    case "paused":
+      return <p class="notice">画面が隠れている間は、接続を休みます。</p>;
     case "stopped":
       return (
         <p class="notice problem">

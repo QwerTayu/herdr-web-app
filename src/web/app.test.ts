@@ -343,6 +343,89 @@ describe("Hub に入れてもらえなくなったら", () => {
   });
 });
 
+describe("画面が隠れている間", () => {
+  const MINUTE = 60_000;
+  const setVisibility = (visibility: "visible" | "hidden") => {
+    browserDocument.visibilityState = visibility;
+    browserDocument.dispatchEvent(new Event("visibilitychange"));
+  };
+  const openSockets = () => hub.sockets.filter(({ closedByPage, readyState }) => !closedByPage && readyState < 2).length;
+
+  test("5 分で接続を切り、見えたらすぐに、同じ端末に resumed で戻る。失敗には見せない", async () => {
+    const { app, pane, box, boxSocket } = await startReady();
+    app.open({ machine: box, address: "t1" });
+    boxSocket.attaches[0]?.accept();
+    await settle();
+    const seen: string[] = [];
+    box.state.subscribe(({ kind }) => seen.push(kind));
+
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(boxSocket.closedByPage).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(openSockets()).toBe(0);
+    const before = hub.sockets.length;
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    page.dispatchEvent(new Event("online"));
+    expect(hub.sockets).toHaveLength(before);
+
+    setVisibility("visible");
+    expect(hub.sockets.slice(before).map(({ machine }) => machine)).toEqual(["box", "asleep"]);
+    const socket = hub.sockets[before];
+    socket?.open();
+    await settle();
+    expect(socket?.attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+    socket?.attaches[0]?.accept();
+    await settle();
+    expect(pane.state.get()).toMatchObject({ kind: "open", target: { address: "t1" } });
+    expect(seen).toEqual(["paused", "connecting", "online"]);
+  });
+
+  test("5 分にならないうちに見えたら切らず、次に隠れたときに、また 5 分数える", async () => {
+    const { boxSocket } = await startReady();
+    for (let i = 0; i < 5; i++) {
+      setVisibility("hidden");
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+      setVisibility("visible");
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    }
+    expect(boxSocket.closedByPage).toBe(false);
+  });
+
+  test("見えている間は、使っていなくても切らない", async () => {
+    const { boxSocket } = await startReady();
+    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+    expect(boxSocket.closedByPage).toBe(false);
+  });
+
+  test("止まっていたページで、見えた知らせより先に遅れたタイマーが動いても、切らない", async () => {
+    const { boxSocket } = await startReady();
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    browserDocument.visibilityState = "visible";
+    await vi.advanceTimersByTimeAsync(1);
+    setVisibility("visible");
+    expect(boxSocket.closedByPage).toBe(false);
+  });
+
+  test("隠れたまま開いたページも、そのあとで Hub に届いたときも、5 分あまりで切る", async () => {
+    const { machines } = hub;
+    browserDocument.visibilityState = "hidden";
+    hub.machines = async () => Promise.reject(new TypeError("Failed to fetch"));
+    await start();
+    await vi.advanceTimersByTimeAsync(7 * MINUTE);
+    hub.machines = machines;
+    while (hub.sockets.length === 0) await vi.advanceTimersByTimeAsync(1_000);
+    for (const socket of hub.sockets) socket.open();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(openSockets()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(hub.sockets).toHaveLength(2);
+    setVisibility("visible");
+    expect(openSockets()).toBe(2);
+  });
+});
+
 describe("待っている途中で", () => {
   /** 何度も失敗して、次まで長く待っているところ。 */
   async function waiting() {

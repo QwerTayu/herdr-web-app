@@ -32,6 +32,12 @@ export type Attempt =
   /** 答えがなかった。番号は、もう使われたかもしれない。 */
   | { readonly kind: "failed" };
 
+/**
+ * 画面がこれだけ隠れていたら、マシンとの接続を切る。つながっている間は、使っていなくても、Cloudflare の
+ * 1 日の上限を使うため。README の「1 日につないでいられる時間」に書いてある。
+ */
+const HIDDEN_LIMIT_MS = 5 * 60_000;
+
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、選んだ端末を 1 つ開く。 */
 export class App {
   readonly #createPane: () => Pane;
@@ -40,6 +46,8 @@ export class App {
   readonly #tabs = new BroadcastChannel("herdr-web-app");
   #retry: ReturnType<typeof setTimeout> | undefined;
   #failures = 0;
+  /** 画面が隠れている間だけ動く。 */
+  #pausing: ReturnType<typeof setInterval> | undefined;
 
   constructor(createPane = () => new Pane()) {
     this.#createPane = createPane;
@@ -50,9 +58,8 @@ export class App {
     addEventListener("popstate", () => this.#follow(false));
     addEventListener("online", () => this.wake());
     addEventListener("pageshow", () => this.wake());
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") this.wake();
-    });
+    document.addEventListener("visibilitychange", () => this.#followVisibility());
+    this.#followVisibility();
     void this.#load();
   }
 
@@ -119,6 +126,18 @@ export class App {
     const state = this.#state.get();
     if (state.kind === "ready") for (const machine of state.machines) machine.wake();
     if (state.kind === "unreachable") void this.#load();
+  }
+
+  #followVisibility(): void {
+    clearInterval(this.#pausing);
+    if (document.visibilityState === "visible") return this.wake();
+    // 繰り返すのは、隠れている間に一覧が読めて、新しくつながることがあるため。
+    this.#pausing = setInterval(() => {
+      const state = this.#state.get();
+      // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
+      if (document.visibilityState === "visible" || state.kind !== "ready") return;
+      for (const machine of state.machines) machine.pause();
+    }, HIDDEN_LIMIT_MS);
   }
 
   async #load(): Promise<void> {

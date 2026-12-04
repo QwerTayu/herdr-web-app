@@ -16,6 +16,7 @@ beforeEach(() => {
   hub = new FakeHub();
   machines = [];
   barred = [];
+  vi.stubGlobal("document", { visibilityState: "visible" });
 });
 
 afterEach(() => {
@@ -185,12 +186,13 @@ describe("つなぎ直さない失敗", () => {
     [4001, "hostKeyMismatch"],
     [4002, "loginRefused"],
     [4004, "misconfigured"],
-  ])("コード %i では、待っても、画面に戻っても、つなぎ直さない。人が選べばつなぐ", async (code, reason) => {
+  ])("コード %i では、待っても、画面が長く隠れてから戻っても、つなぎ直さない。人が選べばつなぐ", async (code, reason) => {
     const machine = start();
     hub.latest.open();
     hub.latest.drop(code);
     await settle();
     expect(machine.state.get()).toEqual({ kind: "stopped", reason });
+    machine.pause();
     machine.wake();
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(hub.sockets).toHaveLength(1);

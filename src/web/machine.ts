@@ -8,6 +8,8 @@ export type MachineState =
   | { readonly kind: "online"; readonly connection: HcConnection }
   /** `retryAt`（1970 年からのミリ秒）に、自分でつなぎ直す。 */
   | { readonly kind: "waiting"; readonly retryAt: number; readonly reason: "unreachable" | "dropped" }
+  /** 画面が長く隠れているので、切ってある。見えたら、自分でつなぎ直す。 */
+  | { readonly kind: "paused" }
   /** 人が直すまで、自分ではつなぎ直さない。 */
   | { readonly kind: "stopped"; readonly reason: StopReason };
 
@@ -86,6 +88,8 @@ export class Machine {
     const state = this.#state.get();
     const line = this.#line;
     if (state.kind === "waiting") return this.retry();
+    // 隠れたままでも、ネットワークが戻ると呼ばれる。
+    if (state.kind === "paused" && document.visibilityState === "visible") return this.retry();
     if (!line) return;
     // ページが止まっていた間の接続は、開いたままに見えても、切れていることがある。
     const wokeAt = Date.now();
@@ -96,6 +100,14 @@ export class Machine {
     setTimeout(() => {
       if (line === this.#line && line.lastHeardAt < wokeAt) this.#connect();
     }, WAKE_LIMIT_MS);
+  }
+
+  /** 画面が長く隠れている。見えるようになって `wake` が呼ばれるまで、つなぎ直しもしない。 */
+  pause(): void {
+    const { kind } = this.#state.get();
+    if (kind === "paused" || kind === "stopped") return;
+    this.#release();
+    this.#state.set({ kind: "paused" });
   }
 
   dispose(): void {
