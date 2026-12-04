@@ -3,7 +3,7 @@ import { encodeJson, orNull, parseJson, readInteger, readRecord, readString } fr
 
 // [channel u32 LE][kind u8][len u32 LE][payload]
 const HEADER_BYTES = 9;
-export const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
 /** channel 0 の data は JSON-RPC のメッセージ 1 つ。ほかの channel の data は端末のバイト列など。 */
 export type Frame = { readonly channel: number } & (
