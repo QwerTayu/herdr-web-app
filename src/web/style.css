@@ -368,6 +368,19 @@ h2 {
   flex: 1 0 100%;
 }
 
+/* 長い一覧の終わりでは、開くボタンと同じ場所に出る。素早く 2 回押しても当たらないように、初めは受けない。 */
+.unregister-ask .all {
+  color: var(--error);
+  animation: unpressable 0.5s;
+}
+
+@keyframes unpressable {
+  from,
+  to {
+    pointer-events: none;
+  }
+}
+
 .choose {
   position: absolute;
   inset: 0;

@@ -1,6 +1,7 @@
 import { DisconnectedError, type Transport, type TransportReceiver } from "../protocol/index.ts";
 
-// Hub と画面の間の約束。`GET /api/machines`、`GET /ws/<マシン名>`、`POST /api/register`、`POST /api/unregister`。
+// Hub と画面の間の約束。`GET /api/machines`、`GET /ws/<マシン名>`、`POST /api/register`、`POST /api/unregister`、
+// `POST /api/unregister-all`。
 
 /** Hub が WebSocket を閉じるときの番号。ほかに 1000（向こうが終わった）、1011 と 1006（そのほか）がある。 */
 export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4003, misconfigured: 4004 } as const;
@@ -28,7 +29,10 @@ export type RegisterReply =
   /** 間違いが続いたので、この秒数の間は、正しい番号も断られる。 */
   | { readonly kind: "locked"; readonly seconds: number };
 
-export type UnregisterReply = { readonly kind: "ok" } | SignInNeeded | Misconfigured;
+/** 登録を外すブラウザ。`all` は、このブラウザも含む。 */
+export type Browsers = "this" | "all";
+
+export type UnregisterReply = { readonly kind: "ok" } | Barred;
 
 // 次の 3 つは、Hub に届かないときと、ほかの答えのときは reject する。
 
@@ -54,13 +58,15 @@ export async function registerBrowser(code: string): Promise<RegisterReply> {
   throw new Error(`/api/register が ${response.status} を返した`);
 }
 
-export async function unregisterBrowser(): Promise<UnregisterReply> {
-  const response = await ask("/api/unregister", { method: "POST" });
+export async function unregisterBrowsers(browsers: Browsers): Promise<UnregisterReply> {
+  const path = browsers === "all" ? "/api/unregister-all" : "/api/unregister";
+  const response = await ask(path, { method: "POST" });
   if (response.ok) return { kind: "ok" };
   if (needsSignIn(response)) return { kind: "signInNeeded" };
   const { reason, problem } = await readRefusal(response);
+  if (reason === "register") return { kind: "registrationNeeded" };
   if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
-  throw new Error(`/api/unregister が ${response.status} を返した`);
+  throw new Error(`${path} が ${response.status} を返した`);
 }
 
 /** Access からログアウトする。Cloudflare が、Hub の手前で答える。 */

@@ -23,7 +23,8 @@ export function AppView({ app }: { app: App }) {
       return (
         <p class="message">
           ログインが必要です。
-          {state.unregistering && "このブラウザの登録は、まだ外せていません。ログインしてから、もう一度外してください。"}
+          {state.unregistering &&
+            `${state.unregistering === "all" ? "すべての" : "この"}ブラウザの登録は、まだ外せていません。ログインしてから、もう一度外してください。`}
           {/* ログインの画面は Hub の手前で出るので、ページを開き直す。 */}
           <button type="button" onClick={() => location.reload()}>
             ログインする

@@ -12,10 +12,10 @@ import { Line, makeKey, startSshd } from "../../src/hub/testing/local-ssh.ts";
 import { Edge, EVIL, HUB } from "./edge.ts";
 
 const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const DEVICES: Readonly<Record<string, Viewport>> = {
+const DEVICES = {
   iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
   desktop: { width: 1280, height: 800 },
-};
+} satisfies Readonly<Record<string, Viewport>>;
 const [shots] = process.argv.slice(2);
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -95,6 +95,25 @@ const shown = (text: string, on = page, limit?: number) =>
   until(`「${text}」が出る`, () => textOf(on), (all) => all.includes(text), limit);
 
 const button = (label: string, on = page) => on.locator(`::-p-aria([name="${label}"][role="button"])`);
+
+const focused = () => page.evaluate("document.activeElement.textContent").then(String);
+
+/** 指で触れない PC では、Tab で進んで Enter で押す。 */
+async function press(viewport: Viewport, label: string): Promise<void> {
+  if (viewport.hasTouch) {
+    // 「すべて外す」は、出てすぐには押せない。
+    await page.waitForFunction("document.getAnimations().length === 0");
+    return button(label).click();
+  }
+  for (let tabs = 0; (await focused()) !== label; tabs++) {
+    assert.ok(tabs < 20, `Tab で「${label}」に着かない`);
+    await page.keyboard.press("Tab");
+  }
+  await page.keyboard.press("Enter");
+}
+
+const rectsOf = (selector: string) =>
+  page.$$eval(selector, (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
 
 /** 偽の端末の名前・中身・打ったものが、見えないところも含めて、ページに残っていない。 */
 async function expectNoTerminals(on = page): Promise<void> {
@@ -252,7 +271,9 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     const frame = await until("枠が読まれる", () => evil.frames()[1], (frame) => frame !== undefined && frame.url() !== "");
     assert.notEqual(frame?.url(), `${HUB}/`);
     const result = await evil.evaluate(`(async () => {
-      await fetch("${HUB}/api/unregister", { method: "POST", mode: "no-cors", credentials: "include" });
+      for (const path of ["/api/unregister", "/api/unregister-all"]) {
+        await fetch("${HUB}" + path, { method: "POST", mode: "no-cors", credentials: "include" });
+      }
       return new Promise((resolve) => {
         const socket = new WebSocket("${HUB.replace("https", "wss")}/ws/box");
         socket.onopen = () => resolve("open");
@@ -315,6 +336,56 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await signIn();
     await shown("このブラウザを登録する");
     return `ほかのタブは ${elapsed} ms で移った`;
+  });
+
+  await step("すべての登録を外すと、置いてきたブラウザの端末も消え、どちらも登録し直しになる", async () => {
+    const opener = "すべてのブラウザの登録を外す";
+    await forgetCodes();
+    assert.equal(await register(phone.code()), 204);
+    const here = page;
+    const elsewhere = await browser.createBrowserContext();
+    const left = await open(elsewhere, DEVICES.desktop);
+    page = left;
+    await page.goto(HUB);
+    await forgetCodes();
+    assert.equal(await register(phone.code()), 204);
+    await useTerminal(DEVICES.desktop, "secret");
+    page = here;
+    await page.bringToFront();
+    await shown("接続中");
+
+    const [single, all] = await rectsOf(".unregister");
+    assert.ok(single.height >= 44 && all.height >= 44 && all.top - single.bottom >= 16, JSON.stringify([single, all]));
+    await shoot(`${name}-9-list`);
+    await press(viewport, opener);
+    await shown("すべてのブラウザの登録を、このブラウザも含めて外し");
+    assert.equal(await focused(), "やめる");
+    const answers = await rectsOf(".unregister-ask button");
+    assert.ok(answers.length === 2 && answers.every(({ height, bottom }) => height >= 44 && bottom <= viewport.height), JSON.stringify(answers));
+    await shoot(`${name}-10-unregister-all`);
+    await press(viewport, "やめる");
+    assert.equal(await focused(), opener);
+
+    await press(viewport, opener);
+    await press(viewport, "すべて外す");
+    const startedAt = performance.now();
+    await shown("logged out");
+    assert.deepEqual(await registrationCookies(context), []);
+    await shown("ログインが必要です。", left, 20_000);
+    const elapsed = Math.round(performance.now() - startedAt);
+    await expectNoTerminals(left);
+    await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
+
+    page = left;
+    await page.bringToFront();
+    await button("ログインする").click();
+    await signIn();
+    await shown("このブラウザを登録する");
+    await elsewhere.close();
+    page = here;
+    await page.goto(HUB);
+    await shown("このブラウザを登録する");
+    return `置いてきたブラウザは ${elapsed} ms で移った`;
   });
 
   await step("Content-Security-Policy は、この画面が使うものを 1 つも止めず、外のホストは止める", async () => {

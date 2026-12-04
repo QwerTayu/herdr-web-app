@@ -90,15 +90,40 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel) === "ls");
   });
 
-  test("登録のない手元のサーバーで「登録を外す」を押しても、外せなかったと出るだけで、端末を使い続けられる", async () => {
+  test.each([
+    ["このブラウザの登録を外す", "外す"],
+    ["すべてのブラウザの登録を外す", "すべて外す"],
+  ])("登録のない手元のサーバーで「%s」を押しても、外せなかったと出るだけで、端末を使い続けられる", async (...labels) => {
     await openPage(DEVICES.desktop);
-    await page.locator(".unregister").click();
-    await page.locator('::-p-aria([name="外す"][role="button"])').click();
+    for (const label of labels) {
+      await page.waitForFunction("document.getAnimations().length === 0");
+      await page.locator(`::-p-aria([name="${label}"][role="button"])`).click();
+    }
     await page.waitForFunction('document.body.innerText.includes("外せたかどうかわかりません")');
     expect(page.url()).toBe(bridge.url);
     const channel = await choose("t1");
     await page.keyboard.type("ls");
     await until(() => line.typed(channel) === "ls");
+  });
+
+  test("「すべてのブラウザの登録を外す」を素早く 2 回押しても、確かめを飛ばして外さない", async () => {
+    // 一覧が画面より長いと、「すべて外す」が同じ場所に出る。
+    await openPage({ ...DEVICES.iphone, height: 300 });
+    await page.waitForSelector('[data-address="t2"]');
+    const posts: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+    });
+    await page.evaluate('document.querySelector(".unregister:last-child").scrollIntoView()');
+    const { x, y, width, height } = await rectOf(".unregister:last-child");
+    const tap = () => page.touchscreen.tap(x + width * 0.9, y + height / 2);
+    await tap();
+    await tap();
+    await page.waitForFunction('document.querySelector(".unregister-ask") && document.getAnimations().length === 0');
+    expect(posts).toEqual([]);
+    await tap();
+    await until(() => posts.length > 0);
+    expect(posts).toEqual(["/api/unregister-all"]);
   });
 
   test("端末を選ぶまで、Tab で見えない端末に入らない", async () => {

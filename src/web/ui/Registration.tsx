@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App, Attempt } from "../app.ts";
+import type { Browsers } from "../hub.ts";
 
 /** 1Password の番号で、このブラウザを登録する画面。 */
 export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt }) {
@@ -37,6 +38,8 @@ function problemOf(attempt: Attempt): string | null {
     case "none":
     case "sending":
       return null;
+    case "unregisterRefused":
+      return "このブラウザの登録がなくなっていたので、ほかのブラウザの登録を外せたかどうかわかりません。登録し直してから、もう一度外してください。";
     case "notACode":
       return "6 桁の数字を入れてください。";
     case "wrongCode":
@@ -56,45 +59,70 @@ export function clockAfter(time: number): string {
   return minute.toLocaleString("ja-JP", { ...day, hour: "numeric", minute: "2-digit" });
 }
 
-type Step = "closed" | "asking" | "sending" | "failed";
+const WORDS: Record<Browsers, { readonly open: string; readonly ask: string; readonly confirm: string }> = {
+  this: {
+    open: "このブラウザの登録を外す",
+    ask: "このブラウザの登録を外し、Access からもログアウトしますか。また使うときは、ログインと 1Password の番号が要ります。ほかの端末でも、ログインし直しになることがあります。",
+    confirm: "外す",
+  },
+  all: {
+    open: "すべてのブラウザの登録を外す",
+    ask: "すべてのブラウザの登録を、このブラウザも含めて外し、Access からもログアウトしますか。開いている端末は、どのブラウザでも 15 秒ほどで使えなくなりますが、中のプログラムは動き続けます。また使うときは、ブラウザごとに、ログインと 1Password の新しい番号が要ります。",
+    confirm: "すべて外す",
+  },
+};
 
-/** 共用の PC などで、使い終わったブラウザの登録を外す。押し間違えても外れないように、その場で確かめる。 */
+/** 使い終わったブラウザや、手元にないブラウザの登録を外す。押し間違えても外れないように、その場で確かめる。 */
 export function Unregister({ app }: { app: App }) {
-  const [step, setStep] = useState<Step>("closed");
-  const cancel = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (step === "asking") cancel.current?.focus();
-  }, [step]);
+  /** 最後に押したほう。やめたら、フォーカスをそのボタンに戻す。 */
+  const [pressed, setPressed] = useState<{ readonly browsers: Browsers; readonly asking: boolean } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => opener.current?.focus(), [pressed]);
 
-  if (step === "closed") {
-    return (
-      <button type="button" class="unregister" onClick={() => setStep("asking")}>
-        このブラウザの登録を外す
-      </button>
-    );
+  if (pressed?.asking) {
+    return <Ask app={app} browsers={pressed.browsers} onCancel={() => setPressed({ ...pressed, asking: false })} />;
   }
+  return (["this", "all"] as const).map((browsers) => (
+    <button
+      key={browsers}
+      type="button"
+      class="unregister"
+      ref={browsers === pressed?.browsers ? opener : null}
+      onClick={() => setPressed({ browsers, asking: true })}
+    >
+      {WORDS[browsers].open}
+    </button>
+  ));
+}
+
+type AskProps = { readonly app: App; readonly browsers: Browsers; readonly onCancel: () => void };
+
+function Ask({ app, browsers, onCancel }: AskProps) {
+  const [step, setStep] = useState<"asking" | "sending" | "failed">("asking");
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => cancel.current?.focus(), []);
+
+  const { open, ask, confirm } = WORDS[browsers];
+  const text = {
+    asking: ask,
+    sending: "外しています。",
+    failed: "Hub から答えがないので、外せたかどうかわかりません。もう一度外してください。",
+  }[step];
   const unregister = async () => {
     setStep("sending");
-    if (!(await app.unregister())) setStep("failed");
+    if (!(await app.unregister(browsers))) setStep("failed");
   };
   return (
-    <div class="notice unregister-ask" role="group" aria-label="登録を外す">
+    <div class="notice unregister-ask" role="group" aria-label={open}>
       <p role="alert" class={step === "failed" ? "problem" : ""}>
-        {ASK[step]}
+        {text}
       </p>
-      <button type="button" ref={cancel} disabled={step === "sending"} onClick={() => setStep("closed")}>
+      <button type="button" ref={cancel} disabled={step === "sending"} onClick={onCancel}>
         やめる
       </button>
-      <button type="button" disabled={step === "sending"} onClick={() => void unregister()}>
-        外す
+      <button type="button" class={browsers} disabled={step === "sending"} onClick={() => void unregister()}>
+        {confirm}
       </button>
     </div>
   );
 }
-
-const ASK: Record<Exclude<Step, "closed">, string> = {
-  asking:
-    "このブラウザの登録を外し、Access からもログアウトしますか。また使うときは、ログインと 1Password の番号が要ります。ほかの端末でも、ログインし直しになることがあります。",
-  sending: "外しています。",
-  failed: "Hub から答えがないので、外せたかどうかわかりません。もう一度外してください。",
-};

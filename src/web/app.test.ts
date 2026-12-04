@@ -127,7 +127,7 @@ describe("マシンの一覧", () => {
   test("番号を送ったときや、登録を外そうとしたときに、設定が間違っているとわかっても同じ", async () => {
     hub.posted = misconfigured;
     const { app: leaving } = await startReady();
-    await leaving.unregister();
+    await leaving.unregister("this");
     hub.machines = refusal(403, { reason: "register" });
     const registering = await start();
     await registering.register("123456");
@@ -227,26 +227,41 @@ describe("登録", () => {
     expect(hub.posts).toHaveLength(1);
   });
 
-  test("外したら、端末を捨ててから、Access からもログアウトする", async () => {
+  test.each([
+    ["このブラウザ", "this", "/api/unregister"],
+    ["すべてのブラウザ", "all", "/api/unregister-all"],
+  ] as const)("%sの登録を外したら、端末を捨ててから、Access からもログアウトする", async (_, browsers, path) => {
     const { app } = await startReady();
-    expect(await app.unregister()).toBe(true);
-    expect(hub.posts).toEqual([["/api/unregister", null]]);
+    expect(await app.unregister(browsers)).toBe(true);
+    expect(hub.posts).toEqual([[path, null]]);
     expect(app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
     expect(hub.visits).toEqual(["/cdn-cgi/access/logout"]);
   });
 
-  test("外そうとしたときにログインが切れていたら、まだ外せていないと伝えて、ログインを頼む", async () => {
+  test.each(["this", "all"] as const)("外そうとしたときにログインが切れていたら、まだ外せていないと伝えて、ログインを頼む（%s）", async (browsers) => {
     const { app } = await startReady();
     hub.posted = signInPage;
-    expect(await app.unregister()).toBe(true);
-    expect(app.state.get()).toEqual({ kind: "signInNeeded", unregistering: true });
+    expect(await app.unregister(browsers)).toBe(true);
+    expect(app.state.get()).toEqual({ kind: "signInNeeded", unregistering: browsers });
     expect(hub.visits).toEqual([]);
   });
 
-  test("Hub が失敗したら、外せたことにせず、端末も使い続けられる", async () => {
+  test("すべてを外そうとしたときに、このブラウザの登録がなくなっていたら、外せたことにせず、登録し直しを頼む", async () => {
+    const { app, boxSocket } = await startReady();
+    hub.posted = refusal(403, { reason: "register" });
+    expect(await app.unregister("all")).toBe(true);
+    expect(attempt(app)).toEqual({ kind: "unregisterRefused" });
+    expect(boxSocket.closedByPage).toBe(true);
+    expect(hub.visits).toEqual([]);
+    hub.posted = async () => ({ ok: true, status: 204 });
+    await app.register("123456");
+    expect(app.state.get().kind).toBe("ready");
+  });
+
+  test.each(["this", "all"] as const)("Hub が失敗したら、外せたことにせず、端末も使い続けられる（%s）", async (browsers) => {
     const { app, boxSocket } = await startReady();
     hub.posted = refusal(503, { reason: "unavailable" });
-    expect(await app.unregister()).toBe(false);
+    expect(await app.unregister(browsers)).toBe(false);
     expect(app.state.get().kind).toBe("ready");
     expect(hub.visits).toEqual([]);
     expect(boxSocket.closedByPage).toBe(false);
@@ -296,10 +311,10 @@ describe("Hub に入れてもらえなくなったら", () => {
     await expectDropped(tab);
   });
 
-  test("1 つのタブで登録を外すと、ほかのタブも、切れるのを待たずに中身を捨てる", async () => {
+  test.each(["this", "all"] as const)("1 つのタブで登録を外すと（%s）、ほかのタブも、切れるのを待たずに中身を捨てる", async (browsers) => {
     const other = await openTab();
     const { app } = await startReady();
-    await app.unregister();
+    await app.unregister(browsers);
     await settle();
     expect(other.app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
     expect(browserHistory.state).toBe(null);
@@ -309,7 +324,7 @@ describe("Hub に入れてもらえなくなったら", () => {
   test("届いたばかりで、まだ写していない中身も残らない", async () => {
     const tab = await openTab();
     tab.boxSocket.data(tab.channel, "more secret");
-    await tab.app.unregister();
+    await tab.app.unregister("this");
     await expectDropped(tab);
   });
 
@@ -317,7 +332,7 @@ describe("Hub に入れてもらえなくなったら", () => {
     const [one, two] = [await startReady(), await startReady()];
     const { machines } = hub;
     hub.machines = refusal(403, { reason: "register" });
-    await one.app.unregister();
+    await one.app.unregister("this");
     await settle();
     expect(two.app.state.get().kind).toBe("registrationNeeded");
     hub.machines = machines;
@@ -334,7 +349,7 @@ describe("Hub に入れてもらえなくなったら", () => {
     boxSocket.drop(1011);
     await vi.advanceTimersByTimeAsync(1_000);
     hub.latest.drop();
-    await app.unregister();
+    await app.unregister("this");
     hub.machines = machines;
     await app.register("123456");
     answer({ ok: false, status: 401 });

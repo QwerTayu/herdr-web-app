@@ -1,4 +1,4 @@
-import { type Barred, fetchMachines, registerBrowser, signOut, unregisterBrowser } from "./hub.ts";
+import { type Barred, type Browsers, fetchMachines, registerBrowser, signOut, unregisterBrowsers } from "./hub.ts";
 import { Machine, retryDelay } from "./machine.ts";
 import { currentPlace, forgetPlace, goTo, goToList } from "./navigation.ts";
 import { Pane, type Target } from "./pane.ts";
@@ -8,8 +8,8 @@ export type AppState =
   | { readonly kind: "loading" }
   /** Hub に届かない。自分でもう一度試す。 */
   | { readonly kind: "unreachable" }
-  /** ログインが要る。自分では試し直さない。`unregistering` は、登録を外そうとして、まだ外せていないとき。 */
-  | { readonly kind: "signInNeeded"; readonly unregistering?: true }
+  /** ログインが要る。自分では試し直さない。`unregistering` は、その登録を外そうとして、まだ外せていないとき。 */
+  | { readonly kind: "signInNeeded"; readonly unregistering?: Browsers }
   /** Hub の設定が間違っている。直して上げ直すまで変わらないので、自分では試し直さない。 */
   | { readonly kind: "misconfigured"; readonly problem: string }
   /** このブラウザの登録が要る。人が番号を入れるまで待つ。 */
@@ -22,6 +22,8 @@ type Ready = { readonly kind: "ready"; readonly machines: readonly Machine[]; re
 /** 登録の番号を送ったところ。 */
 export type Attempt =
   | { readonly kind: "none" }
+  /** 番号はまだ送っていない。すべての登録を外そうとしたが、このブラウザの登録がなくなっていて、断られた。 */
+  | { readonly kind: "unregisterRefused" }
   | { readonly kind: "sending" }
   /** 6 桁の数字でないので、送らなかった。 */
   | { readonly kind: "notACode" }
@@ -107,16 +109,16 @@ export class App {
     }
   }
 
-  /** このブラウザの登録を外し、Access からもログアウトする。外せたかどうかわからなければ false。 */
-  async unregister(): Promise<boolean> {
-    const reply = await unregisterBrowser().catch(() => null);
+  /** 登録を外し、Access からもログアウトする。外せたかどうかわからなければ false。 */
+  async unregister(browsers: Browsers): Promise<boolean> {
+    const reply = await unregisterBrowsers(browsers).catch(() => null);
     if (reply === null) return false;
     if (reply.kind === "ok") {
       // 先に端末の中身を捨てる。「戻る」で、ブラウザが取っておいたページが出ることがある。
       this.#barred({ kind: "registrationNeeded" });
       signOut();
     } else {
-      this.#barred(reply, reply.kind === "signInNeeded" ? { ...reply, unregistering: true } : reply);
+      this.#barred(reply, screenForRefusal(reply, browsers));
     }
     return true;
   }
@@ -186,6 +188,18 @@ export class App {
     // 設定から消えたマシン。
     if (place) forgetPlace();
     state.pane.close();
+  }
+}
+
+/** `browsers` の登録を外そうとして、断られたときの画面。 */
+function screenForRefusal(why: Barred, browsers: Browsers): AppState {
+  switch (why.kind) {
+    case "signInNeeded":
+      return { ...why, unregistering: browsers };
+    case "registrationNeeded":
+      return { ...why, attempt: { kind: "unregisterRefused" } };
+    case "misconfigured":
+      return why;
   }
 }
 
