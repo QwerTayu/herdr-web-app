@@ -4,10 +4,40 @@
   "name": "herdr-web-app",
   "main": "src/hub/index.ts",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
   // wrangler dev と deploy の前に、画面を作り直す
   "build": { "command": "npx vite build", "watch_dir": ["src/web", "src/protocol"] },
   // Access は独自ドメインにかける。workers.dev とプレビューの URL は Access を通らないので、出さない。
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./dist/web" }
+  // /api と /ws は、同じ名前の画面のファイルがあっても、必ず Worker が受ける
+  "assets": { "directory": "./dist/web", "run_worker_first": ["/api/*", "/ws/*"] },
+
+  // つなぎ先のマシン。画面には、書いた順に名前だけが出る。
+  // hostKey は、マシンの /etc/ssh/ssh_host_ed25519_key.pub の中身。合わなければつながない。
+  "vars": {
+    "MACHINES": {
+      "box": {
+        "address": "192.0.2.1:22",
+        "user": "me",
+        "hostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICLrD2R+ttmwDKdgVcvRHvaoMVmddFjLzYvOim+BWH6C"
+      }
+    }
+  },
+  // マシンにログインする SSH の秘密鍵。値は `wrangler secret put SSH_KEY < 鍵のファイル` で入れる
+  "secrets": { "required": ["SSH_KEY"] },
+
+  // Cloudflare Mesh のマシンに、Worker から TCP でつなぐ
+  "vpc_networks": [{ "binding": "MESH", "network_id": "cf1:network", "remote": true }],
+  // 中継は、ブラウザとの接続 1 本ごとに Durable Object を 1 つ使う
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }],
+
+  // ssh2 を Workers で動かすための差し替え。わけは AGENTS.md の「Workers で ssh2 を動かす」
+  "alias": {
+    "./crypto/build/Release/sshcrypto.node": "./src/hub/shims/no-native.cjs",
+    "cpu-features": "./src/hub/shims/no-native.cjs",
+    "./crypto/poly1305.js": "./src/hub/shims/no-poly1305.cjs"
+  },
+  "define": { "__dirname": "\"/\"" }
 }
