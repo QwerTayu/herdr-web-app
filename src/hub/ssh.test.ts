@@ -10,7 +10,7 @@ import { ConfigError } from "./config.ts";
 import { pipe } from "./pipe.ts";
 import { type Login, prepareHcConnect } from "./ssh.ts";
 import { readKey, rushing, swapping, tampering } from "./testing/fake-sshd.ts";
-import { type Line, makeKey, waitFor } from "./testing/local-ssh.ts";
+import { Line, makeKey, waitFor } from "./testing/local-ssh.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "herdr-ssh-"));
 const hostKey = makeKey(dir, "host");
@@ -83,6 +83,17 @@ describe("SSH_KEY", () => {
     await expect(prepareHcConnect({ machine, sshKey, mesh: { connect } })).rejects.toThrow(ConfigError);
     expect(connect).not.toHaveBeenCalled();
   });
+});
+
+test("マシンの側から切れたあとに、タイマーを残さない", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const line = await keep(Line.serve((socket) => void socket.end("SSH-2.0-gone\r\n")));
+    expect(await closeCode(meshTo(line).mesh)).toBe(1011);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("ホスト鍵の持ち主だと示せなかったとき", () => {

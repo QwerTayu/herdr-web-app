@@ -21,8 +21,8 @@ class BrokenBlob extends Blob {
   }
 }
 
-/** ブラウザとマシンの代わり。起きたことを、起きた順に `log` に書き留める。 */
-function start({ reading = true } = {}) {
+/** ブラウザとマシンの代わり。起きたことを、起きた順に `log` に書き留める。`gone` なら、ブラウザに送るのも閉じるのも例外になる。 */
+function start({ reading = true, gone = false } = {}) {
   const log: string[] = [];
   const socket = new EventTarget();
   const browser: Browser = {
@@ -30,8 +30,12 @@ function start({ reading = true } = {}) {
     send(message) {
       if (!(message instanceof ArrayBuffer)) throw new Error("ArrayBuffer ではない");
       log.push(`browser< ${untext(message)}`);
+      if (gone) throw new Error("gone");
     },
-    close: (code) => log.push(`browser closed ${code}`),
+    close(code) {
+      log.push(`browser closed ${code}`);
+      if (gone) throw new Error("gone");
+    },
   };
   let events: RemoteEvents | undefined;
   pipe(browser, (given) => {
@@ -214,6 +218,14 @@ describe("終わり方", () => {
 
   test("理由は、WebSocket で送れる 123 バイトに収まる", () => {
     for (const { reason } of Object.values(ENDINGS)) expect(text(reason).length).toBeLessThanOrEqual(123);
+  });
+
+  test("ブラウザに送るのも閉じるのも例外になったら、ブラウザが閉じたとみなし、SSH の側に例外を出さずに切る", () => {
+    const { log, opened, data } = start({ gone: true });
+    opened();
+    data(text("1"));
+    data(text("2"));
+    expect(log).toEqual(["browser< 1", "remote hung up", "browser closed 1000"]);
   });
 
   test("マシンが終わったあとにブラウザも閉じたとき、どちらも 1 度だけ閉じる", async () => {

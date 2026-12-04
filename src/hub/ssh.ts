@@ -122,6 +122,7 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
 
     return () => {
       clearTimeout(deadline);
+      if (socket.destroyed) return;
       const giveUp = setTimeout(() => socket.destroy(), FLUSH_TIMEOUT_MS);
       socket.on("close", () => clearTimeout(giveUp));
       socket.on("finish", () => socket.destroy());

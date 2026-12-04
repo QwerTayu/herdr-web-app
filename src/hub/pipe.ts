@@ -61,7 +61,11 @@ export function pipe(browser: Browser, dial: Dial): void {
     hangUp();
     const { code, reason } = ENDINGS[ending];
     if (code !== 1000) console.warn(`${reason}（${code}）: ${detail}`);
-    browser.close(code, reason);
+    try {
+      browser.close(code, reason);
+    } catch {
+      // もう閉じている。
+    }
   };
 
   const send = (write: Write, bytes: Uint8Array): void =>
@@ -79,7 +83,13 @@ export function pipe(browser: Browser, dial: Dial): void {
     // この向きには上限がない。画面が CREDIT を返すまで hc が止まることに頼っている。
     // channel 0 の返事は CREDIT で止まらないので、ファイルの転送を足すときは、同時に呼ぶ数を呼ぶ側で抑える。
     data(bytes) {
-      if (state.kind === "piping") browser.send(new Uint8Array(bytes).buffer);
+      if (state.kind !== "piping") return;
+      try {
+        browser.send(new Uint8Array(bytes).buffer);
+      } catch {
+        // 閉じた知らせが届く前に、もう閉じている。
+        end("left", "");
+      }
     },
     ended: end,
   });
