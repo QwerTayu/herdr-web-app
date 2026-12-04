@@ -42,16 +42,23 @@ export class AttachChannel implements AttachStream, Channel {
   readonly terminal: Terminal;
   readonly #channel: number;
   readonly #send: (frame: Frame) => void;
+  readonly #crash: (thrown: unknown) => void;
   #phase: Phase = { kind: "open" };
   /** まだ受け手に渡していないもの。CREDIT を返すまで core が止まるので、256 KiB を超えない。 */
   #unread: Uint8Array[] = [];
   #onData: ((data: Uint8Array) => void) | null = null;
   #onClose: ((end: ChannelEnd) => void) | null = null;
 
-  constructor(channel: number, terminal: Terminal, send: (frame: Frame) => void) {
+  constructor(
+    channel: number,
+    terminal: Terminal,
+    send: (frame: Frame) => void,
+    crash: (thrown: unknown) => void,
+  ) {
     this.#channel = channel;
     this.terminal = terminal;
     this.#send = send;
+    this.#crash = crash;
   }
 
   onData(listener: (data: Uint8Array) => void): void {
@@ -111,6 +118,10 @@ export class AttachChannel implements AttachStream, Channel {
     if (this.#phase.kind !== "closed" || this.#unread.length > 0 || !this.#onClose) return;
     const listener = this.#onClose;
     this.#onClose = null;
-    listener(this.#phase.end);
+    try {
+      listener(this.#phase.end);
+    } catch (error) {
+      this.#crash(error);
+    }
   }
 }

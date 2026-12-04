@@ -43,6 +43,11 @@ export class HcConnection {
   readonly #transport: Transport;
   readonly #send = (frame: Frame): void => this.#transport.send(encodeFrame(frame));
   readonly #fail: (error: Error) => void;
+  /** 受け手の例外で切る。もう切れていれば `closed` では伝わらないので、待つ人のいない reject にして実行環境に報告させる。 */
+  readonly #crash = (thrown: unknown): void => {
+    if (this.#closedBy) void Promise.reject(thrown);
+    else this.#fail(toError(thrown));
+  };
   readonly #resolveClosed: (error: Error) => void;
   #closedBy: Error | null = null;
   #nextId = HELLO_ID + 1;
@@ -88,7 +93,7 @@ export class HcConnection {
         try {
           receive(bytes);
         } catch (error) {
-          fail(error instanceof Error ? error : new Error(String(error)));
+          fail(toError(error));
         }
       },
       closed: (reason) => fail(new DisconnectedError(reason)),
@@ -123,7 +128,7 @@ export class HcConnection {
       const reply = readRecord(result, "terminal.attach");
       const channel = readInteger(reply.channel, "terminal.attach.channel");
       const terminal = readTerminal(reply.terminal, "terminal.attach.terminal");
-      const stream = new AttachChannel(channel, terminal, this.#send);
+      const stream = new AttachChannel(channel, terminal, this.#send, this.#crash);
       this.#open(channel, stream);
       return stream;
     });
@@ -216,6 +221,10 @@ export class HcConnection {
     for (const call of calls) call.reject(error);
     for (const channel of channels) channel.end({ kind: "disconnected", error });
   }
+}
+
+function toError(thrown: unknown): Error {
+  return thrown instanceof Error ? thrown : new Error(String(thrown));
 }
 
 function readHelloReply(line: Uint8Array): Hello {

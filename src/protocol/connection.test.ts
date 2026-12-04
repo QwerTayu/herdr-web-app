@@ -129,6 +129,22 @@ function record(stream: AttachStream): (string | ChannelEnd)[] {
   return log;
 }
 
+/** `run` が残した、誰も受け取らない reject を集める。vitest は見つけるとテストを落とすので、その間は外す。 */
+async function unhandledRejections(run: () => void): Promise<unknown[]> {
+  const reasons: unknown[] = [];
+  const listeners = process.listeners("unhandledRejection");
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", (reason) => reasons.push(reason));
+  try {
+    run();
+    await new Promise((resolve) => setTimeout(resolve));
+  } finally {
+    process.removeAllListeners("unhandledRejection");
+    for (const listener of listeners) process.on("unhandledRejection", listener);
+  }
+  return reasons;
+}
+
 describe("HcConnection.open", () => {
   test("世代 1 の framed mode を 1 行の JSON で頼み、core の版と名前を返す", async () => {
     const core = new FakeCore();
@@ -375,10 +391,34 @@ describe("attach", () => {
     expect(core.closed).toBe(true);
   });
 
+  test("端末が終わったあとに渡した onClose が例外を出したら、接続を閉じる", async () => {
+    const { core, connection, stream } = await attachT7();
+    core.deliver(encodeFrame({ channel: 1, kind: "close", reason: EXITED }));
+    const error = new Error("画面を片付けられない");
+    stream.onClose(() => {
+      throw error;
+    });
+    expect(core.closed).toBe(true);
+    expect(await connection.closed).toBe(error);
+  });
+
   test("接続が切れたら、そのわけで終わる", async () => {
     const { core, stream } = await attachT7();
     const log = record(stream);
     core.hangUp("1006");
+    expect(log).toEqual([{ kind: "disconnected", error: expect.any(DisconnectedError) }]);
+  });
+
+  test("切れたときに 1 つの onClose が例外を出しても、残りの端末に終わりを伝え、例外は実行環境に報告させる", async () => {
+    const { core, connection, stream } = await attachT7();
+    const attaching = connection.attach({ terminal: "t8", cols: 80, rows: 24 });
+    core.deliver(reply(core.takeRequest(), { channel: 2, terminal: { ...T7, address: "t8" } }));
+    const error = new Error("画面を片付けられない");
+    stream.onClose(() => {
+      throw error;
+    });
+    const log = record(await attaching);
+    expect(await unhandledRejections(() => core.hangUp("1006"))).toEqual([error]);
     expect(log).toEqual([{ kind: "disconnected", error: expect.any(DisconnectedError) }]);
   });
 });
