@@ -38,6 +38,7 @@ describe("広い画面", () => {
       top: { share: 0, px: 0 },
       width: { share: 0.5, px: 0 },
       height: { share: 0.5, px: 0 },
+      room: { width: 0, height: 0 },
     });
   });
 

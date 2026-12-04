@@ -47,14 +47,15 @@ describe("タブの中の端末", () => {
 describe("分割の割合", () => {
   const WIDTH = 1_000;
   const HEIGHT = 500;
-  const inPixels = ({ share, px }: Length, whole: number) => Math.round((share * whole + px) * 100) / 100;
+  const inPixels = ({ share, px }: Length, whole: number, room: number) =>
+    Math.round((share * whole + px * Math.min(1, room && whole / room)) * 100) / 100;
 
   /** 幅 1000、高さ 500 に並べたときの、場所ごとの [左, 上, 幅, 高さ]。 */
   function layOut(root: object): Record<string, number[]> {
     return Object.fromEntries(
-      placePanes(tabOf(root)).map(({ pane, rect: { left, top, width, height } }) => [
+      placePanes(tabOf(root)).map(({ pane, rect: { left, top, width, height, room } }) => [
         pane.id,
-        [inPixels(left, WIDTH), inPixels(top, HEIGHT), inPixels(width, WIDTH), inPixels(height, HEIGHT)],
+        [inPixels(left, WIDTH, room.width), inPixels(top, HEIGHT, room.height), inPixels(width, WIDTH, room.width), inPixels(height, HEIGHT, room.height)],
       ]),
     );
   }
@@ -80,6 +81,24 @@ describe("分割の割合", () => {
       b: [200, 0, 800, 100],
       c: [200, 100, 800, 100],
       d: [200, 200, 800, 300],
+    });
+  });
+
+  test("px の子が入りきらなければ、残りの場所と同じ割合で縮める。入れ子の中でも、隣に重ならない", () => {
+    const px = (px: number) => ({ size: { px } });
+    expect(layOut(group("column", [shell("a", px(500)), shell("b", px(400)), shell("c")]))).toEqual({
+      a: [0, 0, 1000, 227.27],
+      b: [0, 227.27, 1000, 181.82],
+      c: [0, 409.09, 1000, 90.91],
+    });
+    expect(layOut(group("column", [shell("a", px(500)), shell("b", px(300))]))).toEqual({
+      a: [0, 0, 1000, 312.5],
+      b: [0, 312.5, 1000, 187.5],
+    });
+    expect(layOut(group("row", [group("row", [shell("a", px(600)), shell("b", px(600))]), shell("c")]))).toEqual({
+      a: [0, 0, 250, 500],
+      b: [250, 0, 250, 500],
+      c: [500, 0, 500, 500],
     });
   });
 

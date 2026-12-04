@@ -92,9 +92,10 @@ function locate(sources: readonly Source[], { machine, tab: id, address }: Selec
 
 const WHOLE = { share: 1, px: 0 };
 const START = { share: 0, px: 0 };
+const EVERYTHING: Rect = { left: START, top: START, width: WHOLE, height: WHOLE, room: { width: 0, height: 0 } };
 
 function alone(terminal: ViewedTerminal): Slot {
-  return { id: terminal.key, rect: { left: START, top: START, width: WHOLE, height: WHOLE }, content: { kind: "terminal", terminal } };
+  return { id: terminal.key, rect: EVERYTHING, content: { kind: "terminal", terminal } };
 }
 
 function arrange(placed: readonly PlacedPane[], terminals: readonly ViewedTerminal[]): Slot[] {

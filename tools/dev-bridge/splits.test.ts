@@ -377,6 +377,17 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await until(() => line.typed(channel).includes("\x1b[<65;"));
     });
 
+    test("px で決まった場所が画面より大きくても、どの端末も見えて、下の段に重ならない", async () => {
+      const column = [block("t1", { size: { px: 500 } }), block("t2", { size: { px: 400 } }), block("t3")];
+      core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "column", children: column })] }] });
+      await openSplit(DEVICES.desktop);
+      const [upper, middle, lower, foot] = await Promise.all([...["直す", "test", "server"].map((title) => rectOf(`${slotOf(title)} .pane`)), rectOf(".foot")]);
+      if (!upper || !middle || !lower || !foot) throw new Error("見えていない");
+      expect(upper.height / middle.height).toBeCloseTo(1.25, 1);
+      expect(lower.height).toBeGreaterThan(100);
+      expect([middle.y - (upper.y + upper.height), lower.y - (middle.y + middle.height), foot.y - (lower.y + lower.height)].map(Math.round)).toEqual([8, 8, 8]);
+    });
+
     test("変換中に別の端末を押しても、その文字は、押した端末に入らない", async () => {
       await openSplit(DEVICES.desktop);
       await untilShown("test");

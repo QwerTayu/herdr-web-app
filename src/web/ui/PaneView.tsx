@@ -11,14 +11,15 @@ import { ProgramIcon, StatusMark } from "./Mark.tsx";
 import { endLabel, PaneNotice } from "./messages.tsx";
 import { nameOfViewed } from "./Tabs.tsx";
 
-const css = ({ share, px }: Length) => `calc(${share * 100}% + ${px}px)`;
+const css = ({ share, px }: Length, room: number) =>
+  px === 0 ? `${share * 100}%` : `calc(${share * 100}% + min(100%, ${room}px) * ${px / room})`;
 
 /** 見せる場所の中の位置と大きさ。 */
-const placeStyle = ({ left, top, width, height }: Rect) => ({
-  left: css(left),
-  top: css(top),
-  width: css(width),
-  height: css(height),
+const placeStyle = ({ left, top, width, height, room }: Rect) => ({
+  left: css(left, room.width),
+  top: css(top, room.height),
+  width: css(width, room.width),
+  height: css(height, room.height),
 });
 
 type Props = {

@@ -17,39 +17,59 @@ export function terminalsOf(tab: Tab): readonly string[] {
 /** タブの大きさの `share` 倍に `px` を足した長さ。CSS では `calc(100% * share + px)`。 */
 export type Length = { readonly share: number; readonly px: number };
 
-export type Rect = { readonly left: Length; readonly top: Length; readonly width: Length; readonly height: Length };
+export type Rect = {
+  readonly left: Length;
+  readonly top: Length;
+  readonly width: Length;
+  readonly height: Length;
+  /** 全部の場所が入る、タブの大きさ。タブがこれより小さければ、`px` も同じ割合で縮める。px の場所がなければ 0。 */
+  readonly room: Readonly<Room>;
+};
+
+type Room = { width: number; height: number };
 
 export type PlacedPane = { readonly pane: LayoutPane; readonly rect: Rect };
 
-/**
- * いま見えている場所の、タブの左上から測った位置と大きさ。画面の大きさを測らずに決まる。
- * すき間と、いちばん小さい大きさは含まない。px の場所が画面より大きいと、残りの場所の長さが 0 より小さくなる。
- */
+/** px の場所が大きくても、比で分ける場所の 1 つずつに残す長さ。見出しと数行が見える。 */
+const LEAST_PX = 200;
+
+/** いま見えている場所の、タブの左上から測った位置と大きさ。画面の大きさを測らずに決まる。すき間は含まない。 */
 export function placePanes(tab: Tab): readonly PlacedPane[] {
   const whole = { share: 1, px: 0 };
   const start = { share: 0, px: 0 };
-  return place(tab.root, { left: start, top: start, width: whole, height: whole });
+  const room = { width: 0, height: 0 };
+  return place(tab.root, { left: start, top: start, width: whole, height: whole, room }, room);
 }
 
-function place(node: LayoutNode, rect: Rect): readonly PlacedPane[] {
+/** `room` は、どの場所の `rect` からも見えるもの。分けるたびに、そこに要る大きさまで広げる。 */
+function place(node: LayoutNode, rect: Rect, room: Room): readonly PlacedPane[] {
   if (node.hidden) return [];
   switch (node.kind) {
     case "pane":
       return [{ pane: node, rect }];
     case "stack":
-      return node.children.filter(({ id }) => id === node.active).flatMap((child) => place(child, rect));
+      return node.children.filter(({ id }) => id === node.active).flatMap((child) => place(child, rect, room));
     case "row":
     case "column": {
       const [from, along] = node.kind === "row" ? (["left", "width"] as const) : (["top", "height"] as const);
       const children = node.children.filter(({ hidden }) => !hidden);
+      room[along] = Math.max(room[along], roomFor(rect[along], children));
       let at = rect[from];
       return splitLength(rect[along], children).flatMap(([child, length]) => {
-        const placed = place(child, { ...rect, [from]: at, [along]: length });
+        const placed = place(child, { ...rect, [from]: at, [along]: length }, room);
         at = add(at, length);
         return placed;
       });
     }
   }
+}
+
+/** `whole` に子が全部入る、タブの大きさ。px の子がなければ、どの大きさでも入る。 */
+function roomFor(whole: Length, children: readonly LayoutNode[]): number {
+  const fixed = children.flatMap(({ size }) => ("px" in size ? [size.px] : []));
+  if (fixed.length === 0 || whole.share === 0) return 0;
+  const needed = fixed.reduce((sum, px) => sum + px, 0) + (children.length - fixed.length) * LEAST_PX;
+  return (needed - whole.px) / whole.share;
 }
 
 /** px の子が先に取り、残りを比で分ける。 */
