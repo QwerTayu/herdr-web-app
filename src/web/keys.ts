@@ -15,6 +15,8 @@ export function encodeKey(key: NamedKey, ctrl: boolean, applicationCursor: boole
 export function controlCharacter(character: string): string | null {
   if (character === " ") return "\0";
   if (character === "?") return "\x7f";
+  // 多くの端末が、Ctrl+_ と同じものを送る。エディターの「元に戻す」や「コメントにする」に使われる。
+  if (character === "/" || character === "-") return "\x1f";
   return /^[@-_a-z]$/.test(character) ? String.fromCharCode(character.charCodeAt(0) & 0x1f) : null;
 }
 
