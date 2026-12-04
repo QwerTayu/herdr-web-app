@@ -1,5 +1,13 @@
-import { HcConnection, HcError, type Terminal, type TerminalEvent } from "../protocol/index.ts";
+import {
+  type CoreEvent,
+  HcConnection,
+  HcError,
+  LAYOUT_DOCUMENT,
+  type Terminal,
+  type TerminalEvent,
+} from "../protocol/index.ts";
 import { type Barred, CLOSE, fetchMachines, Line } from "./hub.ts";
+import { LayoutWatch, type MachineLayout } from "./layout-watch.ts";
 import { type Readable, Store } from "./store.ts";
 import { applyEvent } from "./terminals.ts";
 
@@ -40,12 +48,13 @@ export function retryDelay(failures: number): number {
   return (limit * (1 + Math.random())) / 2;
 }
 
-/** マシン 1 台との接続と、その端末の一覧。切れたら自分でつなぎ直す。ほかのマシンとは関わらない。 */
+/** マシン 1 台との接続と、その端末の一覧と並び。切れたら自分でつなぎ直す。ほかのマシンとは関わらない。 */
 export class Machine {
   readonly name: string;
   readonly #barred: (why: Barred) => void;
   readonly #state = new Store<MachineState>({ kind: "connecting" });
   readonly #terminals = new Store<readonly Terminal[]>([]);
+  readonly #layout = new Store<MachineLayout | null>(null);
   readonly #listeners = new Set<(event: TerminalEvent) => void>();
 
   /** 今使っている通り道。前の通り道から遅れて届いたものは、すべて捨てる。 */
@@ -68,6 +77,11 @@ export class Machine {
   /** 切れている間は、切れる前の一覧のまま。 */
   get terminals(): Readable<readonly Terminal[]> {
     return this.#terminals;
+  }
+
+  /** まだ読めていなければ null。アプリを動かしたことのないマシンなら、space がない。切れている間は、切れる前のまま。 */
+  get layout(): Readable<MachineLayout | null> {
+    return this.#layout;
   }
 
   /** 一覧に起きたことを、`terminals` が変わったあとに知らせる。 */
@@ -133,8 +147,12 @@ export class Machine {
       const connection = await HcConnection.open(line);
       if (line !== this.#line) return connection.close();
 
+      const layout = new LayoutWatch(connection, this.#layout.get(), (layout) => {
+        // 切れると、読みかけのものは断られて、ここに来る。
+        if (line === this.#line) this.#layout.set(layout);
+      });
       // 購読できなければ一覧が黙って古くなるので、接続ごとやり直す。
-      connection.subscribe((event) => this.#receive(event)).catch(() => connection.close());
+      connection.subscribe((event) => this.#receive(event, layout)).catch(() => connection.close());
       this.#every(PING_MS, () => ping(connection));
       this.#timers.push(
         setTimeout(() => {
@@ -148,7 +166,13 @@ export class Machine {
     }
   }
 
-  #receive(event: TerminalEvent): void {
+  #receive(event: CoreEvent, layout: LayoutWatch): void {
+    if (event.kind === "document") {
+      // ほかのマシンの並びは、そのマシンとの接続で読む。
+      if (event.name === LAYOUT_DOCUMENT && event.machine === null) void layout.refresh();
+      return;
+    }
+    if (event.kind === "snapshot") void layout.refresh();
     this.#terminals.set(applyEvent(this.#terminals.get(), event));
     for (const listener of [...this.#listeners]) listener(event);
   }

@@ -1,6 +1,6 @@
 // Hub と、その先の herdr-core の代わり。ブラウザの WebSocket と fetch の形をしていて、届いたフレームを読んで答える。
 import { vi } from "vitest";
-import { encodeFrame, type Frame, FrameDecoder, type Terminal } from "../../protocol/index.ts";
+import { encodeFrame, type Frame, FrameDecoder, LAYOUT_DOCUMENT, type Terminal } from "../../protocol/index.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -22,6 +22,9 @@ export function terminal(address: string, fields: Partial<Terminal> = {}): Termi
     foreground: null,
     state: "live",
     status: null,
+    statusMs: null,
+    turn: 0,
+    parent: null,
     labels: {},
     cols: 200,
     rows: 120,
@@ -115,13 +118,47 @@ export class FakeFiles {
   }
 }
 
+type Reply = (body: object) => void;
+
+/** core が預かっている、Herdr アプリの並びの文書。はじめは書かれていない。 */
+export class FakeLayout {
+  #value: unknown = null;
+  #version = 0;
+  /** core が足したマシン。`machine.list` の答えの形。 */
+  machines: readonly object[] = [];
+  /** 断るわけ。 */
+  refuse: string | null = null;
+  /** true の間は、頼まれても答えず、答えを `held` に貯める。中身は、頼まれたときのもの。 */
+  holding = false;
+  readonly held: (() => void)[] = [];
+
+  /** 版を決めなければ、1 つ増える。 */
+  write(value: unknown, version = this.#version + 1): void {
+    this.#value = value;
+    this.#version = version;
+  }
+
+  get version(): number {
+    return this.#version;
+  }
+
+  receive(name: unknown, reply: Reply): void {
+    const known = name === LAYOUT_DOCUMENT;
+    const result = { value: known ? this.#value : null, version: known ? this.#version : 0 };
+    const body = this.refuse ? { error: { code: -32000, message: "no", data: { kind: this.refuse } } } : { result };
+    if (this.holding) this.held.push(() => reply(body));
+    else reply(body);
+  }
+}
+
 /** つながった先の core の様子。 */
-type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello" | "files">;
+type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello" | "files"> & Partial<Pick<FakeHub, "layout">>;
 
 export class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
   readonly machine: string;
   readonly #hub: FakeCore;
+  readonly #layout: FakeLayout;
   readyState = 0;
   closedByPage = false;
   binaryType = "blob";
@@ -140,6 +177,7 @@ export class FakeSocket extends EventTarget {
     super();
     this.machine = new URL(url).pathname.replace("/ws/", "");
     this.#hub = hub;
+    this.#layout = hub.layout ?? new FakeLayout();
   }
 
   open(): void {
@@ -165,7 +203,7 @@ export class FakeSocket extends EventTarget {
       this.#framed = true;
       const hello = JSON.parse(decode(bytes));
       const features = ["automatic_input", "put_chunks"];
-      const result = { generation: 1, version: "0", core: { id: "c", name: "box" }, framed: true, features };
+      const result = { generation: 1, version: "0", core: { id: `core-${this.machine}`, name: this.machine }, framed: true, features };
       const reply = this.#hub.refuseHello
         ? { jsonrpc: "2.0", id: hello.id, error: { code: -32000, message: "no", data: { kind: this.#hub.refuseHello } } }
         : { jsonrpc: "2.0", id: hello.id, result };
@@ -203,6 +241,18 @@ export class FakeSocket extends EventTarget {
     this.data(1, `${JSON.stringify({ jsonrpc: "2.0", method: "event", params })}\n`);
   }
 
+  /** アプリか、ほかのものが、文書を書き換えた。`machine` は、この core が足した別のマシンの文書のとき。 */
+  documentChanged(name = LAYOUT_DOCUMENT, machine?: string): void {
+    const params = { seq: ++this.#seq, type: "doc", data: { name, version: this.#layout.version }, machine };
+    this.data(1, `${JSON.stringify({ jsonrpc: "2.0", method: "event", params })}\n`);
+  }
+
+  /** core がイベントを間引いたか、足したマシンとつながり直した。 */
+  missed(): void {
+    const params = { seq: ++this.#seq, terminals: this.#hub.terminals };
+    this.data(1, `${JSON.stringify({ jsonrpc: "2.0", method: "missed", params })}\n`);
+  }
+
   heartbeat(): void {
     this.data(1, `${JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: { seq: this.#seq } })}\n`);
   }
@@ -212,6 +262,8 @@ export class FakeSocket extends EventTarget {
     const reply = (body: object) =>
       this.#frame({ channel: 0, kind: "data", data: encode(JSON.stringify({ jsonrpc: "2.0", id: request.id, ...body })) });
     if (request.method === "server.status") reply({ result: {} });
+    if (request.method === "doc.get") this.#layout.receive(request.params.name, reply);
+    if (request.method === "machine.list") reply({ result: { machines: this.#layout.machines } });
     if (request.method.startsWith("terminal.put")) this.#hub.files.receive(request.method, request.params, reply);
     if (request.method === "events.subscribe") {
       reply({ result: { channel: 1, seq: this.#seq, terminals: this.#hub.terminals } });
@@ -248,6 +300,7 @@ export class FakeHub {
   silent = false;
   refuseHello: string | null = null;
   readonly files = new FakeFiles();
+  readonly layout = new FakeLayout();
   /** `GET /api/machines` の答え。 */
   machines: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 200, json: async () => ({ machines: [] }) });
   /** POST の答え。 */

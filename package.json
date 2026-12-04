@@ -13,7 +13,7 @@
     "build": "wrangler deploy --dry-run --outdir dist/hub --config wrangler.example.jsonc",
     "typecheck": "tsc --build",
     "test": "vitest run",
-    "test:live": "node src/protocol/connection.live.ts",
+    "test:live": "node src/protocol/connection.live.ts && node tools/layout.live.ts",
     "test:slow": "HUB_SLOW_TESTS=1 vitest run src/hub/hub.e2e.test.ts",
     "check": "npm run typecheck && npm run test && npm run build",
     "dev:web": "node tools/dev-bridge/main.ts",
