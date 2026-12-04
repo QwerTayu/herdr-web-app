@@ -3,7 +3,7 @@
 // 手元の herdr-core にも、ほかのマシンにもつながない。
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
@@ -18,6 +18,7 @@ const DEVICES = {
   iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
   desktop: { width: 1280, height: 800 },
 } satisfies Readonly<Record<string, Viewport>>;
+const TOUCH_ICON = join(import.meta.dirname, "../../src/web/apple-touch-icon.png");
 const [shots] = process.argv.slice(2);
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -521,6 +522,18 @@ async function testInstallable(): Promise<void> {
     const hex = (background.match(/\d+/g) ?? []).map((value) => Number(value).toString(16).padStart(2, "0")).join("");
     assert.equal(JSON.parse(data ?? "").background_color, `#${hex}`);
     return `${manifest.name}、地の色 #${hex}`;
+  });
+
+  await step("iOS には、取りに行かずに済むように、アイコンの中身を渡す。ほかのブラウザには、ファイルの場所を渡す", async () => {
+    const iconOf = (page: Page) => page.$eval('link[rel="apple-touch-icon"]', (link: any) => String(link.href));
+    assert.match(await iconOf(page), new RegExp(`^${HUB}/`));
+    const ios = await open(page.browserContext(), DEVICES.desktop);
+    await ios.evaluateOnNewDocument("navigator.standalone = false");
+    await ios.goto(HUB);
+    await shown("このブラウザを登録する", ios);
+    assert.deepEqual(Buffer.from((await iconOf(ios)).replace("data:image/png;base64,", ""), "base64"), readFileSync(TOUCH_ICON));
+    await ios.close();
+    await page.bringToFront();
   });
 
   await step("ログインが切れてから Chrome がマニフェストを読み直しても、読めないだけで、画面は使える", async () => {
