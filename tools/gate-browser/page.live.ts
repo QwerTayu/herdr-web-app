@@ -117,10 +117,11 @@ async function press(viewport: Viewport, label: string): Promise<void> {
 const rectsOf = (selector: string) =>
   page.$$eval(selector, (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
 
+const htmlOf = (on: Page) => on.evaluate("document.documentElement.outerHTML").then(String);
+
 /** 偽の端末の名前・中身・打ったものが、見えないところも含めて、ページに残っていない。 */
 async function expectNoTerminals(on = page): Promise<void> {
-  const html = String(await on.evaluate("document.documentElement.outerHTML"));
-  assert.doesNotMatch(html, /fake|you typed/);
+  assert.doesNotMatch(await htmlOf(on), /fake|you typed/);
 }
 
 /** 一覧から端末を選び、1 行打つ。 */
@@ -149,6 +150,17 @@ async function register(code: string): Promise<number> {
 async function signIn(): Promise<void> {
   await page.waitForSelector("#enter");
   await Promise.all([page.waitForNavigation(), page.click("#enter")]);
+}
+
+/** ほかのブラウザを登録し、端末を開いたままにする。`script` は、ページより先に動かす。 */
+async function leaveOpen(script = ""): Promise<Page> {
+  page = await open(await browser.createBrowserContext(), DEVICES.desktop);
+  await page.evaluateOnNewDocument(script);
+  await page.goto(HUB);
+  await forgetCodes();
+  assert.equal(await register(phone.code()), 204);
+  await useTerminal(DEVICES.desktop, "secret");
+  return page;
 }
 
 const registrationCookies = async (context: BrowserContext) =>
@@ -357,18 +369,18 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     return `ほかのタブは ${elapsed} ms で移った`;
   });
 
-  await step("すべての登録を外すと、置いてきたブラウザの端末も消え、どちらも登録し直しになる", async () => {
+  await step("すべての登録を外すと、置いてきたブラウザの端末も、隠れて接続を休んでいるものも消え、登録し直しになる", async () => {
     const opener = "すべてのブラウザの登録を外す";
     await forgetCodes();
     assert.equal(await register(phone.code()), 204);
     const here = page;
-    const elsewhere = await browser.createBrowserContext();
-    const left = await open(elsewhere, DEVICES.desktop);
-    page = left;
-    await page.goto(HUB);
-    await forgetCodes();
-    assert.equal(await register(phone.code()), 204);
-    await useTerminal(DEVICES.desktop, "secret");
+    const left = await leaveOpen();
+    // 5 分ごとの確かめを、2 秒ごとにする。
+    const resting = await leaveOpen("const every = setInterval; setInterval = (run, ms) => every(run, ms === 300_000 ? 2_000 : ms);");
+    await resting.browserContext().newPage();
+    await shown("画面が隠れている間は、接続を休みます。", resting);
+    assert.match(await htmlOf(resting), /you typed: secret/);
+    await until("隠れたタブの SSH が切れる", () => box.open, (open) => open === 2);
     page = here;
     await page.bringToFront();
     await shown("接続中");
@@ -385,14 +397,18 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await press(viewport, "やめる");
     assert.equal(await focused(), opener);
 
+    const before = box.accepted;
     await press(viewport, opener);
     await press(viewport, "すべて外す");
     const startedAt = performance.now();
     await shown("logged out");
     assert.deepEqual(await registrationCookies(context), []);
+    await shown("ログインが必要です。", resting);
+    await expectNoTerminals(resting);
     await shown("ログインが必要です。", left, 20_000);
     const elapsed = Math.round(performance.now() - startedAt);
     await expectNoTerminals(left);
+    assert.equal(box.accepted, before);
     await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
 
     page = left;
@@ -400,7 +416,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await button("ログインする").click();
     await signIn();
     await shown("このブラウザを登録する");
-    await elsewhere.close();
+    for (const other of [left, resting]) await other.browserContext().close();
     page = here;
     await page.goto(HUB);
     await shown("このブラウザを登録する");

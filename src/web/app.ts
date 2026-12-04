@@ -37,8 +37,9 @@ export type Attempt =
 /**
  * 画面がこれだけ隠れていたら、マシンとの接続を切る。つながっている間は、使っていなくても、Cloudflare の
  * 1 日の上限を使うため。README の「1 日につないでいられる時間」に書いてある。
+ * 接続がなければ、同じ間隔で、まだ入れてもらえるかを Hub に聞く。
  */
-const HIDDEN_LIMIT_MS = 5 * 60_000;
+const CHECK_MS = 5 * 60_000;
 
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、選んだ端末を 1 つ開く。 */
 export class App {
@@ -48,8 +49,8 @@ export class App {
   readonly #tabs = new BroadcastChannel("herdr-web-app");
   #retry: ReturnType<typeof setTimeout> | undefined;
   #failures = 0;
-  /** 画面が隠れている間だけ動く。 */
-  #pausing: ReturnType<typeof setInterval> | undefined;
+  /** 画面が隠れるか、見えるたびに、数え直す。 */
+  #checking: ReturnType<typeof setInterval> | undefined;
 
   constructor(createPane = () => new Pane()) {
     this.#createPane = createPane;
@@ -126,20 +127,36 @@ export class App {
   /** 画面に戻ったか、ネットワークが戻った。 */
   wake(): void {
     const state = this.#state.get();
+    // つなぎ直す前に聞く。つなぎ直しを断られてからでは、前の中身がその分長く見える。
+    void this.#confirm();
     if (state.kind === "ready") for (const machine of state.machines) machine.wake();
     if (state.kind === "unreachable") void this.#load();
   }
 
   #followVisibility(): void {
-    clearInterval(this.#pausing);
-    if (document.visibilityState === "visible") return this.wake();
-    // 繰り返すのは、隠れている間に一覧が読めて、新しくつながることがあるため。
-    this.#pausing = setInterval(() => {
+    clearInterval(this.#checking);
+    this.#checking = setInterval(() => {
       const state = this.#state.get();
       // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
-      if (document.visibilityState === "visible" || state.kind !== "ready") return;
-      for (const machine of state.machines) machine.pause();
-    }, HIDDEN_LIMIT_MS);
+      if (state.kind === "ready" && document.visibilityState !== "visible") {
+        for (const machine of state.machines) machine.pause();
+      }
+      void this.#confirm();
+    }, CHECK_MS);
+    if (document.visibilityState === "visible") this.wake();
+  }
+
+  /**
+   * どのマシンにもつながず、つなぎ直してもいなければ、登録がなくなっても断られることがないので、Hub に聞く。
+   * 答えがなければ、何も変えない。
+   */
+  async #confirm(): Promise<void> {
+    const state = this.#state.get();
+    if (state.kind !== "ready") return;
+    if (!state.machines.every((machine) => ["paused", "stopped"].includes(machine.state.get().kind))) return;
+    const reply = await fetchMachines().catch(() => null);
+    if (reply === null || reply.kind === "ok" || this.#state.get() !== state) return;
+    this.#barred(reply);
   }
 
   async #load(): Promise<void> {

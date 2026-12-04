@@ -92,6 +92,12 @@ async function startReady() {
 const refusal = (status: number, body: object) => async () => ({ ok: false, status, json: async () => body });
 const signInPage = async () => ({ ok: false, status: 0, type: "opaqueredirect" as const });
 
+const MINUTE = 60_000;
+const setVisibility = (visibility: "visible" | "hidden") => {
+  browserDocument.visibilityState = visibility;
+  browserDocument.dispatchEvent(new Event("visibilitychange"));
+};
+
 describe("マシンの一覧", () => {
   test("Hub にある全部のマシンに、別々につなぐ", async () => {
     const { box, asleep, asleepSocket } = await startReady();
@@ -288,7 +294,8 @@ describe("Hub に入れてもらえなくなったら", () => {
 
   /** 端末の中身も、接続も、つなぎ直しも残っていない。 */
   async function expectDropped({ pane, kept }: Awaited<ReturnType<typeof openTab>>): Promise<void> {
-    await settle();
+    // タイマーの中で頼まれた xterm の書き込みは、1 ミリ秒あとになる。
+    await vi.advanceTimersByTimeAsync(1);
     expect(kept()).toBe("");
     expect(pane.state.get()).toEqual({ kind: "empty" });
     expect(hub.sockets.every(({ closedByPage, readyState }) => closedByPage || readyState === 3)).toBe(true);
@@ -319,6 +326,103 @@ describe("Hub に入れてもらえなくなったら", () => {
     expect(other.app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
     expect(browserHistory.state).toBe(null);
     await expectDropped(other);
+  });
+
+  describe("接続がなくて、断られることがなくても", () => {
+    /** 5 分隠れて、接続を休んでいるタブ。 */
+    async function openPausedTab() {
+      const tab = await openTab();
+      setVisibility("hidden");
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      expect([tab.box, tab.asleep].map(({ state }) => state.get().kind)).toEqual(["paused", "paused"]);
+      return tab;
+    }
+
+    test.each([
+      ["登録が切れた", refusal(403, { reason: "register" }), { kind: "registrationNeeded", attempt: { kind: "none" } }],
+      ["ログインが切れた", signInPage, { kind: "signInNeeded" }],
+    ])("%sら、隠れたまま、5 分までに中身を捨て、ほかのタブにも伝える", async (_, refused, screen) => {
+      const tab = await openPausedTab();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      // つながったままなので、自分では気づかない。
+      const other = await startReady();
+      other.asleepSocket.drop(4001);
+      const before = hub.sockets.length;
+      hub.machines = refused;
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+      expect([tab, other].map(({ app }) => app.state.get())).toEqual([screen, screen]);
+      expect(hub.sockets).toHaveLength(before);
+      await expectDropped(tab);
+    });
+
+    test("どのマシンにもつなげず、止まっていても、5 分までに中身を捨てる", async () => {
+      const tab = await openTab();
+      tab.asleepSocket.drop(4001);
+      tab.boxSocket.drop(4002);
+      await settle();
+      expect([tab.box, tab.asleep].map(({ state }) => state.get().kind)).toEqual(["stopped", "stopped"]);
+      hub.machines = refusal(403, { reason: "register" });
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      expect(tab.app.state.get().kind).toBe("registrationNeeded");
+      await expectDropped(tab);
+    });
+
+    test.each([
+      ["見えるようになった", () => setVisibility("visible")],
+      ["ネットワークが戻った", () => page.dispatchEvent(new Event("online"))],
+    ])("%sら、5 分も、つなぎ直しを断られるのも待たずに捨てる", async (_, wake) => {
+      const tab = await openPausedTab();
+      hub.machines = refusal(403, { reason: "register" });
+      wake();
+      await settle();
+      expect(tab.app.state.get().kind).toBe("registrationNeeded");
+      await expectDropped(tab);
+    });
+
+    test("Hub に届かないか、まだ入れてもらえるなら、中身も一覧もそのまま。聞くのは 1 日に 288 回", async () => {
+      const tab = await openPausedTab();
+      const { machines } = hub;
+      let asked = 0;
+      hub.machines = async () => {
+        asked++;
+        return asked % 2 === 0 ? machines() : Promise.reject(new TypeError("Failed to fetch"));
+      };
+      const before = hub.sockets.length;
+      await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+      expect(asked).toBe(288);
+      expect(hub.sockets).toHaveLength(before);
+      expect(tab.kept()).toMatch(/secret$/);
+      setVisibility("visible");
+      hub.sockets[before]?.open();
+      await settle();
+      expect(tab.box.state.get().kind).toBe("online");
+    });
+
+    test("聞いた答えが遅れて届いても、登録し直した画面に関わらない", async () => {
+      const { app } = await openPausedTab();
+      const { machines } = hub;
+      const { promise: late, resolve: answer } = Promise.withResolvers<Partial<Response>>();
+      hub.machines = () => late;
+      page.dispatchEvent(new Event("online"));
+      await app.unregister("this");
+      hub.machines = machines;
+      await app.register("123456");
+      answer({ ok: false, status: 401 });
+      await settle();
+      expect(app.state.get().kind).toBe("ready");
+    });
+
+    test("つながっているマシンがあれば、そこで断られるので、別には聞かない", async () => {
+      const { asleepSocket } = await openTab();
+      asleepSocket.drop(4001);
+      let asked = 0;
+      hub.machines = async () => {
+        asked++;
+        return { ok: false, status: 401 };
+      };
+      await vi.advanceTimersByTimeAsync(60 * MINUTE);
+      expect(asked).toBe(0);
+    });
   });
 
   test("届いたばかりで、まだ写していない中身も残らない", async () => {
@@ -359,11 +463,6 @@ describe("Hub に入れてもらえなくなったら", () => {
 });
 
 describe("画面が隠れている間", () => {
-  const MINUTE = 60_000;
-  const setVisibility = (visibility: "visible" | "hidden") => {
-    browserDocument.visibilityState = visibility;
-    browserDocument.dispatchEvent(new Event("visibilitychange"));
-  };
   const openSockets = () => hub.sockets.filter(({ closedByPage, readyState }) => !closedByPage && readyState < 2).length;
 
   test("5 分で接続を切り、見えたらすぐに、同じ端末に resumed で戻る。失敗には見せない", async () => {
