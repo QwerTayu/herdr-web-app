@@ -36,8 +36,8 @@ export const DISPLAY: Display = { fg: THEME.foreground, bg: THEME.background, cu
 export const HISTORY_LINES = 1000;
 
 const FONT_SIZE = 13;
-/** 縮めるときの、いちばん小さい文字。 */
-const MIN_FONT_SIZE = 4;
+/** 縮めるときの、いちばん小さい文字。読めなくても、どこで何が動いているかはわかる。 */
+const MIN_FONT_SIZE = 2;
 
 /** 途中で終わった制御の並びを打ち切り（CAN）、端末を初めの状態に戻す（RIS）。遡れる行も消える。 */
 const RESET = "\x18\x1bc";

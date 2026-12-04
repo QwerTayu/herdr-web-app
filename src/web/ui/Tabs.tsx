@@ -1,0 +1,65 @@
+import { useLayoutEffect, useRef } from "preact/hooks";
+import type { Terminal } from "../../protocol/index.ts";
+import { type AgentStatus, tabName, tabStatus, terminalsOf } from "../layout.ts";
+import type { TabPlace } from "../overview.ts";
+import { shortNameOf } from "../terminals.ts";
+import type { ViewedTerminal } from "../view.ts";
+import type { Workspace } from "../workspace.ts";
+import { keepFocus } from "./focus.ts";
+import type { Go } from "./go.ts";
+import { ProgramIcon, StatusMark } from "./Mark.tsx";
+
+type TabProps = {
+  readonly name: string;
+  readonly status: AgentStatus | null;
+  /** 端末のないタブでは null。 */
+  readonly isAgent: boolean | null;
+  readonly isCurrent: boolean;
+  readonly press: () => void;
+};
+
+function Tab({ name, status, isAgent, isCurrent, press }: TabProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (isCurrent) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [isCurrent, name]);
+  return (
+    <button type="button" class="tab" ref={button} aria-current={isCurrent} onMouseDown={keepFocus} onClick={press}>
+      {isAgent !== null && <ProgramIcon isAgent={isAgent} />}
+      <span class="name">{name}</span>
+      <StatusMark status={status} />
+    </button>
+  );
+}
+
+type TabRowProps = {
+  readonly place: TabPlace;
+  /** `place` のマシンの端末。 */
+  readonly terminals: readonly Terminal[];
+  readonly workspace: Workspace;
+  readonly go: Go;
+};
+
+/** 開いている space のタブ。1 つだけなら出さない。 */
+export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go }: TabRowProps) {
+  if (space.tabs.length < 2) return null;
+  return (
+    <nav class="tabs" aria-label="タブ">
+      {space.tabs.map((tab) => {
+        const status = tabStatus(tab, terminals);
+        return (
+          <Tab
+            key={tab.id}
+            name={tabName(space, tab, terminals)}
+            status={status}
+            isAgent={terminalsOf(tab).length > 0 ? status !== null : null}
+            isCurrent={tab === current}
+            press={() => go(() => workspace.openTab({ machine, space, tab }))}
+          />
+        );
+      })}
+    </nav>
+  );
+}
+
+export const nameOfViewed = ({ terminal, address }: ViewedTerminal): string => (terminal ? shortNameOf(terminal) : address);

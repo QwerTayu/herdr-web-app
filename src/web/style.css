@@ -10,13 +10,31 @@
   --working: #6db3f2;
   --blocked: #f0b35a;
   --done: #7fd08a;
-  --idle: #7d918f;
   --error: #f08a80;
+  --dim: #7d918f;
+  --input: #3c5257;
+  --hover: #1f3135;
+  --selected: #2b4449;
   --sans: "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", system-ui, sans-serif;
   --mono: Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --left: env(safe-area-inset-left, 0px);
   --right: env(safe-area-inset-right, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
+  /* Herdr アプリの寸法（配置 qt と、タブ・端末の見出しの mod）。 */
+  --row: 30px;
+  --tab: 29px;
+  --tabs: 42px;
+  --head: 30px;
+}
+
+/* 指で使う画面では、押せる高さにする。 */
+@media (any-pointer: coarse) {
+  :root {
+    --row: 44px;
+    --tab: 36px;
+    --tabs: 44px;
+    --head: 44px;
+  }
 }
 
 /* ソフトキーボードの上には、画面の下端の余白は要らない。 */
@@ -41,6 +59,7 @@ body {
 
 h1,
 h2,
+h3,
 p,
 ul {
   margin: 0;
@@ -68,14 +87,40 @@ button {
 }
 
 .name,
-.folder,
+small,
 h2 {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 状態の色。行か文字に付けたクラスを、点と文字が使う。 */
+small {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+:is(.program, .zoom) svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.program {
+  flex: none;
+  color: var(--sub);
+}
+
+.program.agent {
+  color: #d97757;
+}
+
+/* 状態の色。まとまりの見出しと、印が使う。 */
 .working {
   --status: var(--working);
 }
@@ -85,17 +130,42 @@ h2 {
 .done {
   --status: var(--done);
 }
-.idle {
-  --status: var(--idle);
-}
-.error {
-  --status: var(--error);
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
 }
 
-.status {
-  flex: none;
-  font-size: 12px;
-  color: var(--status);
+.mark::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--status, var(--dim));
+  border-radius: 50%;
+  background: var(--status, none);
+}
+
+.mark.working::before {
+  width: 11px;
+  height: 11px;
+  background: none;
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark.working::before {
+    animation: none;
+  }
 }
 
 .message {
@@ -206,7 +276,7 @@ h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 「一覧」の 44px と、下の線の高さ。何も選んでいない間も同じにしないと、選んだときに、端末の大きさが 2 度変わる。 */
+  /* 「一覧」の 44px と、下の線の高さ。 */
   min-height: calc(45px + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) calc(12px + var(--right)) 0 calc(12px + var(--left));
   background: var(--panel);
@@ -216,8 +286,7 @@ h2 {
 .bar h1,
 .bar h2 {
   flex: 1;
-  min-width: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -228,23 +297,23 @@ h2 {
   color: var(--accent);
 }
 
-.filter {
+.avatar {
   flex: none;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--blocked);
-  border-radius: 16px;
-  font-size: 13px;
-  color: var(--blocked);
-}
-
-.filter[aria-pressed="true"] {
-  background: var(--blocked);
-  color: var(--bg);
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--input);
+  color: #fff;
+  font: 700 10.5px/18px var(--sans);
+  text-align: center;
 }
 
 .list {
-  background: var(--bg);
+  background: var(--panel);
+}
+
+.list > .bar {
+  border-bottom-color: transparent;
 }
 
 .scroll {
@@ -252,22 +321,108 @@ h2 {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-bottom: var(--bottom);
+  padding: 0 calc(6px + var(--right)) var(--bottom) calc(6px + var(--left));
+}
+
+/* アプリと同じに、space とエージェントを、別々に動かす。 */
+.scroll.upper {
+  flex: 0 1 auto;
+  max-height: 50%;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dim);
+}
+
+.caption b {
+  font-weight: 600;
+  color: var(--status);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: var(--row);
+  padding: 0 8px 0 calc(8px + 16px * var(--depth, 0));
+  border-radius: 8px;
+  text-align: left;
+  /* 50 個を超える行のうち、見えない行は描かない。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row);
+}
+
+.row:active,
+.tab:active {
+  background: var(--hover);
+}
+
+@media (hover: hover) {
+  .row:hover,
+  .tab:hover,
+  .zoom:hover {
+    background: var(--hover);
+  }
+}
+
+.row[aria-current="true"] {
+  background: var(--selected);
+}
+
+.row[aria-current="true"] small {
+  color: var(--sub);
+}
+
+/* 切れているマシンのものは、切れる前のもの。 */
+.row[data-online="false"],
+.machine:not([data-state="online"]) > ul {
+  opacity: 0.55;
+}
+
+.row .name {
+  flex: 0 1 auto;
+}
+
+.row small {
+  flex: 1 1 0;
+}
+
+.row:has(.avatar) .name {
+  flex: 1 1 auto;
+}
+
+.row:has(.avatar) small {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+
+/* 狭い画面では、段に同じ名前が見えている。 */
+[data-wide="false"] h2.caption {
+  display: none;
+}
+
+.machine {
+  margin-top: 8px;
 }
 
 .machine > summary {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  padding: 0 calc(12px + var(--right)) 0 calc(12px + var(--left));
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  min-height: var(--row);
+  padding: 0 8px;
+  font-size: 12px;
   color: var(--sub);
   cursor: pointer;
 }
@@ -289,55 +444,59 @@ h2 {
 }
 
 .machine[data-state="waiting"] > summary,
-.machine[data-state="stopped"] > summary {
+.machine[data-state="stopped"] > summary,
+.foot [data-state="waiting"],
+.foot [data-state="stopped"] {
   color: var(--blocked);
-}
-
-/* 切れている間の一覧は、切れる前のもの。 */
-.machine:not([data-state="online"]) > ul {
-  opacity: 0.55;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 6px calc(12px + var(--right)) 6px calc(12px + var(--left));
-  text-align: left;
-  /* 50 個を超える行のうち、見えない行は描かない。 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 52px;
-}
-
-.row:active,
-.row[aria-current="true"] {
-  background: var(--raise);
-}
-
-.dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--status, transparent);
-}
-
-.about {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.folder {
-  font: 12px/1.5 var(--mono);
-  color: var(--sub);
 }
 
 .main {
   background: var(--bg);
+}
+
+.top {
+  flex: none;
+}
+
+.tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: var(--tabs);
+  padding: 0 calc(10px + var(--right)) 0 calc(10px + var(--left));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 190px;
+  height: var(--tab);
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--sub);
+}
+
+.tab[aria-current="true"] {
+  background: var(--raise);
+  color: var(--fg);
+}
+
+.segments .tab {
+  flex: 1;
+  justify-content: center;
+  max-width: none;
 }
 
 .stage {
@@ -346,15 +505,64 @@ h2 {
   position: relative;
 }
 
+.slots {
+  position: absolute;
+  inset: 0;
+}
+
 .slot {
   position: absolute;
-  padding: 1px;
 }
 
 .pane {
   height: 100%;
   display: flex;
   flex-direction: column;
+  background: var(--panel);
+}
+
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--head);
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.head .name {
+  flex: 0 1 auto;
+}
+
+.head small {
+  flex: 1 1 0;
+}
+
+.ended {
+  flex: none;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.zoom {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-right: -6px;
+  border-radius: 6px;
+  color: var(--sub);
+}
+
+@media (any-pointer: coarse) {
+  .zoom {
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+  }
 }
 
 .body {
@@ -369,6 +577,19 @@ h2 {
   position: absolute;
   inset: 6px calc(4px + var(--right)) 0 calc(8px + var(--left));
   overflow: hidden;
+}
+
+.foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--sub);
 }
 
 /* ブラウザの帯があれば、そこで読み直せる。 */
@@ -873,7 +1094,7 @@ h2 {
     padding: 10px 4px;
   }
 
-  .main:has(> .write:not([hidden])) > .bar {
+  .main:has(> .write:not([hidden])) > .top {
     display: none;
   }
 
@@ -890,7 +1111,7 @@ h2 {
 
 /* 横向きの iPhone の Safari でソフトキーボードを出すと、114 ピクセルしか残らない。 */
 @container workspace (max-height: 180px) {
-  .main > .bar {
+  .main > .top {
     display: none;
   }
 
@@ -921,27 +1142,49 @@ h2 {
   }
 }
 
-/* iPad と PC。横向きの iPhone は高さが足りないので、一覧と端末を並べない。 */
-@media (min-width: 700px) and (min-height: 500px) {
-  .workspace > .list {
+/* iPad と PC。viewport.ts の followWidth が決める。 */
+[data-wide="true"] {
+  > .list {
     flex: none;
-    width: clamp(240px, 26vw, 320px);
-    background: var(--panel);
+    width: 268px;
     border-right: 1px solid var(--line);
   }
 
-  .workspace[data-view="list"] > .main,
-  .workspace[data-view="terminal"] > .list {
+  &[data-view="list"] > .main,
+  &[data-view="terminal"] > .list {
     display: flex;
   }
 
-  .list .machine > summary {
-    background: var(--panel);
-  }
-
   /* 端末の側にも、同じ知らせが出る。 */
-  .list > .sending,
-  .back {
+  > .list > .sending {
     display: none;
   }
+
+  /* 外側も、端末の間も、8px 空ける。 */
+  .slots {
+    inset: 4px;
+  }
+
+  .slot {
+    padding: 4px;
+  }
+
+  .pane {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  [data-active="true"] > .pane {
+    border-color: var(--accent);
+  }
+
+  .screen {
+    inset: 6px 4px 4px 10px;
+  }
+}
+
+/* ソフトキーボードが出ている間は、端末を広くする。 */
+:root.keyboard .foot {
+  display: none;
 }

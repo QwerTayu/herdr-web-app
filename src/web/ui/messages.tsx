@@ -65,13 +65,13 @@ function Countdown({ until }: { until: number }) {
   return <>{`${Math.max(1, seconds)} 秒後につなぎ直します。`}</>;
 }
 
-/** 見出しの右端に出す、プログラムの終わり方。 */
+/** 見出しに出す、プログラムの終わり方。 */
 export function endLabel({ exitCode }: CloseReason): string {
   return exitCode === null ? "終了" : `終了（コード ${exitCode}）`;
 }
 
 /** 開いた端末が、ふつうに打てる状態でないときに、画面の上に重ねて出す。 */
-export function PaneNotice({ pane }: { pane: Pane }) {
+export function PaneNotice({ pane, isActive }: { pane: Pane; isActive: boolean }) {
   const state = useStore(pane.state);
   const { machine } = pane.target;
   switch (state.kind) {
@@ -83,7 +83,7 @@ export function PaneNotice({ pane }: { pane: Pane }) {
       return <Waiting machine={machine} online="今はこの端末につなげません。つながるまで試し続けます。" />;
     case "open":
       // 並べて見せているだけの端末は、触れば合う。
-      if (state.fitted || !pane.isActive) return null;
+      if (state.fitted || !isActive) return null;
       return (
         <p class="notice late">
           <span>ほかの画面の大きさで表示しています。</span>
@@ -101,7 +101,8 @@ export function PaneNotice({ pane }: { pane: Pane }) {
   }
 }
 
-function Waiting({ machine, online }: { machine: Machine; online: string }) {
+/** 開いている途中。マシンとつながっていなければ、そのわけとできることを出す。 */
+export function Waiting({ machine, online }: { machine: Machine; online: string }) {
   const { kind } = useStore(machine.state);
   return kind === "online" ? <p class="notice late">{online}</p> : <MachineNotice machine={machine} />;
 }

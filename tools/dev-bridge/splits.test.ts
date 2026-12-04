@@ -1,0 +1,419 @@
+// Herdr アプリの space・タブ・分割を写した画面を、headless の Chrome で開き、偽の core につないで確かめる。
+// 端末を 1 つだけ開いたときのことは page.test.ts。
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
+import { build } from "vite";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Terminal } from "../../src/protocol/index.ts";
+import { type Attach, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { type Bridge, builtPage, startBridge } from "./bridge.ts";
+import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
+import type { Connect } from "./machines.ts";
+
+const ROOT = join(import.meta.dirname, "../..");
+/** dist/web と dist/page-test は、同時に動くほかのテストが使う。 */
+const BUILT = "dist/splits-test";
+
+const agent = (address: string, state: string, fields: Partial<Terminal> = {}) =>
+  terminal(address, { status: { state, msg: "" }, cwd: "/home/me/code/app", ...fields });
+const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
+const tab = (id: string, root: object) => ({ id, name: id, root });
+
+const TERMINALS = [
+  agent("t1", "blocked", { title: "直す" }),
+  terminal("t2", { title: "test" }),
+  terminal("t3", { title: "server" }),
+  agent("t4", "working", { title: "書く" }),
+  terminal("loose", { title: "どこにもない" }),
+];
+/** t1 が左の 3/5、右の上に t2、下に t3。 */
+const SPLIT = {
+  type: "row",
+  children: [
+    block("t1", { size: { weight: 3 } }),
+    { type: "column", size: { weight: 2 }, children: [block("t2"), block("t3")] },
+  ],
+};
+const LAYOUT = {
+  spaces: [
+    { id: "web", name: "web", tabs: [tab("dev", SPLIT), tab("logs", block("t4"))] },
+    { id: "notes", name: "├── notes", tabs: [tab("draft", { type: "row", children: [block("t4"), { id: "m", type: "block", content: { mod: "md-preview" } }] })] },
+  ],
+};
+
+const core = { silent: false, refuseHello: null, terminals: TERMINALS, files: new FakeFiles(), layout: new FakeLayout() };
+/** 画面と core の、今の接続。 */
+let line: FakeSocket;
+/** ほかの画面が使っている端末の大きさ。人がこの画面で選ぶまで、変わらない。 */
+let elsewhere: Readonly<Record<string, { cols: number; rows: number }>> = {};
+
+const box: Connect = (receive, closed) => {
+  const socket = new FakeSocket("ws://core/ws/box", core);
+  socket.addEventListener("message", (event) => receive(new Uint8Array((event as MessageEvent).data)));
+  socket.addEventListener("close", () => closed(1011));
+  socket.open();
+  line = socket;
+  /** 本物の core と同じに、つないだ端末の初めの画面を送り、頼まれた大きさにしたと知らせる。 */
+  const answered = new Set<Attach>();
+  return {
+    write(bytes) {
+      const before = socket.frames.length;
+      socket.send(bytes);
+      for (const attach of socket.attaches) {
+        if (answered.has(attach)) continue;
+        answered.add(attach);
+        const { cols, rows } = (attach.resumed && elsewhere[attach.terminal]) || attach;
+        socket.event("size", attach.terminal, { cols, rows });
+        attach.accept({ cols, rows });
+        socket.data(attach.channel, `${attach.terminal}$ `);
+      }
+      for (const frame of socket.frames.slice(before)) {
+        const attach = socket.attaches.find(({ channel }) => channel === frame.channel);
+        if (frame.kind === "resize" && attach) socket.event("size", attach.terminal, { cols: frame.cols, rows: frame.rows });
+      }
+    },
+    end() {},
+  };
+};
+
+const until = <T>(read: () => T) => vi.waitUntil(read, { timeout: 10_000 });
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_000 }, () => {
+  let bridge: Bridge;
+  let browser: Browser;
+  let context: BrowserContext;
+  let page: Page;
+  let problems: string[];
+
+  beforeAll(async () => {
+    await build({
+      configFile: join(ROOT, "vite.config.ts"),
+      root: join(ROOT, "src/web"),
+      build: { outDir: join(ROOT, BUILT) },
+      logLevel: "warn",
+    });
+    bridge = await startBridge(0, { box }, () => builtPage(BUILT));
+    browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    await bridge?.close();
+  });
+
+  beforeEach(() => {
+    core.terminals = TERMINALS;
+    core.files = new FakeFiles();
+    core.layout.write(LAYOUT);
+    elsewhere = {};
+    problems = [];
+  });
+
+  afterEach(async () => {
+    await context.close();
+    expect(problems).toEqual([]);
+  });
+
+  async function openPage(viewport: Viewport, { fresh = true } = {}): Promise<void> {
+    if (fresh) context = await browser.createBrowserContext();
+    page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    page.on("pageerror", (error) => problems.push(String(error)));
+    await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
+    await page.evaluateOnNewDocument(
+      'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI}`))',
+    );
+    await page.setViewport(viewport);
+    if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
+    await page.goto(bridge.url);
+  }
+
+  const slotOf = (title: string) => `.slot[aria-label="${title}"]`;
+  const screenOf = (title: string) => `${slotOf(title)} .xterm-screen`;
+  const attachOf = (address: string) => until(() => line.attaches.findLast((attach) => attach.terminal === address));
+  const typed = async (address: string) => line.typed((await attachOf(address)).channel);
+  /** 人の操作に数えられるもの。 */
+  const acts = (address: string) =>
+    line.attaches
+      .filter(({ terminal }) => terminal === address)
+      .flatMap(({ channel }) => line.frames.filter((frame) => frame.channel === channel && ["data", "resize", "focus"].includes(frame.kind)))
+      .map(({ kind }) => kind);
+  const rectOf = (selector: string) =>
+    page.$eval(selector, (node) => node.getBoundingClientRect().toJSON() as Record<"x" | "y" | "width" | "height", number>);
+  const center = async (selector: string) => {
+    const { x, y, width, height } = await rectOf(selector);
+    return [x + width / 2, y + height / 2] as const;
+  };
+  const tap = async (selector: string) => page.touchscreen.tap(...(await center(selector)));
+  const shown = () => page.$$eval(".slot", (slots) => slots.map((slot) => slot.getAttribute("aria-label")));
+  const active = () => page.$$eval('[data-active="true"]', (slots) => slots.map((slot) => slot.getAttribute("aria-label")));
+  const untilActive = (title: string | null) => until(async () => (await active())[0] === (title ?? undefined));
+  const rowsIn = (selector: string) => page.$$eval(`${selector} .name`, (names) => names.map((name) => name.textContent));
+  const untilShown = (title: string) => page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf(title))})?.textContent.includes("$")`);
+  const focused = () => page.evaluate('document.activeElement.closest(".slot")?.getAttribute("aria-label") ?? document.activeElement.tagName');
+
+  async function openSplit(viewport: Viewport): Promise<void> {
+    await openPage(viewport);
+    await page.locator('[data-space="web"]').click();
+    await untilShown("直す");
+  }
+
+  describe("PC と iPad", () => {
+    test("space を開くと、アプリと同じ割合で並び、どの端末も 8px 空く。1 本の接続でつなぎ、大きさは変えない", async () => {
+      await openSplit(DEVICES.desktop);
+      for (const title of ["test", "server"]) await untilShown(title);
+      expect(await shown()).toEqual(["直す", "test", "server"]);
+      const [left, upper, lower, side, foot] = await Promise.all([
+        rectOf(`${slotOf("直す")} .pane`),
+        rectOf(`${slotOf("test")} .pane`),
+        rectOf(`${slotOf("server")} .pane`),
+        rectOf(".list"),
+        rectOf(".foot"),
+      ]);
+      expect(side.width).toBe(268);
+      expect((left.width + 8) / (upper.width + 8)).toBeCloseTo(1.5, 2);
+      expect([left.x - 268, upper.x - (left.x + left.width), lower.y - (upper.y + upper.height), foot.y - (lower.y + lower.height)].map(Math.round)).toEqual([8, 8, 8, 8]);
+      expect(Math.abs(upper.height - lower.height)).toBeLessThan(1);
+      expect(line.attaches.map(({ terminal, resumed }) => [terminal, resumed])).toEqual([
+        ["t1", true],
+        ["t2", true],
+        ["t3", true],
+      ]);
+      await pause(300);
+      expect([...acts("t1"), ...acts("t2"), ...acts("t3")]).toEqual([]);
+    });
+
+    test("開いたらすぐに、枠に色の付いた端末に打てる。押した端末に、色と打つ先が移る", async () => {
+      await openSplit(DEVICES.desktop);
+      expect(await active()).toEqual(["直す"]);
+      await page.keyboard.type("one");
+      await until(async () => (await typed("t1")) === "one");
+
+      await untilShown("server");
+      await page.locator(screenOf("server")).click();
+      await untilActive("server");
+      const [on, off] = await Promise.all(["server", "直す"].map((title) => page.$eval(`${slotOf(title)} .pane`, (pane) => pane.ownerDocument.defaultView?.getComputedStyle(pane).borderColor)));
+      expect(on).not.toBe(off);
+      await page.keyboard.type("two");
+      await until(async () => (await typed("t3")) === "two");
+      expect([await typed("t1"), acts("t2")]).toEqual(["one", []]);
+      expect(await page.$eval(".foot", (foot) => foot.textContent)).toContain("打つ先: server");
+
+      // 見出しを押しても同じ。
+      await page.locator(`${slotOf("test")} .head .name`).click();
+      await untilActive("test");
+      await page.keyboard.type("three");
+      await until(async () => (await typed("t2")) === "three");
+      expect([await typed("t1"), await typed("t3")]).toEqual(["one", "two"]);
+    });
+
+    test("タブの段は、タブが 2 つ以上のときだけ出る。1 回で替わり、続けて打てる", async () => {
+      await openSplit(DEVICES.desktop);
+      expect(await rowsIn(".tabs")).toEqual(["dev", "logs"]);
+      expect(await page.$$eval(".tab .mark", (marks) => marks.map((mark) => mark.getAttribute("aria-label")))).toEqual(["入力待ち", "作業中"]);
+      const before = [await attachOf("t1"), await attachOf("t2"), await attachOf("t3")];
+      await page.locator(".tab:nth-child(2)").click();
+      await untilShown("書く");
+      expect(await shown()).toEqual(["書く"]);
+      await page.keyboard.type("ls");
+      await until(async () => (await typed("t4")) === "ls");
+      // 見えなくなった端末からは離れる。
+      for (const { channel } of before) expect(line.frames.some((frame) => frame.channel === channel && frame.kind === "close")).toBe(true);
+      // 1 つだけ見えるタブでは、人がその端末を選んだのと同じ。
+      expect((await attachOf("t4")).resumed).toBe(false);
+
+      await page.locator('[data-space="notes"]').click();
+      await page.waitForSelector('.row[data-space="notes"][aria-current="true"]');
+      expect(await page.$(".tabs")).toBeNull();
+      expect(await page.$$eval(".slot", (slots) => slots.map((slot) => (slot as unknown as { innerText: string }).innerText.split("\n")[0]))).toEqual(["書く", "md-preview"]);
+    });
+
+    test("拡大ボタンで 1 つだけになり、もう 1 度押すと戻る。打つ先はつないだままで、続けて打てる", async () => {
+      await openSplit(DEVICES.desktop);
+      await untilShown("test");
+      await page.locator(`${slotOf("test")} [aria-label="拡大する"]`).click();
+      await until(async () => (await shown()).join() === "test");
+      const [pane, stage] = [await rectOf(".pane"), await rectOf(".stage")];
+      expect([Math.round(stage.width - pane.width), Math.round(stage.height - pane.height)]).toEqual([16, 16]);
+      await page.keyboard.type("big");
+      await until(async () => (await typed("t2")) === "big");
+
+      await page.locator('[aria-label="元の並びに戻す"]').click();
+      await until(async () => (await shown()).length === 3);
+      await untilShown("server");
+      await page.keyboard.type(" small");
+      await until(async () => (await typed("t2")) === "big small");
+      expect(line.attaches.map(({ terminal }) => terminal)).toEqual(["t1", "t2", "t3", "t1", "t3"]);
+      expect([await active(), await typed("t1"), await typed("t3")]).toEqual([["test"], "", ""]);
+    });
+
+    test("Agents は入力待ちからまとまり、どのタブにもない端末は、マシンの下に出る。どちらからも開ける", async () => {
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector('.agents [data-address="t1"]');
+      expect(await page.$$eval(".agents h3", (heads) => heads.map((head) => head.textContent))).toEqual(["入力待ち 1", "作業中 1"]);
+      expect(await page.$$eval(".agents .row", (rows) => rows.map((row) => row.getAttribute("data-address")))).toEqual(["t1", "t4"]);
+      expect(await page.$$eval(".machine .row", (rows) => rows.map((row) => row.getAttribute("data-address")))).toEqual(["loose"]);
+
+      await page.locator('.machine [data-address="loose"]').click();
+      await untilShown("どこにもない");
+      expect([await shown(), await page.$(".tabs"), await page.$(".zoom")]).toEqual([["どこにもない"], null, null]);
+      await page.locator('.agents [data-address="t1"]').click();
+      await untilShown("直す");
+      expect([(await attachOf("t1")).resumed, (await attachOf("t2")).resumed]).toEqual([false, true]);
+    });
+
+    test("ほかの画面の大きさで写っている端末は、縮めて全体を見せる。押すと、この画面の大きさと、いつもの文字になる", async () => {
+      elsewhere = { t2: { cols: 180, rows: 70 } };
+      await openSplit(DEVICES.desktop);
+      await untilShown("test");
+      const size = async (title: string) => {
+        const { width, height } = await rectOf(screenOf(title));
+        const font = await page.$eval(`${slotOf(title)} .xterm-rows`, (rows) => Number.parseFloat(rows.ownerDocument.defaultView?.getComputedStyle(rows).fontSize ?? ""));
+        return { width, height, font };
+      };
+      await until(async () => (await size("test")).font < 13);
+      const [area, small] = [await rectOf(`${slotOf("test")} .screen`), await size("test")];
+      expect(small.height).toBeLessThanOrEqual(area.height);
+      expect((await size("直す")).font).toBe(13);
+
+      // マウスを使うプログラムに、縮めた画面の中で押した場所を伝えない。
+      const { channel } = await attachOf("t2");
+      line.data(channel, "\x1b[?1000h\x1b[?1006hmouse");
+      await page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf("test"))}).textContent.includes("mouse")`);
+      await page.locator(screenOf("test")).click();
+      await until(async () => (await size("test")).font === 13);
+      expect(acts("t2")).toEqual(["resize", "focus"]);
+      await page.locator(screenOf("test")).click();
+      await until(() => line.typed(channel).startsWith("\x1b[<0;"));
+    });
+
+    test("打つ先でない端末の上でホイールを回しても、プログラムに伝えない。打つ先なら伝わる", async () => {
+      await openSplit(DEVICES.desktop);
+      await untilShown("server");
+      const { channel } = await attachOf("t3");
+      line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hfull");
+      await page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf("server"))}).textContent.includes("full")`);
+      await page.mouse.move(...(await center(screenOf("server"))));
+      for (let i = 0; i < 3; i++) await page.mouse.wheel({ deltaY: 120 });
+      await pause(200);
+      expect(acts("t3")).toEqual([]);
+      await page.locator(screenOf("server")).click();
+      await page.mouse.wheel({ deltaY: 120 });
+      await until(() => line.typed(channel).includes("\x1b[<65;"));
+    });
+
+    test("変換中に別の端末を押しても、その文字は、押した端末に入らない", async () => {
+      await openSplit(DEVICES.desktop);
+      await untilShown("test");
+      const cdp = await page.createCDPSession();
+      for (const text of ["か", "かな"]) {
+        await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", windowsVirtualKeyCode: 229 });
+        await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      }
+      await page.locator(screenOf("test")).click();
+      await untilActive("test");
+      await page.keyboard.type("x");
+      await until(async () => (await typed("t2")) === "x");
+      await pause(300);
+      expect(await typed("t2")).toBe("x");
+      // xterm は、フォーカスが離れると自分の欄を空にするので、決まる前の文字は消えることがある。
+      expect(["", "かな"]).toContain(await typed("t1"));
+    });
+
+    test("ファイルは、落とした端末に届き、そこが打つ先になる", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "herdr-splits-"));
+      try {
+        writeFileSync(join(folder, "a.txt"), "a");
+        await openSplit(DEVICES.desktop);
+        await untilShown("server");
+        await dropFiles(page, screenOf("server"), join(folder, "a.txt"));
+        await until(async () => (await typed("t3")) === "/state/files/t3/a.txt ");
+        expect(core.files.landed.map(({ terminal }) => terminal)).toEqual(["t3"]);
+        await page.keyboard.type("!");
+        await until(async () => (await typed("t3")) === "/state/files/t3/a.txt !");
+        expect([await active(), await typed("t1")]).toEqual([["server"], ""]);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+
+    test("打っている端末がアプリで閉じられたら、続けて打っても、隣の端末に入らない", async () => {
+      await openSplit(DEVICES.desktop);
+      await page.keyboard.type("exit");
+      await until(async () => (await typed("t1")) === "exit");
+      const closed = line;
+      core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "row", children: [block("t2"), block("t3")] })] }] });
+      closed.documentChanged();
+      await until(async () => (await shown()).join() === "test,server");
+      expect(await active()).toEqual([]);
+      await page.keyboard.type("rm -rf x");
+      await page.keyboard.press("Enter");
+      await pause(200);
+      expect([await typed("t1"), await typed("t2"), await typed("t3")]).toEqual(["exit", "", ""]);
+    });
+
+    test("切れても、見えている端末のすべてに、大きさを変えずに戻る", async () => {
+      await openSplit(DEVICES.desktop);
+      await page.keyboard.type("x");
+      await untilShown("server");
+      const before = line;
+      bridge.dropAll();
+      await until(() => line !== before && line.attaches.length === 3);
+      expect(line.attaches.every(({ resumed }) => resumed)).toBe(true);
+      await page.waitForFunction('document.querySelectorAll(".stage .notice").length === 0');
+      expect([...acts("t1"), ...acts("t2"), ...acts("t3")]).toEqual([]);
+      await page.keyboard.type("y");
+      await until(async () => (await typed("t1")) === "y");
+    });
+  });
+
+  describe("iPad", () => {
+    const key = (label: string) => `.keys [aria-label="${label}"]`;
+
+    test("帯のキーと入力欄は、打つ先の端末に入る。別の端末を触ると、押してあった Ctrl も入力欄も持ち込まない", async () => {
+      await openSplit(DEVICES.ipad);
+      await untilShown("test");
+      await tap(key("Esc"));
+      await until(async () => (await typed("t1")) === "\x1b");
+      await tap(key("Ctrl"));
+      await page.evaluate(`document.querySelector(".pages").scrollTo({ left: 9999, behavior: "instant" })`);
+      await page.$eval(key("入力欄"), (button) => (button as unknown as { click(): void }).click());
+      await page.keyboard.type("for t1");
+      await tap(screenOf("test"));
+      await untilActive("test");
+      await until(async () => !(await page.$eval(".write", (field) => (field as unknown as { checkVisibility(): boolean }).checkVisibility())));
+      expect(await focused()).toBe("test");
+      expect(await page.$eval(key("Ctrl"), (button) => button.getAttribute("aria-pressed"))).toBe("false");
+      await page.keyboard.type("c");
+      await until(async () => (await typed("t2")) === "c");
+      expect(await typed("t1")).toBe("\x1b");
+      expect(await page.$eval(".write textarea", (field) => (field as unknown as { value: string }).value)).toBe("");
+    });
+
+    test("ソフトキーボードで低くなったら、見ているだけの端末は、つなぎ直して伝える。戻しても同じ", async () => {
+      await openSplit(DEVICES.ipad);
+      for (const title of ["test", "server"]) await untilShown(title);
+      const rows = (await attachOf("t2")).rows;
+      await page.evaluate("showKeyboard(700, 0)");
+      const lower = await until(() => line.attaches.findLast((attach) => attach.terminal === "t2" && attach.rows < rows));
+      await page.evaluate("showKeyboard(null, 0)");
+      await until(() => line.attaches.at(-1)?.rows !== lower?.rows && line.attaches.findLast(({ terminal }) => terminal === "t2")?.rows === rows);
+      expect(line.attaches.every(({ resumed }) => resumed)).toBe(true);
+      expect([...acts("t2"), ...acts("t3")]).toEqual([]);
+    });
+
+    test.each([
+      { name: "縦", width: 820, height: 1180 },
+      { name: "横", width: 1180, height: 820 },
+    ])("$name でも、行と端末の見出しは 44、タブは 36 の高さで、拡大ボタンは 44 四方", async (size) => {
+      await openSplit({ ...DEVICES.ipad, ...size });
+      const heights = (selector: string) => page.$$eval(selector, (nodes) => [...new Set(nodes.map((node) => node.getBoundingClientRect().height))]);
+      expect([await heights(".row"), await heights(".head"), await heights(".tabs"), await heights(".tab")]).toEqual([[44], [44], [44], [36]]);
+      expect(await rectOf(`${slotOf("server")} .zoom`)).toMatchObject({ width: 44, height: 44 });
+      expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(size.width);
+    });
+  });
+});

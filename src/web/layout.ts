@@ -1,5 +1,5 @@
 import type { LayoutNode, LayoutPane, Space, Tab, Terminal } from "../protocol/index.ts";
-import { nameOf } from "./terminals.ts";
+import { shortNameOf } from "./terminals.ts";
 
 // 並びの 1 つのタブや space について、画面が知りたいこと。`terminals` は、その並びと同じマシンの一覧を渡す。
 
@@ -101,7 +101,7 @@ export function tabStatus(tab: Tab, terminals: readonly Terminal[]): AgentStatus
 export function tabName(space: Space, tab: Tab, terminals: readonly Terminal[]): string {
   const found = terminalsIn(tab, terminals);
   const lead = found.find(agentStatus) ?? found[0];
-  return tab.name || (lead ? nameOf(lead) : String(space.tabs.indexOf(tab) + 1));
+  return tab.name || (lead ? shortNameOf(lead) : String(space.tabs.indexOf(tab) + 1));
 }
 
 /** 人が付けた名前。なければ、最初の端末が今いるフォルダの名前。端末もなければ、space のフォルダの名前。 */

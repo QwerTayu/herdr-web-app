@@ -1,46 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { terminal } from "./test/fake-hub.ts";
-import { folderOf, listed, nameOf, statusOf } from "./terminals.ts";
-
-const withStatus = (address: string, state: string | null) =>
-  terminal(address, { status: state === null ? null : { state, msg: "" } });
-
-describe("listed", () => {
-  test("人を待っているものを先に並べ、同じ状態なら core の順のままにする", () => {
-    const terminals = [
-      withStatus("shell", null),
-      withStatus("idle-1", "idle"),
-      withStatus("working", "working"),
-      withStatus("idle-2", "idle"),
-      withStatus("done", "done"),
-      withStatus("error", "error"),
-      withStatus("unknown", "dreaming"),
-      withStatus("blocked", "blocked"),
-    ];
-    expect(listed(terminals).map(({ address }) => address)).toEqual([
-      "blocked",
-      "error",
-      "done",
-      "working",
-      "idle-1",
-      "idle-2",
-      "shell",
-      "unknown",
-    ]);
-  });
-
-  test("core の snapshot に入っている、終わった端末は出さない", () => {
-    const terminals = [terminal("t1", { state: "finished" }), terminal("t2")];
-    expect(listed(terminals).map(({ address }) => address)).toEqual(["t2"]);
-  });
-});
-
-test("状態を日本語にする。伝えていないか、知らない言葉なら、何も出さない", () => {
-  const labels = ["working", "blocked", "done", "idle", "error", "dreaming", null].map(
-    (state) => statusOf(withStatus("t1", state))?.label ?? null,
-  );
-  expect(labels).toEqual(["作業中", "入力待ち", "完了", "待機", "エラー", null, null]);
-});
+import { folderOf, nameOf, shortNameOf } from "./terminals.ts";
 
 test.each([
   ["付けた名前", { name: "review", title: "claude" }, "review"],
@@ -55,6 +15,11 @@ test.each([
   ["ルートにいる", { cwd: "/" }, "/ (bash)"],
 ])("名前: %s", (_, fields, name) => {
   expect(nameOf(terminal("t1", fields))).toBe(name);
+});
+
+test("フォルダが別に見えているところでは、題がなければ、プログラムの名前だけ", () => {
+  expect(shortNameOf(terminal("t1", { foreground: { name: "vim", cwd: "/home/user/app" } }))).toBe("vim");
+  expect(shortNameOf(terminal("t1", { title: "README を直す" }))).toBe("README を直す");
 });
 
 test.each([

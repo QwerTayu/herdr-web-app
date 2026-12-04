@@ -15,6 +15,10 @@ const PATHS = {
   paste:
     "M9 4.5h6v3H9zM9 6H6.5a1.5 1.5 0 0 0-1.5 1.5V19a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V7.5A1.5 1.5 0 0 0 17.5 6H15M9 12h6M9 16h4",
   write: "M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M18.5 3.5a2 2 0 0 1 3 3L13 15l-4 1 1-4z",
+  terminal: "M4 7l5 5-5 5M12 18h8",
+  agent: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
+  zoom: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  unzoom: "M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7",
 } as const;
 
 export type IconName = keyof typeof PATHS;

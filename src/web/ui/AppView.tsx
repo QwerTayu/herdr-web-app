@@ -1,19 +1,23 @@
+import type { Terminal } from "../../protocol/index.ts";
 import type { App } from "../app.ts";
+import { placePanes, spaceName } from "../layout.ts";
+import type { Machine } from "../machine.ts";
 import { goToList } from "../navigation.ts";
-import { findTerminal } from "../overview.ts";
-import type { Pane, Target } from "../pane.ts";
+import type { Pane } from "../pane.ts";
 import { filesIn } from "../prepare.ts";
 import { useStore } from "../store.ts";
-import { nameOf, statusOf } from "../terminals.ts";
+import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
 import { SendingNotice, sendFiles, useNoticeKey } from "./Files.tsx";
-import { focusesTerminal } from "./focus.ts";
+import { goIn } from "./go.ts";
 import { KeyBar } from "./KeyBar.tsx";
-import { endLabel } from "./messages.tsx";
-import { PaneView } from "./PaneView.tsx";
+import { StatusMark } from "./Mark.tsx";
+import { MACHINE_LABEL, Waiting } from "./messages.tsx";
+import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { Reload } from "./Reload.tsx";
-import { TerminalList } from "./TerminalList.tsx";
+import { Sidebar } from "./Sidebar.tsx";
+import { nameOfViewed, TabRow } from "./Tabs.tsx";
 
 export function AppView({ app }: { app: App }) {
   const state = useStore(app.state);
@@ -59,24 +63,21 @@ export function AppView({ app }: { app: App }) {
 
 type WorkspaceProps = { readonly app: App; readonly workspace: Workspace };
 
-/** 広い画面では一覧と端末が並ぶ。狭い画面では、端末を選ぶまでは一覧、選んだら端末だけが見える。 */
+/** 広い画面では、一覧と、分けて並べた端末が並ぶ。狭い画面では、選ぶまでは一覧、選んだら端末 1 つだけが見える。 */
 function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const { sources, opened } = useStore(workspace.state);
+  const wide = useStore(workspace.wide);
   const left = useStore(workspace.panes.left);
-  const view = opened?.kind === "view" ? opened : null;
-  const active = view?.active ?? null;
+  const shown = opened?.kind === "view" ? opened : null;
+  const view = shown?.view ?? null;
+  const active = shown?.active ?? null;
+  const go = goIn(workspace.panes);
   useNoticeKey(active);
-  const select = ({ machine, address }: Target) => {
-    const found = findTerminal(sources, { machine: machine.name, address });
-    if (!found) return;
-    workspace.openTerminal(found);
-    if (focusesTerminal()) workspace.panes.active?.focus();
-  };
 
   /** 落とす先の端末。端末の外なら null。 */
   const paneAt = ({ target }: DragEvent): Pane | null => {
-    const id = (target as Element).closest?.("[data-pane]")?.getAttribute("data-pane");
-    return [...(view?.panes.values() ?? [])].find((pane) => pane.id === id) ?? null;
+    const id = target instanceof Element ? target.closest("[data-pane]")?.getAttribute("data-pane") : null;
+    return [...(shown?.panes.values() ?? [])].find((pane) => pane.id === id) ?? null;
   };
   // 端末の外に落とされたファイルも受ける。受けないと、ブラウザがこの画面を閉じて、そのファイルを開く。
   const dragOver = (event: DragEvent) => {
@@ -89,46 +90,90 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
     event.preventDefault();
     const pane = paneAt(event);
     if (!pane) return;
+    const files = filesIn(event.dataTransfer);
     workspace.choose(pane.key);
-    sendFiles(pane, filesIn(event.dataTransfer));
+    sendFiles(pane, files);
   };
 
+  const terminalsOf = (machine: string | undefined) => sources.find(({ name }) => name === machine)?.terminals ?? [];
+  const isSplit = view?.place ? placePanes(view.place.tab).length > 1 : false;
   const leftNotices = left.map((files, index) => <SendingNotice key={index} files={files} back={active} />);
   return (
-    <div class="workspace" data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
-      <TerminalList machines={workspace.machines} selected={active?.target ?? null} notice={leftNotices} onSelect={select}>
+    <div class="workspace" data-wide={wide} data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
+      <Sidebar workspace={workspace} go={go} notice={leftNotices}>
         <Unregister app={app} />
-      </TerminalList>
+      </Sidebar>
       <main class="main" aria-label="端末">
-        {/* 選ぶ前から場所を取っておく。選んでから広さが変わると、端末の大きさが 2 度変わる。 */}
-        <header class="bar">{active && <TerminalTitle pane={active} onBack={goToList} />}</header>
-        <div class="stage">
-          {view?.view.slots.map(({ id, rect, content }) => {
-            const pane = content.kind === "terminal" ? view.panes.get(content.terminal.key) : undefined;
-            return pane && <PaneView key={id} pane={pane} rect={rect} active={active} />;
-          })}
-          {!opened && <p class="choose">端末を選んでください</p>}
-          <div class="notices left">{leftNotices}</div>
+        <div class="top">
+          {!wide && (
+            <header class="bar">
+              <button type="button" class="back" onClick={goToList}>
+                ‹ 一覧
+              </button>
+              {view && <Title view={view} terminals={terminalsOf(view.place?.machine)} pane={active} />}
+            </header>
+          )}
+          {view?.place && <TabRow place={view.place} terminals={terminalsOf(view.place.machine)} workspace={workspace} go={go} />}
         </div>
+        <div class="stage">
+          <div class="slots">
+            {view?.slots.map(({ id, rect, content }) => {
+              if (content.kind !== "terminal") return <OtherPlace key={id} content={content} rect={rect} />;
+              const { key } = content.terminal;
+              const pane = shown?.panes.get(key);
+              const head = wide && {
+                zoomed: view.zoomed,
+                toggleZoom: isSplit || view.zoomed ? () => go(() => workspace.toggleZoom(key)) : null,
+                choose: () => go(() => workspace.choose(key)),
+              };
+              return pane && <PaneView key={id} pane={pane} viewed={content.terminal} rect={rect} isActive={pane === active} head={head || null} />;
+            })}
+          </div>
+          {!opened && <p class="choose">端末を選んでください</p>}
+          {view?.slots.length === 0 && <p class="choose">このタブには何もありません</p>}
+          <div class="notices left">
+            {opened?.kind === "waiting" && <Waiting machine={opened.machine} online="開いています。" />}
+            {leftNotices}
+          </div>
+        </div>
+        {wide && <Foot machines={workspace.machines} view={view} />}
         <KeyBar pane={active} />
       </main>
     </div>
   );
 }
 
-function TerminalTitle({ pane, onBack }: { pane: Pane; onBack: () => void }) {
-  const state = useStore(pane.state);
-  const terminal = useStore(pane.target.machine.terminals).find(({ address }) => address === pane.target.address);
-  const status = terminal ? statusOf(terminal) : null;
-  const ended = state.kind === "ended" ? endLabel(state.reason) : null;
+type TitleProps = {
+  readonly view: View;
+  /** 開いているタブのマシンの端末。 */
+  readonly terminals: readonly Terminal[];
+  readonly pane: Pane | null;
+};
+
+/** 狭い画面の見出し。space の名前と、見ている端末の状態。 */
+function Title({ view: { place, active }, terminals, pane }: TitleProps) {
   return (
     <>
-      <button type="button" class="back" onClick={onBack}>
-        ‹ 一覧
-      </button>
-      <h2>{terminal ? nameOf(terminal) : pane.target.address}</h2>
-      {ended && <span class="status idle">{ended}</span>}
-      {!ended && status && <span class={`status ${status.word}`}>{status.label}</span>}
+      <h2>{place ? spaceName(place.space, terminals) : active && nameOfViewed(active)}</h2>
+      {pane && <EndLabel pane={pane} />}
+      <StatusMark status={active?.status ?? null} idle />
     </>
+  );
+}
+
+/** 広い画面の下の段。マシンとつながっているかと、打つ先。 */
+function Foot({ machines, view }: { machines: readonly Machine[]; view: View | null }) {
+  return (
+    <footer class="foot">
+      {machines.map(({ name, state }) => {
+        const { kind } = state.get();
+        return (
+          <span key={name} data-state={kind}>
+            {name} {MACHINE_LABEL[kind]}
+          </span>
+        );
+      })}
+      {view && <span class="name">打つ先: {view.active ? nameOfViewed(view.active) : "なし"}</span>}
+    </footer>
   );
 }
