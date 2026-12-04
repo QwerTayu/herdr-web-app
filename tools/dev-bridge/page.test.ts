@@ -1005,13 +1005,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(() => line.typed(channel) === "half done");
       });
 
-      test("読む間に切れたら、貼り付けない。つながってからも貼り付けず、入力欄も出さない", async () => {
+      test("読む間に切れたら、貼り付けずに、そう出す。つながってからも貼り付けず、入力欄も出さない", async () => {
         await openPage(DEVICES.iphone);
         await choose("t1");
         await holdClipboard();
         await press("貼り付け");
         await drop();
         await page.evaluate('clipboard.resolve("long text")');
+        await page.waitForSelector(".hint p");
+        expect(await page.$eval(".hint", (node) => node.textContent)).toBe("接続が切れたので、貼り付けていません。もう一度押してください。");
         const channel = await accept("t1");
         // 届いた順に並ぶので、次に押したものだけが届いていれば、貼り付けは送っていない。
         await press("Ctrl+D");
