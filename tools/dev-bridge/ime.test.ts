@@ -115,7 +115,7 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
     attach.accept();
     channel = attach.channel;
     line.data(channel, "$ ");
-    await until(() => line.credit(channel) > 0);
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("$")');
     await page.waitForSelector(".xterm-helper-textarea:focus");
   }
 
