@@ -473,6 +473,23 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       expect(typed).toBe(mode ? "\x1b[200~/state/files/t1/a_touch_pwned_id_201_touch_pwned.txt \x1b[201~" : "/state/files/t1/a_touch_pwned_id_201_touch_pwned.txt ");
     });
 
+    test("途中で切れたら、「もう一度送る」で、送っていないものを送れる", async () => {
+      await openPage(DEVICES.iphone);
+      await choose("t1");
+      core.files.holding = true;
+      await pick(save("long.bin", Buffer.alloc(300_000, 1)));
+      await until(() => core.files.received > 0);
+      const before = line;
+      bridge.dropAll();
+      await notice("「long.bin」: 接続が切れたので、送れませんでした。");
+      core.files.holding = false;
+      await until(() => line !== before && line.attaches.length > 0);
+      const channel = await accept("t1");
+      await page.locator(`${NOTICE} ::-p-text(もう一度送る)`).click();
+      await until(() => line.typed(channel) === "/state/files/t1/long.bin ");
+      await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
+    });
+
     test("8 MB を超えるファイルと空のファイルは、送らずにわけを出す。残りは送る", async () => {
       await openPage(DEVICES.iphone);
       const channel = await choose("t1");

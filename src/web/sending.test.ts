@@ -59,7 +59,17 @@ async function reconnect(address: string): Promise<Opened> {
 }
 
 const text = (name: string, size = 10) => ({ file: new File(["x".repeat(size)], name), isFolder: false });
-const state = () => pane.files.state.get();
+/** 送り直すためのものは除く。送り直せるかは `retriable` と、送り直した結果で見る。 */
+function state() {
+  const state = pane.files.state.get();
+  if (state.kind !== "failed") return state;
+  const failures = state.failures.map(({ again: _, ...failure }) => failure);
+  return { kind: state.kind, sent: state.sent, failures };
+}
+function retriable(): boolean {
+  const state = pane.files.state.get();
+  return state.kind === "failed" && state.retriable;
+}
 const landed = () => hub.files.landed.map(({ name }) => name);
 
 /** File の中身を読むのは、にせの時計の外で起きる。 */
@@ -145,6 +155,7 @@ describe("送れないもの", () => {
     expect(landed()).toEqual(["just.bin"]);
     expect(hub.files.received).toBe(limit);
     expect(socket.typed(channel)).toBe("/state/files/t1/just.bin ");
+    expect(retriable()).toBe(false);
     pane.files.cancel();
     expect(state()).toEqual({ kind: "idle" });
   });
@@ -166,6 +177,11 @@ describe("送れないもの", () => {
     const failure = { name: "a.txt", why: "refused", message: "cannot write the file: no space" };
     expect(state()).toEqual({ kind: "failed", sent: 0, failures: [failure] });
     expect(socket.typed(channel)).toBe("");
+
+    hub.files.refuse = null;
+    pane.files.retry();
+    await sent();
+    expect(socket.typed(channel)).toBe("/state/files/t1/a.txt ");
   });
 
   test("端末が終わっていると core が答えたら、残りもやめる", async () => {
@@ -181,6 +197,7 @@ describe("送れないもの", () => {
         { name: "b.txt", why: "ended" },
       ],
     });
+    expect(retriable()).toBe(false);
   });
 });
 
@@ -256,6 +273,101 @@ describe("途中で様子が変わったら", () => {
     await sent();
     expect(landed()).toEqual(["first.txt", "c.txt"]);
     expect(socket.typed(channel)).toBe("/state/files/t1/first.txt /state/files/t1/c.txt ");
+  });
+});
+
+describe("何も届かないうちに切れたら", () => {
+  test("送り始めてから、黙って切れていたとわかっても、つながったら 1 度だけ送る", async () => {
+    const { target } = await open("t1");
+    hub.silent = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    pane.files.send([text("photo.txt")], target);
+    await until(() => state().kind === "sending");
+    machine.wake();
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect(state()).toEqual({ kind: "waiting", total: 1 });
+    hub.silent = false;
+    hub.latest.open();
+    await settle();
+    const { socket, channel } = await accept("t1");
+    await sent();
+    expect(landed()).toEqual(["photo.txt"]);
+    expect(socket.typed(channel)).toBe("/state/files/t1/photo.txt ");
+  });
+
+  test("頼みは届いていても、答えがなければ、つながったら送る。先に断ったものは、もう一度断らない", async () => {
+    const { socket, target } = await open("t1");
+    hub.files.holding = "terminal.put_begin";
+    pane.files.send([text("empty.txt", 0), text("a.txt"), text("b.txt")], target);
+    await until(() => socket.calls.includes("terminal.put_begin"));
+    socket.drop();
+    expect(state()).toEqual({ kind: "waiting", total: 3 });
+    hub.files.holding = false;
+    const again = await reconnect("t1");
+    await until(() => state().kind === "failed");
+    expect(landed()).toEqual(["a.txt", "b.txt"]);
+    expect(again.socket.typed(again.channel)).toBe("/state/files/t1/a.txt /state/files/t1/b.txt ");
+    expect(state()).toEqual({ kind: "failed", sent: 2, failures: [{ name: "empty.txt", why: "empty" }] });
+  });
+});
+
+describe("もう一度送ると", () => {
+  /** 1 つ目は送り終え、2 つ目の途中で切れた。 */
+  async function dropHalfway(address: string, holding: FakeHub["files"]["holding"]): Promise<void> {
+    const { socket, target } = await open(address);
+    pane.files.send([text("first.txt")], target);
+    await sent();
+    hub.files.holding = holding;
+    const before = socket.calls.length;
+    pane.files.send([text("a.txt"), text("b.txt")], target);
+    const held = holding === true ? /put(_chunk)?$/ : /put_finish$/;
+    await until(() => socket.calls.slice(before).some((method) => held.test(method)));
+    socket.drop();
+    hub.files.holding = false;
+  }
+
+  test("送っていないものだけを、同じ端末に 1 度だけ送る。つながるのを待つ間にも頼める", async () => {
+    await dropHalfway("t1", true);
+    expect(retriable()).toBe(true);
+    pane.files.retry();
+    pane.files.retry();
+    expect(state()).toEqual({ kind: "waiting", total: 2 });
+    const { socket, channel } = await reconnect("t1");
+    await sent();
+    expect(landed()).toEqual(["first.txt", "a.txt", "b.txt"]);
+    expect(socket.typed(channel)).toBe("/state/files/t1/a.txt /state/files/t1/b.txt ");
+  });
+
+  test.each([
+    { how: "分けて送り終え、置いた答えを待つ間に切れた", address: "t1", holding: "terminal.put_finish" as const },
+    { how: "1 度に送っている間に切れた", address: "box2/t1", holding: true },
+  ])("$how ものは、届いたかもしれないので送らない", async ({ address, holding }) => {
+    await dropHalfway(address, holding);
+    const a = { name: "a.txt", why: "uncertain" };
+    expect(state()).toEqual({ kind: "failed", sent: 0, failures: [a, { name: "b.txt", why: "disconnected" }] });
+    await reconnect(address);
+    pane.files.retry();
+    await until(() => landed().includes("b.txt"));
+    await until(() => state().kind === "failed");
+    expect(landed()).toEqual(["first.txt", "a.txt", "b.txt"]);
+    expect(state()).toEqual({ kind: "failed", sent: 1, failures: [a] });
+    expect(retriable()).toBe(false);
+  });
+
+  test("ほかの端末には送らない。選んだ端末に戻れば送れる", async () => {
+    const { target } = await open("t1");
+    const other = await open("t2");
+    pane.files.send([text("a.txt")], target);
+    expect([state().kind, retriable()]).toEqual(["failed", false]);
+    pane.files.retry();
+    expect(state().kind).toBe("failed");
+
+    const { socket, channel } = await open("t1");
+    expect(retriable()).toBe(true);
+    pane.files.retry();
+    await sent();
+    expect(hub.files.landed).toMatchObject([{ terminal: "t1", name: "a.txt" }]);
+    expect([socket.typed(channel), socket.typed(other.channel)]).toEqual(["/state/files/t1/a.txt ", ""]);
   });
 });
 

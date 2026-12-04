@@ -46,8 +46,8 @@ export class FakeFiles {
   readonly landed: { readonly terminal: string; readonly name: string; readonly path: string; readonly bytes: Uint8Array }[] = [];
   /** 届いたバイト数。途中までのものも数える。 */
   received = 0;
-  /** true の間は、届いたかたまりに答えない。`release` で、まとめて答える。 */
-  holding = false;
+  /** true の間は、届いたかたまりに答えない。名前を入れると、そのメソッドにだけ答えない。`release` で、まとめて答える。 */
+  holding: boolean | `terminal.put_${"begin" | "finish"}` = false;
   #held: (() => void)[] = [];
   /** 断るわけ。 */
   refuse: { readonly kind: string; readonly message: string } | null = null;
@@ -67,7 +67,8 @@ export class FakeFiles {
   receive(method: string, params: object, reply: (body: object) => void): void {
     const refused = this.refuse && { error: { code: -32000, message: this.refuse.message, data: { kind: this.refuse.kind, hint: "" } } };
     const body = refused ?? this.#answer(method, params);
-    if (this.holding && /put(_chunk)?$/.test(method)) this.#held.push(() => reply(body));
+    const held = this.holding === true ? /put(_chunk)?$/.test(method) : this.holding === method;
+    if (held) this.#held.push(() => reply(body));
     else reply(body);
   }
 

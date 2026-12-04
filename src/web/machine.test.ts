@@ -283,7 +283,8 @@ describe("画面に戻ったとき、ネットワークが戻ったとき", () =
       const machine = await startOnline();
       const state = machine.state.get();
       if (state.kind !== "online") throw new Error("つながっていない");
-      const file = { terminal: "box2/t1", name: "a", bytes: new Uint8Array(9), signal: { aborted: false }, onProgress() {} };
+      const signal = { aborted: false };
+      const file = { terminal: "box2/t1", name: "a", bytes: new Uint8Array(9), signal, onProgress() {}, onStep() {} };
       hub.silent = true;
       state.connection.put(file).catch(() => {});
       return machine;

@@ -79,9 +79,16 @@ export function SendingNotice({ files }: { files: FileSender }) {
               </p>
             ))}
           </div>
-          <button type="button" onClick={() => files.cancel()}>
-            閉じる
-          </button>
+          <div class="actions">
+            {state.retriable && (
+              <button type="button" onClick={() => files.retry()}>
+                もう一度送る
+              </button>
+            )}
+            <button type="button" onClick={() => files.cancel()}>
+              閉じる
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -95,6 +102,7 @@ const WHY: Record<Exclude<Failure["why"], "refused">, string> = {
   unreadable: "読めなかったので、送っていません。",
   left: "端末を離れたので、送っていません。",
   disconnected: "接続が切れたので、送れませんでした。",
+  uncertain: "届いたかどうかわかりません。場所は貼り付けていません。",
   ended: "端末が終わっているので、送れませんでした。",
 };
 

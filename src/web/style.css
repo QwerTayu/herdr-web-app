@@ -448,6 +448,14 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.sending .actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .sending progress {
   flex: 1;
   min-width: 40px;

@@ -142,7 +142,7 @@ const options = (bytes: Uint8Array, terminal = "t7") => {
   const aborting = new AbortController();
   const progress: number[] = [];
   const onProgress = (received: number) => void progress.push(received);
-  return { aborting, progress, terminal, name: "a.bin", bytes, signal: aborting.signal, onProgress };
+  return { aborting, progress, terminal, name: "a.bin", bytes, signal: aborting.signal, onProgress, onStep() {} };
 };
 
 describe("ファイルを端末のそばに置く", () => {
