@@ -174,11 +174,84 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     return cdp;
   }
 
+  /** フォーカスのある端末に、送れないファイルを貼り付けた。 */
+  const pasteEmpty = (name: string) =>
+    page.evaluate(`(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([], "${name}"));
+      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    })()`);
+
   async function openSplit(viewport: Viewport): Promise<void> {
     await openPage(viewport);
     await page.locator('[data-space="web"]').click();
     await untilShown("直す");
   }
+
+  describe("見えなくなった端末のいくつかに、ファイルを送れなかったとき", () => {
+    const buttons = `${slotOf("server")} .notices button`;
+    /** `nth` 番目のボタンの真ん中を押すと、そのボタンに届く。 */
+    const isPressable = (selector: string, nth = 0) =>
+      page.evaluate(`(() => {
+        const button = document.querySelectorAll(${JSON.stringify(selector)})[${nth}];
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })()`);
+
+    test.each([
+      { name: "PC", device: DEVICES.desktop, keyboard: null },
+      { name: "iPad", device: DEVICES.ipad, keyboard: null },
+      { name: "横向きの iPad でソフトキーボードを出した", device: { ...DEVICES.ipad, width: 1180, height: 820 }, keyboard: 400 },
+      { name: "iPhone", device: DEVICES.iphone, keyboard: null },
+      { name: "iPhone でソフトキーボードを出した", device: DEVICES.iphone, keyboard: 411 },
+    ])("見ている端末の見出しも知らせも隠さずに、その下に出す。出しても閉じても、大きさは変わらない（$name）", async ({ device, keyboard }) => {
+      await openSplit(device);
+      const wide = device !== DEVICES.iphone;
+      for (const [i, title] of ["直す", "test", "server"].entries()) {
+        if (!wide) await tap(`.terminals .tab:nth-child(${i + 1})`);
+        await untilShown(title);
+        await page.locator(screenOf(title)).click();
+        await untilActive(title);
+        await pasteEmpty(`${i + 1}.txt`);
+        await page.waitForFunction(`document.querySelector(${JSON.stringify(slotOf(title))}).textContent.includes("「${i + 1}.txt」")`);
+      }
+      if (wide) await page.locator(`${slotOf("server")} .zoom`).click();
+      await until(async () => (await shown()).join() === "server");
+      if (keyboard) await page.evaluate(`showKeyboard(${keyboard}, 0)`);
+      // ほかの画面が、この端末を使い始めた。
+      await pause(300);
+      line.event("size", "t3", { cols: 200, rows: 90 });
+      await page.waitForSelector(`${slotOf("server")} .notice ::-p-text(この画面に合わせる)`);
+      await page.waitForFunction("document.getAnimations().every((animation) => animation.effect.getTiming().iterations === Infinity)");
+
+      if (wide) expect(await isPressable(`${slotOf("server")} [aria-label="元の並びに戻す"]`), "元の並びに戻す").toBe(true);
+      // この端末の知らせが先にある。あとのものは、低い画面では、動かして見る。
+      for (const nth of [0, 1]) expect(await isPressable(buttons, nth), `${nth}`).toBe(true);
+      const labels = await page.$$eval(buttons, (nodes) => nodes.map((button) => button.closest(".notice")?.textContent?.match(/「\d\.txt」|合わせる/)?.[0]));
+      expect(labels).toEqual(["合わせる", "「3.txt」", "「1.txt」", "「2.txt」"]);
+
+      const before = { screen: await rectOf(`${slotOf("server")} .screen`), attaches: line.attaches.length, acts: acts("t3") };
+      for (const nth of [3, 2, 1]) {
+        await (await page.$$(buttons))[nth]?.click();
+        await until(async () => (await page.$$(buttons)).length === nth);
+      }
+      await pause(300);
+      expect({ screen: await rectOf(`${slotOf("server")} .screen`), attaches: line.attaches.length, acts: acts("t3") }).toEqual(before);
+    });
+
+    test("打つ先が決まっていなければ、初めの端末に出す", async () => {
+      await openSplit(DEVICES.desktop);
+      await untilShown("server");
+      await pasteEmpty("1.txt");
+      await page.waitForFunction(`document.querySelector(${JSON.stringify(slotOf("直す"))}).textContent.includes("「1.txt」")`);
+      core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "row", children: [block("t2"), block("t3")] })] }] });
+      line.documentChanged();
+      await until(async () => (await shown()).join() === "test,server");
+      expect(await active()).toEqual([]);
+      await page.waitForFunction('document.querySelector(".stage").textContent.includes("「1.txt」")');
+      expect([await isPressable(`${slotOf("test")} .zoom`), await isPressable(".stage .sending .actions button")]).toEqual([true, true]);
+    });
+  });
 
   describe("PC と iPad", () => {
     test("space を開くと、アプリと同じ割合で並び、どの端末も 8px 空く。1 本の接続でつなぎ、大きさは変えない", async () => {
@@ -454,12 +527,6 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     test("並んだ端末のそれぞれに、送れなかったファイルの知らせが出る。F6 は、打つ先の知らせに移る", async () => {
       await openSplit(DEVICES.desktop);
       await untilShown("server");
-      const pasteEmpty = (name: string) =>
-        page.evaluate(`(() => {
-          const clipboardData = new DataTransfer();
-          clipboardData.items.add(new File([], "${name}"));
-          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-        })()`);
       await pasteEmpty("one.txt");
       await page.locator(screenOf("server")).click();
       await untilActive("server");
@@ -566,11 +633,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       for (const title of titles) {
         await tap(screenOf(title));
         await untilActive(title);
-        await page.evaluate(`(() => {
-          const clipboardData = new DataTransfer();
-          clipboardData.items.add(new File([], "empty.txt"));
-          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-        })()`);
+        await pasteEmpty("empty.txt");
         await page.waitForSelector(`${slotOf(title)} .sending .actions button`);
       }
       if (titles.length === 1) {

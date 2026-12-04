@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { Length, Rect } from "../layout.ts";
 import type { Pane } from "../pane.ts";
@@ -34,10 +35,12 @@ type Props = {
     readonly toggleZoom: (() => void) | null;
     readonly choose: () => void;
   } | null;
+  /** この端末の知らせの下に出すもの。 */
+  readonly children: ComponentChildren;
 };
 
 /** 端末 1 つと、その知らせ。打つ先には、枠に色を付ける。 */
-export function PaneView({ pane, viewed, rect, isActive, head }: Props) {
+export function PaneView({ pane, viewed, rect, isActive, head, children }: Props) {
   return (
     <section class="slot" style={placeStyle(rect)} data-pane={pane.id} data-active={isActive} aria-label={nameOfViewed(viewed)}>
       <div class="pane">
@@ -69,6 +72,7 @@ export function PaneView({ pane, viewed, rect, isActive, head }: Props) {
             <PaneNotice pane={pane} isActive={isActive} />
             <SendingNotice files={pane.files} back={pane} />
             <DraftNotice pane={pane} />
+            {children}
           </div>
         </div>
       </div>

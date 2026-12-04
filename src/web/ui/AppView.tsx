@@ -98,6 +98,8 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const terminalsOf = (machine: string | undefined) => sources.find(({ name }) => name === machine)?.terminals ?? [];
   const isSplit = view?.place ? placePanes(view.place.tab).length > 1 : false;
   const leftNotices = () => left.map((files, index) => <SendingNotice key={index} files={files} back={active} />);
+  /** 見えなくなった端末の知らせを、自分の知らせの下に出す端末。 */
+  const host = active ?? shown?.panes.values().next().value ?? null;
   return (
     <div class="workspace" data-wide={wide} data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
       <Sidebar workspace={workspace} go={go} notice={leftNotices()}>
@@ -122,20 +124,27 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
               if (content.kind !== "terminal") return <OtherPlace key={id} content={content} rect={rect} />;
               const { key } = content.terminal;
               const pane = shown?.panes.get(key);
+              if (!pane) return null;
               const head = wide && {
                 zoomed: view.zoomed,
                 toggleZoom: isSplit || view.zoomed ? () => go(() => workspace.toggleZoom(key)) : null,
                 choose: () => go(() => workspace.choose(key)),
               };
-              return pane && <PaneView key={id} pane={pane} viewed={content.terminal} rect={rect} isActive={pane === active} head={head || null} />;
+              return (
+                <PaneView key={id} pane={pane} viewed={content.terminal} rect={rect} isActive={pane === active} head={head || null}>
+                  {pane === host && left.length > 0 && <div class="left">{leftNotices()}</div>}
+                </PaneView>
+              );
             })}
           </div>
           {!opened && <p class="choose">端末を選んでください</p>}
           {view?.slots.length === 0 && <p class="choose">このタブには何もありません</p>}
-          <div class="notices left">
-            {opened?.kind === "waiting" && <Waiting machine={opened.machine} online="開いています。" />}
-            {leftNotices()}
-          </div>
+          {!host && (
+            <div class="notices left">
+              {opened?.kind === "waiting" && <Waiting machine={opened.machine} online="開いています。" />}
+              {leftNotices()}
+            </div>
+          )}
         </div>
         {wide && <Foot machines={workspace.machines} view={view} />}
         <KeyBar pane={active} />
