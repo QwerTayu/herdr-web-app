@@ -382,6 +382,22 @@ describe("切れたとき", () => {
     expect(next.typed(again.channel)).toBe("");
   });
 
+  test("貼り付けを送れたかどうかを返す。送れなかったものを、つながってから送らない", async () => {
+    const { socket, channel } = await openT1();
+    expect(pane.paste("one")).toBe(true);
+    expect(socket.typed(channel)).toBe("one");
+    socket.drop();
+    await settle();
+    expect(pane.paste("two")).toBe(false);
+
+    const next = await reconnect();
+    expect(pane.paste("three")).toBe(false);
+    const again = attachTo(next, "t1");
+    again.accept();
+    await settle();
+    expect(next.typed(again.channel)).toBe("");
+  });
+
   test("接続はそのままで core が中継だけをやめたら、少し待ってつなぎ直す", async () => {
     const { socket, channel } = await openT1();
     socket.end(channel, null);

@@ -74,6 +74,9 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     return attach.channel;
   }
 
+  const rectOf = (selector: string) =>
+    page.$eval(selector, (node) => node.getBoundingClientRect().toJSON() as Record<"x" | "y" | "width" | "height", number>);
+
   async function choose(address: string): Promise<number> {
     await page.locator(`[data-address="${address}"]`).click();
     return accept(address);
@@ -115,7 +118,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     const channel = await choose("t1");
     line.data(channel, `${mode}ready`);
     await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
-    const { height } = (await page.$eval(".xterm", (node) => node.getBoundingClientRect().toJSON())) as { height: number };
+    const { height } = await rectOf(".xterm");
     const rowHeight = height / (line.attaches[0]?.rows ?? 0);
 
     /** `step` ピクセルずつ、`rows` 行分なぞる。 */
@@ -135,6 +138,78 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await drag(200, 8.5, 20);
     await until(() => count(up) >= 8);
     expect([count(up), count(down)]).toEqual([8, 28]);
+  });
+
+  describe("端末の下の帯", () => {
+    const TERMINAL = ".xterm-helper-textarea";
+    const PASTE = ".keys .paste";
+    const FIELD = ".paste-field textarea";
+    const SEND = ".paste-field [type=submit]";
+
+    /** 「貼り付け」を押したあと、クリップボードを読み終えるか断られるかを、テストが決める。 */
+    const holdClipboard = () =>
+      page.evaluate(
+        "navigator.clipboard.readText = () => new Promise((resolve, reject) => Object.assign(window, { clipboard: { resolve, reject } }))",
+      );
+    const tap = async (selector: string) => {
+      const { x, y, width, height } = await rectOf(selector);
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+    };
+    const isFocused = async (selector: string) => (await page.$(`${selector}:focus`)) !== null;
+    const textIn = (selector: string) => page.$eval(selector, (field) => (field as unknown as { value: string }).value);
+
+    /** 切れて、つなぎ直した先の core の返事を待っているところ。 */
+    async function drop(): Promise<void> {
+      const before = line;
+      bridge.dropAll();
+      await until(() => line !== before && line.attaches.length > 0);
+    }
+
+    test("切れている間は押せず、押してもソフトキーボードが閉じない", async () => {
+      await openPage(DEVICES.iphone);
+      await choose("t1");
+      await page.locator(".xterm-screen").click();
+      expect(await isFocused(TERMINAL)).toBe(true);
+      await drop();
+      expect(await page.$$eval(".keys button:not(:disabled)", (buttons) => buttons.length)).toBe(0);
+      await tap('.keys [aria-label="Ctrl+C"]');
+      expect(await isFocused(TERMINAL)).toBe(true);
+
+      const channel = await accept("t1");
+      await page.locator('.keys [aria-label="Ctrl+C"]').click();
+      await until(() => line.typed(channel) === "\x03");
+    });
+
+    test("貼り付ける欄の文字は、切れている間は送れずに残り、つながったら送れる", async () => {
+      await openPage(DEVICES.iphone);
+      await choose("t1");
+      await holdClipboard();
+      await page.locator(PASTE).click();
+      await page.evaluate("clipboard.reject()");
+      await page.waitForSelector(FIELD);
+      await page.keyboard.type("long text");
+      await drop();
+      await tap(SEND);
+      expect(await textIn(FIELD)).toBe("long text");
+      expect(await isFocused(FIELD)).toBe(true);
+
+      const channel = await accept("t1");
+      await page.locator(SEND).click();
+      await until(() => line.typed(channel) === "long text");
+      await page.waitForSelector(PASTE);
+      expect(await isFocused(TERMINAL)).toBe(true);
+    });
+
+    test("クリップボードを読む間に切れたら、読んだ文字を欄に残す", async () => {
+      await openPage(DEVICES.iphone);
+      await choose("t1");
+      await holdClipboard();
+      await page.locator(PASTE).click();
+      await drop();
+      await page.evaluate('clipboard.resolve("long text")');
+      await page.waitForSelector(FIELD);
+      expect(await textIn(FIELD)).toBe("long text");
+    });
   });
 
   describe("PC の Ctrl+C と Ctrl+V", () => {
@@ -161,7 +236,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       const channel = await choose("t1");
       line.data(channel, "hello world");
       await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("world")');
-      const { x, y } = (await page.$eval(".xterm-screen", (node) => node.getBoundingClientRect().toJSON())) as { x: number; y: number };
+      const { x, y } = await rectOf(".xterm-screen");
       await page.mouse.click(x + 30, y + 8, { count: 2 });
       await page.waitForSelector(".xterm-selection div");
       return channel;

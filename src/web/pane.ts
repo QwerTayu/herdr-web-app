@@ -161,8 +161,9 @@ export class Pane {
     this.#ctrl.set(!this.#ctrl.get());
   }
 
-  paste(text: string): void {
-    if (text !== "") this.#write(encodePaste(text, this.#screen.modes.bracketedPaste));
+  /** つながっていなければ、送らずに false を返す。つながってからも送らない。 */
+  paste(text: string): boolean {
+    return text === "" || this.#write(encodePaste(text, this.#screen.modes.bracketedPaste));
   }
 
   /** ほかの画面の大きさで写っている端末を、この画面の大きさにする。 */
@@ -180,18 +181,20 @@ export class Pane {
     return controlCharacter(text) ?? text;
   }
 
-  #write(text: string): void {
-    this.#act((stream) => stream.write(encoder.encode(text)));
+  #write(text: string): boolean {
+    const sent = this.#act((stream) => stream.write(encoder.encode(text)));
     this.#screen.scrollToBottom();
+    return sent;
   }
 
   /** 人の操作を送る。core は最後に操作した画面に大きさを合わせるので、先に今の大きさを伝える。 */
-  #act(send: (stream: AttachStream) => void): void {
+  #act(send: (stream: AttachStream) => void): boolean {
     const link = this.#choice?.link;
-    if (!link) return;
+    if (!link) return false;
     this.#tellSize(link);
     this.#tellFocus(link);
     send(link.stream);
+    return true;
   }
 
   #tellSize(link: Link): void {

@@ -450,6 +450,13 @@ h2 {
   font-weight: 600;
 }
 
+/* 押せないボタンは mousedown を出さない。下の帯で受けて keepFocus が働くようにし、ソフトキーボードを閉じない。 */
+.keys button:disabled,
+.paste-field button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
 .workspace[data-view="list"] .keys {
   visibility: hidden;
 }

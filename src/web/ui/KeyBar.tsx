@@ -16,56 +16,70 @@ const keepFocus = (event: Event) => event.preventDefault();
 /** ソフトキーボードにないキーと、「貼り付け」。 */
 export function KeyBar({ pane }: { pane: Pane }) {
   const ctrl = useStore(pane.ctrl);
-  const [askingText, setAskingText] = useState(false);
+  const connected = useStore(pane.state).kind === "open";
+  /** 貼り付ける欄に初めに入れておく文字。欄を出していなければ null。 */
+  const [draft, setDraft] = useState<string | null>(null);
 
   // iPhone の Safari は、押したその場で読み始めたときだけ、小さな「ペースト」の確認を出す。
   const paste = () => {
     const reading = navigator.clipboard?.readText() ?? Promise.reject(new Error("クリップボードを読めない"));
     reading.then(
-      (text) => pane.paste(text),
-      () => setAskingText(true),
+      (text) => {
+        if (!pane.paste(text)) setDraft(text);
+      },
+      () => setDraft(""),
     );
   };
 
-  if (askingText) return <PasteField pane={pane} close={() => setAskingText(false)} />;
+  if (draft !== null) return <PasteField pane={pane} connected={connected} draft={draft} close={() => setDraft(null)} />;
+  const common = { type: "button", tabIndex: -1, disabled: !connected } as const;
   return (
     <div class="keys" role="toolbar" aria-label="特別なキー" onMouseDown={keepFocus}>
-      <button type="button" tabIndex={-1} onClick={() => pane.press("esc")}>
+      <button {...common} onClick={() => pane.press("esc")}>
         Esc
       </button>
-      <button type="button" tabIndex={-1} onClick={() => pane.press("tab")}>
+      <button {...common} onClick={() => pane.press("tab")}>
         Tab
       </button>
-      <button type="button" tabIndex={-1} aria-pressed={ctrl} onClick={() => pane.toggleCtrl()}>
+      <button {...common} aria-pressed={ctrl} onClick={() => pane.toggleCtrl()}>
         Ctrl
       </button>
-      <button type="button" tabIndex={-1} aria-label="Ctrl+C" onClick={() => pane.pressControl("c")}>
+      <button {...common} aria-label="Ctrl+C" onClick={() => pane.pressControl("c")}>
         ^C
       </button>
       {KEYS.map(({ key, face, label }) => (
-        <button key={key} type="button" tabIndex={-1} aria-label={label} onClick={() => pane.press(key)}>
+        <button {...common} key={key} aria-label={label} onClick={() => pane.press(key)}>
           {face}
         </button>
       ))}
-      <button type="button" tabIndex={-1} class="paste" onClick={paste}>
+      <button {...common} class="paste" onClick={paste}>
         貼り付け
       </button>
     </div>
   );
 }
 
-/** クリップボードを読ませてもらえなかったときに、ここに貼り付けてもらう。 */
-function PasteField({ pane, close }: { pane: Pane; close: () => void }) {
+type PasteFieldProps = {
+  readonly pane: Pane;
+  readonly connected: boolean;
+  readonly draft: string;
+  readonly close: () => void;
+};
+
+/** クリップボードを読ませてもらえなかったときに、ここに貼り付けてもらう。送れなかった文字も、ここに残す。 */
+function PasteField({ pane, connected, draft, close }: PasteFieldProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => field.current?.focus(), []);
-  const send = (text: string) => {
-    pane.paste(text);
+  const send = (text: string): boolean => {
+    if (!pane.paste(text)) return false;
     close();
     pane.focus();
+    return true;
   };
   return (
     <form
       class="paste-field"
+      onMouseDown={(event) => event.target !== field.current && keepFocus(event)}
       onSubmit={(event) => {
         event.preventDefault();
         send(field.current?.value ?? "");
@@ -74,14 +88,18 @@ function PasteField({ pane, close }: { pane: Pane; close: () => void }) {
       <textarea
         ref={field}
         rows={2}
+        defaultValue={draft}
         aria-label="端末に送る文字"
         placeholder="ここに貼り付けてください"
         onPaste={(event) => {
-          event.preventDefault();
-          send(event.clipboardData?.getData("text/plain") ?? "");
+          // 欄に文字が残っていれば、その続きに入れて、「送る」でまとめて送る。
+          const text = event.clipboardData?.getData("text/plain") ?? "";
+          if (field.current?.value === "" && send(text)) event.preventDefault();
         }}
       />
-      <button type="submit">送る</button>
+      <button type="submit" disabled={!connected}>
+        送る
+      </button>
       <button type="button" onClick={close}>
         やめる
       </button>
