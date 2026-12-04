@@ -16,11 +16,13 @@ export function hashOf(token: string): string {
   return createHash("sha256").update(token).digest("base64url");
 }
 
-/** Cookie にある登録の、ハッシュ。なければ null。 */
+/**
+ * Cookie にある登録の、ハッシュ。なければ null。
+ * 落とすのは空白とタブだけ。U+2000 なども落とすと、ほかのサブドメインが、それで始まる名前で登録の Cookie を 2 つに見せられる。
+ */
 export function readTokenHash(request: Request): string | null {
   const tokens = (request.headers.get("Cookie") ?? "")
-    .split(";")
-    .map((pair) => pair.trim())
+    .split(/;[ \t]*/)
     .filter((pair) => pair.startsWith(`${NAME}=`))
     .map((pair) => pair.slice(NAME.length + 1));
   const [token] = tokens;

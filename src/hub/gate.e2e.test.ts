@@ -197,6 +197,15 @@ describe("通すもの", () => {
     expect((await send("/api/machines", { cookie })).status).toBe(200);
   });
 
+  // 同じ親のドメインのほかのサイトは、ブラウザが __Host- の名前とみなさないこの名前で、Cookie を置ける。
+  test.each(["2000", "00A0", "FEFF"])("U+%s で始まる名前の、似た Cookie が混ざっていてもよい", async (code) => {
+    const name = `${String.fromCodePoint(Number.parseInt(code, 16))}${COOKIE}`;
+    const planted = Buffer.from(`${name}=${"A".repeat(43)}`).toString("latin1");
+    for (const cookie of [`${mine}; ${planted}`, `${planted}; ${mine}`, `${mine};\t${planted}`]) {
+      expect((await send("/api/machines", { cookie })).status).toBe(200);
+    }
+  });
+
   test("画面のファイルは、門番を通さずに返す。/api と /ws は、同じ名前のファイルがあっても門番に届く", async () => {
     expect(await (await main.hub.fetch("/")).text()).toBe("file: index.html");
     expect((await main.hub.fetch("/unknown")).status).toBe(404);
