@@ -33,7 +33,7 @@ beforeEach(async () => {
   vi.stubGlobal("document", { visibilityState: "visible" });
   hub = new FakeHub();
   hub.terminals = [terminal("t1"), terminal("t2"), terminal("t3")];
-  machine = new Machine("box");
+  machine = new Machine("box", () => {});
   hub.latest.open();
   await settle();
   pane = new Pane((input) => {

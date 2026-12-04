@@ -170,12 +170,25 @@ export class FakeHub {
   posted: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 204 });
   /** 届いた POST の、経路と本文。 */
   readonly posts: (readonly [path: string, body: unknown])[] = [];
-  /** ページを開き直した回数。 */
-  reloads = 0;
+  /** 同じブラウザで開いているタブ。 */
+  readonly tabs: { onmessage: ((event: { data: unknown }) => void) | null }[] = [];
 
   constructor() {
     const hub = this;
-    vi.stubGlobal("location", { href: "https://hub.example.com/", reload: () => hub.reloads++ });
+    vi.stubGlobal("location", { href: "https://hub.example.com/" });
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        onmessage = null;
+        constructor() {
+          hub.tabs.push(this);
+        }
+        /** 送ったタブ自身には届かない。 */
+        postMessage(data: unknown): void {
+          for (const tab of hub.tabs) if (tab !== this) queueMicrotask(() => tab.onmessage?.({ data }));
+        }
+      },
+    );
     vi.stubGlobal("fetch", (path: string, { method, body }: RequestInit) => {
       if (method !== "POST") return hub.machines();
       hub.posts.push([path, typeof body === "string" ? JSON.parse(body) : null]);

@@ -7,13 +7,8 @@ import { useStore } from "../store.ts";
 const STOPPED: Record<StopReason, string> = {
   hostKeyMismatch: "ホスト鍵が登録した値と違うので、つなぐのをやめました。",
   loginRefused: "SSH のログインを断られました。",
-  signInNeeded: "ログインし直す必要があります。",
-  registrationNeeded: "このブラウザの登録が切れたか、外されました。",
   unsupportedCore: "herdr-core の版が合わないので、つなげません。",
 };
-
-/** ページを開き直すと先に進めるものの、ボタンの名前。 */
-const REOPEN: Partial<Record<StopReason, string>> = { signInNeeded: "ログインする", registrationNeeded: "登録する" };
 
 export const MACHINE_LABEL: Record<MachineState["kind"], string> = {
   connecting: "つないでいます",
@@ -44,31 +39,16 @@ export function MachineNotice({ machine }: { machine: Machine }) {
           </button>
         </p>
       );
-    case "stopped": {
-      const reopen = REOPEN[state.reason];
+    case "stopped":
       return (
         <p class="notice problem">
           <span>{STOPPED[state.reason]}</span>
-          {reopen ? (
-            <ReopenButton label={reopen} />
-          ) : (
-            <button type="button" onClick={() => machine.retry()}>
-              もう一度試す
-            </button>
-          )}
+          <button type="button" onClick={() => machine.retry()}>
+            もう一度試す
+          </button>
         </p>
       );
-    }
   }
-}
-
-/** ページを開き直す。ログインの画面は Hub の手前で、登録の画面はページを読んだあとに出る。 */
-export function ReopenButton({ label }: { label: string }) {
-  return (
-    <button type="button" onClick={() => location.reload()}>
-      {label}
-    </button>
-  );
 }
 
 function Countdown({ until }: { until: number }) {

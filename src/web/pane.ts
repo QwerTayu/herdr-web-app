@@ -145,6 +145,12 @@ export class Pane {
     this.#state.set({ kind: "empty" });
   }
 
+  /** 見るのをやめて、画面ごと捨てる。 */
+  dispose(): void {
+    this.close();
+    this.#screen.dispose();
+  }
+
   /** 文字を打つ。ソフトキーボードで打ったものと同じに扱うので、別に置いた入力欄からも使える。 */
   type(text: string): void {
     this.#write(this.#ctrl.get() ? this.#withCtrl(text) : text);

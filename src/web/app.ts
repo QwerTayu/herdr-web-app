@@ -1,4 +1,4 @@
-import { fetchMachines, registerBrowser, unregisterBrowser } from "./hub.ts";
+import { type Barred, fetchMachines, registerBrowser, unregisterBrowser } from "./hub.ts";
 import { Machine, retryDelay } from "./machine.ts";
 import { currentPlace, forgetPlace, goTo, goToList } from "./navigation.ts";
 import { Pane, type Target } from "./pane.ts";
@@ -8,11 +8,14 @@ export type AppState =
   | { readonly kind: "loading" }
   /** Hub に届かない。自分でもう一度試す。 */
   | { readonly kind: "unreachable" }
-  /** ログインが要る。自分では試し直さない。 */
-  | { readonly kind: "signInNeeded" }
+  /** ログインが要る。自分では試し直さない。`unregistering` は、登録を外そうとして、まだ外せていないとき。 */
+  | { readonly kind: "signInNeeded"; readonly unregistering?: true }
   /** このブラウザの登録が要る。人が番号を入れるまで待つ。 */
   | { readonly kind: "registrationNeeded"; readonly attempt: Attempt }
-  | { readonly kind: "ready"; readonly machines: readonly Machine[] };
+  | Ready;
+
+/** Hub に入れてもらっている間。端末の中身は、ここから先にだけある。 */
+type Ready = { readonly kind: "ready"; readonly machines: readonly Machine[]; readonly pane: Pane };
 
 /** 登録の番号を送ったところ。 */
 export type Attempt =
@@ -29,13 +32,19 @@ export type Attempt =
 
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、選んだ端末を 1 つ開く。 */
 export class App {
-  readonly pane: Pane;
+  readonly #createPane: () => Pane;
   readonly #state = new Store<AppState>({ kind: "loading" });
+  /** 同じブラウザのほかのタブ。ログインと登録は、どのタブも同じものを使う。 */
+  readonly #tabs = new BroadcastChannel("herdr-web-app");
   #retry: ReturnType<typeof setTimeout> | undefined;
   #failures = 0;
 
-  constructor(pane = new Pane()) {
-    this.pane = pane;
+  constructor(createPane = () => new Pane()) {
+    this.#createPane = createPane;
+    this.#tabs.onmessage = ({ data }: MessageEvent<Barred | { readonly kind: "registered" }>) => {
+      if (data.kind !== "registered") this.#leave(screenFor(data));
+      else if (this.#state.get().kind === "registrationNeeded") void this.#load();
+    };
     addEventListener("popstate", () => this.#follow(false));
     addEventListener("online", () => this.wake());
     addEventListener("pageshow", () => this.wake());
@@ -51,8 +60,10 @@ export class App {
 
   /** 人が一覧から端末を選んだ。 */
   open(target: Target): void {
+    const state = this.#state.get();
+    if (state.kind !== "ready") return;
     goTo({ machine: target.machine.name, address: target.address });
-    this.pane.open(target);
+    state.pane.open(target);
   }
 
   backToList(): void {
@@ -70,8 +81,11 @@ export class App {
 
     show({ kind: "sending" });
     const reply = await registerBrowser(code).catch(() => ({ kind: "failed" }) as const);
+    // 待つ間に、ほかのタブで登録できていた。
+    if (this.#state.get().kind !== "registrationNeeded") return;
     switch (reply.kind) {
       case "ok":
+        this.#tabs.postMessage({ kind: "registered" });
         return this.#load();
       case "signInNeeded":
         return this.#state.set(reply);
@@ -83,11 +97,13 @@ export class App {
     }
   }
 
-  /** このブラウザの登録を外す。外せたらページを開き直して、接続と端末の画面を残さない。 */
-  async unregister(): Promise<"ok" | "signInNeeded" | "failed"> {
-    const { kind } = await unregisterBrowser().catch(() => ({ kind: "failed" }) as const);
-    if (kind === "ok") location.reload();
-    return kind;
+  /** このブラウザの登録を外す。外せたかどうかわからなければ false。 */
+  async unregister(): Promise<boolean> {
+    const reply = await unregisterBrowser().catch(() => null);
+    if (reply === null) return false;
+    if (reply.kind === "ok") this.#barred({ kind: "registrationNeeded" });
+    else this.#barred(reply, { ...reply, unregistering: true });
+    return true;
   }
 
   /** 画面に戻ったか、ネットワークが戻った。 */
@@ -102,14 +118,35 @@ export class App {
     try {
       const reply = await fetchMachines();
       if (this.#state.get().kind === "ready") return;
-      if (reply.kind === "signInNeeded") return this.#state.set(reply);
-      if (reply.kind === "registrationNeeded") return this.#state.set({ ...reply, attempt: { kind: "none" } });
-      this.#state.set({ kind: "ready", machines: reply.machines.map((name) => new Machine(name)) });
+      if (reply.kind !== "ok") return this.#state.set(screenFor(reply));
+      // 捨てた Machine から遅れて届いた知らせで、次の画面を捨てない。
+      const barred = (why: Barred) => {
+        if (this.#state.get() === ready) this.#barred(why);
+      };
+      const machines = reply.machines.map((name) => new Machine(name, barred));
+      const ready: Ready = { kind: "ready", machines, pane: this.#createPane() };
+      this.#state.set(ready);
       this.#follow(true);
     } catch {
       this.#state.set({ kind: "unreachable" });
       this.#retry = setTimeout(() => void this.#load(), retryDelay(this.#failures++));
     }
+  }
+
+  /** Hub に入れてもらえなくなった。ほかのタブにもすぐに伝える。 */
+  #barred(why: Barred, screen = screenFor(why)): void {
+    this.#tabs.postMessage(why);
+    this.#leave(screen);
+  }
+
+  /** 接続と、端末の中身・名前・フォルダをすべて捨てて、`screen` を見せる。 */
+  #leave(screen: AppState): void {
+    const state = this.#state.get();
+    if (state.kind !== "ready") return;
+    if (screen.kind === "registrationNeeded") forgetPlace();
+    state.pane.dispose();
+    for (const machine of state.machines) machine.dispose();
+    this.#state.set(screen);
   }
 
   /** 履歴にある端末を開く。なければ一覧に戻る。 */
@@ -118,9 +155,13 @@ export class App {
     if (state.kind !== "ready") return;
     const place = currentPlace();
     const machine = state.machines.find(({ name }) => name === place?.machine);
-    if (place && machine) return this.pane.open({ machine, address: place.address }, resumed);
+    if (place && machine) return state.pane.open({ machine, address: place.address }, resumed);
     // 設定から消えたマシン。
     if (place) forgetPlace();
-    this.pane.close();
+    state.pane.close();
   }
+}
+
+function screenFor(why: Barred): AppState {
+  return why.kind === "registrationNeeded" ? { ...why, attempt: { kind: "none" } } : why;
 }

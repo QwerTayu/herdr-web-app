@@ -8,11 +8,13 @@ export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4
 /** Access にログインする必要がある。ページを開き直すと、ログインの画面が出る。 */
 type SignInNeeded = { readonly kind: "signInNeeded" };
 
-export type MachinesReply =
-  | { readonly kind: "ok"; readonly machines: readonly string[] }
+/** Hub に入れてもらえないわけ。どれも、人が何かするまで変わらない。 */
+export type Barred =
   | SignInNeeded
   /** ログインはできているが、このブラウザの登録が要る。 */
   | { readonly kind: "registrationNeeded" };
+
+export type MachinesReply = { readonly kind: "ok"; readonly machines: readonly string[] } | Barred;
 
 export type RegisterReply =
   | { readonly kind: "ok" }

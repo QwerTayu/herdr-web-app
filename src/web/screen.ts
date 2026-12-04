@@ -103,6 +103,12 @@ export class Screen {
     this.#xterm.write(RESET);
   }
 
+  /** ページからすぐに外し、それまでに届いた分と `clear` を済ませてから捨てる。 */
+  dispose(): void {
+    this.#xterm.element?.remove();
+    this.#xterm.write("", () => this.#xterm.dispose());
+  }
+
   /** core が決めた大きさに合わせる。それまでに届いた分を、前の大きさで書き終えてから変える。 */
   resize({ cols, rows }: Size): void {
     this.#xterm.write("", () => this.#xterm.resize(cols, rows));

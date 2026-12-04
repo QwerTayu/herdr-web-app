@@ -1,9 +1,23 @@
+import type { Terminal as Xterm } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { App } from "./app.ts";
+import { App, type AppState } from "./app.ts";
 import type { Machine } from "./machine.ts";
 import { Pane } from "./pane.ts";
 import { Screen } from "./screen.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
+
+const created: Xterm[] = vi.hoisted(() => []);
+vi.mock("@xterm/xterm", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@xterm/xterm")>();
+  return {
+    Terminal: class extends original.Terminal {
+      constructor(options: ConstructorParameters<typeof original.Terminal>[0]) {
+        super(options);
+        created.push(this);
+      }
+    },
+  };
+});
 
 /** ブラウザの履歴。「戻る」は、あとから popstate で知らされる。 */
 class FakeHistory {
@@ -48,26 +62,35 @@ afterEach(() => {
 });
 
 async function start() {
-  const app = new App(
+  const createPane = () =>
     new Pane((input) => {
       input.fitted({ cols: 80, rows: 24 });
       return new Screen(input);
-    }),
-  );
+    });
+  const app = new App(createPane);
   await settle();
   return app;
 }
 
-async function startReady() {
-  const app = await start();
+function readyOf(app: App): Extract<AppState, { kind: "ready" }> {
   const state = app.state.get();
   if (state.kind !== "ready") throw new Error(`一覧が読めていない: ${state.kind}`);
-  const [box, asleep] = state.machines as [Machine, Machine];
-  const [boxSocket, asleepSocket] = hub.sockets as [FakeSocket, FakeSocket];
+  return state;
+}
+
+async function startReady() {
+  const before = hub.sockets.length;
+  const app = await start();
+  const { machines, pane } = readyOf(app);
+  const [box, asleep] = machines as [Machine, Machine];
+  const [boxSocket, asleepSocket] = hub.sockets.slice(before) as [FakeSocket, FakeSocket];
   boxSocket.open();
   await settle();
-  return { app, box, asleep, boxSocket, asleepSocket };
+  return { app, pane, box, asleep, boxSocket, asleepSocket };
 }
+
+const refusal = (status: number, body: object) => async () => ({ ok: false, status, json: async () => body });
+const signInPage = async () => ({ ok: false, status: 0, type: "opaqueredirect" as const });
 
 describe("マシンの一覧", () => {
   test("Hub にある全部のマシンに、別々につなぐ", async () => {
@@ -105,9 +128,6 @@ describe("マシンの一覧", () => {
 });
 
 describe("登録", () => {
-  const refusal = (status: number, body: object) => async () => ({ ok: false, status, json: async () => body });
-  const signInPage = async () => ({ ok: false, status: 0, type: "opaqueredirect" as const });
-
   async function startUnregistered() {
     const { machines } = hub;
     hub.machines = refusal(403, { reason: "register" });
@@ -184,21 +204,116 @@ describe("登録", () => {
     expect(hub.posts).toHaveLength(1);
   });
 
-  test("外せたら、ページを開き直す", async () => {
+  test("外したら、登録の画面に移る", async () => {
     const { app } = await startReady();
-    expect(await app.unregister()).toBe("ok");
+    expect(await app.unregister()).toBe(true);
     expect(hub.posts).toEqual([["/api/unregister", null]]);
-    expect(hub.reloads).toBe(1);
+    expect(app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
   });
 
-  test.each([
-    ["ログインが切れていて", signInPage, "signInNeeded"],
-    ["Hub が失敗して", refusal(503, { reason: "unavailable" }), "failed"],
-  ])("%s外せなければ、外せたことにしない", async (_, posted, expected) => {
+  test("外そうとしたときにログインが切れていたら、まだ外せていないと伝えて、ログインを頼む", async () => {
     const { app } = await startReady();
-    hub.posted = posted;
-    expect(await app.unregister()).toBe(expected);
-    expect(hub.reloads).toBe(0);
+    hub.posted = signInPage;
+    expect(await app.unregister()).toBe(true);
+    expect(app.state.get()).toEqual({ kind: "signInNeeded", unregistering: true });
+  });
+
+  test("Hub が失敗したら、外せたことにせず、端末も使い続けられる", async () => {
+    const { app, boxSocket } = await startReady();
+    hub.posted = refusal(503, { reason: "unavailable" });
+    expect(await app.unregister()).toBe(false);
+    expect(app.state.get().kind).toBe("ready");
+    expect(boxSocket.closedByPage).toBe(false);
+  });
+});
+
+describe("Hub に入れてもらえなくなったら", () => {
+  /** 端末を開き、中身が写っているタブ。 */
+  async function openTab() {
+    const tab = await startReady();
+    tab.app.open({ machine: tab.box, address: "t1" });
+    const [attach] = tab.boxSocket.attaches;
+    if (!attach) throw new Error("端末につないでいない");
+    attach.accept();
+    tab.boxSocket.data(attach.channel, `${"history\r\n".repeat(100)}secret`);
+    await settle();
+    const buffer = created.at(-1)?.buffer.active;
+    if (!buffer) throw new Error("xterm が作られていない");
+    /** 遡れる行も含めた、xterm の中身。 */
+    const kept = () => Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true)).join("");
+    expect(kept()).toMatch(/^(history){100}secret$/);
+    return { ...tab, channel: attach.channel, kept };
+  }
+
+  /** 端末の中身も、接続も、つなぎ直しも残っていない。 */
+  async function expectDropped({ pane, kept }: Awaited<ReturnType<typeof openTab>>): Promise<void> {
+    await settle();
+    expect(kept()).toBe("");
+    expect(pane.state.get()).toEqual({ kind: "empty" });
+    expect(hub.sockets.every(({ closedByPage, readyState }) => closedByPage || readyState === 3)).toBe(true);
+    const before = hub.sockets.length;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(hub.sockets).toHaveLength(before);
+  }
+
+  test.each([
+    ["登録が切れた", refusal(403, { reason: "register" }), { kind: "registrationNeeded", attempt: { kind: "none" } }],
+    ["ログインが切れた", signInPage, { kind: "signInNeeded" }],
+  ])("%sとわかったとき、どのマシンの中身も捨てて、その画面に移る", async (_, refused, screen) => {
+    const tab = await openTab();
+    hub.machines = refused;
+    tab.boxSocket.drop(1011);
+    await vi.advanceTimersByTimeAsync(1_000);
+    hub.latest.drop();
+    await settle();
+    expect(tab.app.state.get()).toEqual(screen);
+    await expectDropped(tab);
+  });
+
+  test("1 つのタブで登録を外すと、ほかのタブも、切れるのを待たずに中身を捨てる", async () => {
+    const other = await openTab();
+    const { app } = await startReady();
+    await app.unregister();
+    await settle();
+    expect(other.app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
+    expect(browserHistory.state).toBe(null);
+    await expectDropped(other);
+  });
+
+  test("届いたばかりで、まだ写していない中身も残らない", async () => {
+    const tab = await openTab();
+    tab.boxSocket.data(tab.channel, "more secret");
+    await tab.app.unregister();
+    await expectDropped(tab);
+  });
+
+  test("1 つのタブで登録し直すと、ほかのタブも使えるようになる", async () => {
+    const [one, two] = [await startReady(), await startReady()];
+    const { machines } = hub;
+    hub.machines = refusal(403, { reason: "register" });
+    await one.app.unregister();
+    await settle();
+    expect(two.app.state.get().kind).toBe("registrationNeeded");
+    hub.machines = machines;
+    await one.app.register("123456");
+    await settle();
+    expect([one, two].map(({ app }) => app.state.get().kind)).toEqual(["ready", "ready"]);
+  });
+
+  test("捨てたマシンに遅れて届いた答えは、登録し直した画面に関わらない", async () => {
+    const { app, boxSocket } = await startReady();
+    const { machines } = hub;
+    const { promise: late, resolve: answer } = Promise.withResolvers<Partial<Response>>();
+    hub.machines = () => late;
+    boxSocket.drop(1011);
+    await vi.advanceTimersByTimeAsync(1_000);
+    hub.latest.drop();
+    await app.unregister();
+    hub.machines = machines;
+    await app.register("123456");
+    answer({ ok: false, status: 401 });
+    await settle();
+    expect(app.state.get().kind).toBe("ready");
   });
 });
 
@@ -234,16 +349,16 @@ describe("待っている途中で", () => {
 
 describe("開いている端末と、ブラウザの履歴", () => {
   test("端末を何度切り替えても、「戻る」1 回で一覧に戻り、端末から離れる", async () => {
-    const { app, box, boxSocket } = await startReady();
+    const { app, pane, box, boxSocket } = await startReady();
     app.open({ machine: box, address: "t1" });
     app.open({ machine: box, address: "t2" });
     const last = boxSocket.attaches.at(-1);
     last?.accept();
     await settle();
-    expect(app.pane.state.get()).toMatchObject({ kind: "open", target: { address: "t2" } });
+    expect(pane.state.get()).toMatchObject({ kind: "open", target: { address: "t2" } });
 
     app.backToList();
-    expect(app.pane.state.get()).toEqual({ kind: "empty" });
+    expect(pane.state.get()).toEqual({ kind: "empty" });
     expect(boxSocket.frames).toContainEqual({ channel: last?.channel, kind: "close", reason: null });
     expect(browserHistory.entries).toEqual([null]);
   });
@@ -256,8 +371,8 @@ describe("開いている端末と、ブラウザの履歴", () => {
 
   test("開いていた端末のマシンが設定から消えていたら、一覧に戻る", async () => {
     browserHistory.entries = [null, { machine: "gone", address: "t2" }];
-    const { app, boxSocket } = await startReady();
-    expect(app.pane.state.get()).toEqual({ kind: "empty" });
+    const { pane, boxSocket } = await startReady();
+    expect(pane.state.get()).toEqual({ kind: "empty" });
     expect(boxSocket.attaches).toEqual([]);
     expect(browserHistory.state).toBe(null);
   });

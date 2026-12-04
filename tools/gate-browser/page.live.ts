@@ -96,6 +96,22 @@ const shown = (text: string, on = page, limit?: number) =>
 
 const button = (label: string, on = page) => on.locator(`::-p-aria([name="${label}"][role="button"])`);
 
+/** 偽の端末の名前・中身・打ったものが、見えないところも含めて、ページに残っていない。 */
+async function expectNoTerminals(on = page): Promise<void> {
+  const html = String(await on.evaluate("document.documentElement.outerHTML"));
+  assert.doesNotMatch(html, /fake|you typed/);
+}
+
+/** 一覧から端末を選び、1 行打つ。 */
+async function useTerminal(viewport: Viewport, text: string): Promise<void> {
+  await page.locator('[data-address="t1"]').click();
+  if (viewport.hasTouch) await page.locator(".xterm-screen").click();
+  await shown("fake>");
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+  await shown(`you typed: ${text}`);
+}
+
 async function enter(text: string): Promise<void> {
   await page.locator("#code").click();
   await page.keyboard.type(text);
@@ -189,12 +205,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
 
   await step("正しい番号で登録すると一覧が出て、端末に打てる。xterm の色も付く", async () => {
     assert.equal(await register(phone.code()), 204);
-    await page.locator('[data-address="t1"]').click();
-    if (viewport.hasTouch) await page.locator(".xterm-screen").click();
-    await shown("fake>");
-    await page.keyboard.type("hello");
-    await page.keyboard.press("Enter");
-    await shown("you typed: hello");
+    await useTerminal(viewport, "hello");
     const color = await page.$$eval(".xterm-rows span", (nodes: any[]) => {
       const typed = nodes.find((node) => node.textContent.includes("you typed"));
       return typed?.ownerDocument.defaultView.getComputedStyle(typed).color;
@@ -218,13 +229,14 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("fake>");
   });
 
-  await step("Access の期限が切れると、開いたままの端末も切れ、ログインを頼む", async () => {
+  await step("Access の期限が切れると、開いたままの端末も切れ、中身が消えて、ログインを頼む", async () => {
     edge.signedInUntil = Date.now() + 5_000;
     await page.reload();
     await shown("fake>");
-    await shown("ログインし直す必要があります。", page, 30_000);
+    await shown("ログインが必要です。", page, 30_000);
     const late = Date.now() - edge.signedInUntil;
     assert.ok(late >= 0);
+    await expectNoTerminals();
     await until("SSH が切れる", () => box.open, (open) => open === 0);
     await shoot(`${name}-6-signed-out`);
     await button("ログインする").click();
@@ -254,8 +266,9 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("接続中");
   });
 
-  await step("登録を外すと登録の画面に戻り、ほかのタブの接続も切れる", async () => {
+  await step("登録を外すと登録の画面に戻り、ほかのタブの端末もすぐに消える", async () => {
     const other = page;
+    await useTerminal(viewport, "secret");
     page = await open(context, viewport);
     await page.goto(HUB);
     await button("このブラウザの登録を外す").click();
@@ -271,23 +284,28 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await button("外す").click();
     await shown("まだ外せていません。");
     assert.equal((await registrationCookies(context)).length, 1);
+    await expectNoTerminals();
     edge.signedIn = true;
     await page.reload();
+    // xterm は、見えているタブでだけ描く。
+    await other.bringToFront();
+    await other.reload();
+    await shown("fake>", other);
+    await page.bringToFront();
 
     await button("このブラウザの登録を外す").click();
     await button("外す").click();
+    const startedAt = performance.now();
     await shown("このブラウザを登録する");
     assert.deepEqual(await registrationCookies(context), []);
-    const startedAt = performance.now();
+    await shown("このブラウザを登録する", other, 3_000);
+    const elapsed = Math.round(performance.now() - startedAt);
+    for (const tab of [other, page]) await expectNoTerminals(tab);
+    await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
     await other.bringToFront();
     page = other;
-    await shown("このブラウザの登録が切れたか、外されました。", other, 30_000);
-    const elapsed = Math.round(performance.now() - startedAt);
-    await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
     await shoot(`${name}-8-other-tab`);
-    await button("登録する").click();
-    await shown("このブラウザを登録する");
-    return `ほかのタブは ${elapsed} ms で切れた`;
+    return `ほかのタブは ${elapsed} ms で移った`;
   });
 
   await step("Content-Security-Policy は、この画面が使うものを 1 つも止めず、外のホストは止める", async () => {

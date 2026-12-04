@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { App } from "../app.ts";
-import type { Target } from "../pane.ts";
+import type { Machine } from "../machine.ts";
+import type { Pane, Target } from "../pane.ts";
 import { useStore } from "../store.ts";
 import { nameOf, statusOf } from "../terminals.ts";
 import { KeyBar } from "./KeyBar.tsx";
-import { endLabel, PaneNotice, ReopenButton } from "./messages.tsx";
+import { endLabel, PaneNotice } from "./messages.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { TerminalList } from "./TerminalList.tsx";
 
@@ -22,21 +23,24 @@ export function AppView({ app }: { app: App }) {
       return (
         <p class="message">
           ログインが必要です。
-          <ReopenButton label="ログインする" />
+          {state.unregistering && "このブラウザの登録は、まだ外せていません。ログインしてから、もう一度外してください。"}
+          {/* ログインの画面は Hub の手前で出るので、ページを開き直す。 */}
+          <button type="button" onClick={() => location.reload()}>
+            ログインする
+          </button>
         </p>
       );
     case "registrationNeeded":
       return <RegistrationForm app={app} attempt={state.attempt} />;
     case "ready":
-      return <Workspace app={app} machines={state.machines} />;
+      return <Workspace app={app} machines={state.machines} pane={state.pane} />;
   }
 }
 
-type WorkspaceProps = Pick<Parameters<typeof TerminalList>[0], "machines"> & { readonly app: App };
+type WorkspaceProps = { readonly app: App; readonly machines: readonly Machine[]; readonly pane: Pane };
 
 /** 広い画面では一覧と端末が並ぶ。狭い画面では、端末を選ぶまでは一覧、選んだら端末だけが見える。 */
-function Workspace({ app, machines }: WorkspaceProps) {
-  const { pane } = app;
+function Workspace({ app, machines, pane }: WorkspaceProps) {
   const state = useStore(pane.state);
   const target = state.kind === "empty" ? null : state.target;
   const select = (target: Target) => {
@@ -60,7 +64,7 @@ function Workspace({ app, machines }: WorkspaceProps) {
           )}
         </header>
         <div class="stage">
-          <ScreenArea app={app} />
+          <ScreenArea pane={pane} />
           {target ? <PaneNotice state={state} takeSize={() => pane.takeSize()} /> : <p class="choose">端末を選んでください</p>}
         </div>
         <KeyBar key={target && `${target.machine.name}/${target.address}`} pane={pane} />
@@ -87,7 +91,7 @@ function TerminalTitle({ target, ended, onBack }: TitleProps) {
   );
 }
 
-function ScreenArea({ app: { pane } }: { app: App }) {
+function ScreenArea({ pane }: { pane: Pane }) {
   const area = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => (area.current ? pane.mount(area.current) : undefined), [pane]);
   // 選ぶ前の xterm は見えない。Tab で入ると、xterm が Tab を受け取るので出られなくなる。

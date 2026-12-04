@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App, Attempt } from "../app.ts";
-import { ReopenButton } from "./messages.tsx";
 
 /** 1Password の番号で、このブラウザを登録する画面。 */
 export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt }) {
@@ -57,7 +56,7 @@ export function clockAfter(time: number): string {
   return minute.toLocaleString("ja-JP", { ...day, hour: "numeric", minute: "2-digit" });
 }
 
-type Step = "closed" | "asking" | "sending" | "signInNeeded" | "failed";
+type Step = "closed" | "asking" | "sending" | "failed";
 
 /** 共用の PC などで、使い終わったブラウザの登録を外す。押し間違えても外れないように、その場で確かめる。 */
 export function Unregister({ app }: { app: App }) {
@@ -76,24 +75,19 @@ export function Unregister({ app }: { app: App }) {
   }
   const unregister = async () => {
     setStep("sending");
-    const result = await app.unregister();
-    if (result !== "ok") setStep(result);
+    if (!(await app.unregister())) setStep("failed");
   };
   return (
     <div class="notice unregister-ask" role="group" aria-label="登録を外す">
-      <p role="alert" class={step === "signInNeeded" || step === "failed" ? "problem" : ""}>
+      <p role="alert" class={step === "failed" ? "problem" : ""}>
         {ASK[step]}
       </p>
       <button type="button" ref={cancel} disabled={step === "sending"} onClick={() => setStep("closed")}>
         やめる
       </button>
-      {step === "signInNeeded" ? (
-        <ReopenButton label="ログインする" />
-      ) : (
-        <button type="button" disabled={step === "sending"} onClick={() => void unregister()}>
-          外す
-        </button>
-      )}
+      <button type="button" disabled={step === "sending"} onClick={() => void unregister()}>
+        外す
+      </button>
     </div>
   );
 }
@@ -101,6 +95,5 @@ export function Unregister({ app }: { app: App }) {
 const ASK: Record<Exclude<Step, "closed">, string> = {
   asking: "このブラウザの登録を外しますか。また使うときは、1Password の番号が要ります。",
   sending: "外しています。",
-  signInNeeded: "ログインが切れているので、まだ外せていません。ログインしてから、もう一度外してください。",
   failed: "Hub から答えがないので、外せたかどうかわかりません。もう一度外してください。",
 };

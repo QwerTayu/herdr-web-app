@@ -1,5 +1,5 @@
 import { HcConnection, HcError, type Terminal, type TerminalEvent } from "../protocol/index.ts";
-import { CLOSE, fetchMachines, Line } from "./hub.ts";
+import { type Barred, CLOSE, fetchMachines, Line } from "./hub.ts";
 import { type Readable, Store } from "./store.ts";
 import { applyEvent } from "./terminals.ts";
 
@@ -14,8 +14,6 @@ export type MachineState =
 export type StopReason =
   | "hostKeyMismatch"
   | "loginRefused"
-  | "signInNeeded"
-  | "registrationNeeded"
   /** マシンの herdr-core が、この画面の話し方を知らない。 */
   | "unsupportedCore";
 
@@ -41,6 +39,7 @@ export function retryDelay(failures: number): number {
 /** マシン 1 台との接続と、その端末の一覧。切れたら自分でつなぎ直す。ほかのマシンとは関わらない。 */
 export class Machine {
   readonly name: string;
+  readonly #barred: (why: Barred) => void;
   readonly #state = new Store<MachineState>({ kind: "connecting" });
   readonly #terminals = new Store<readonly Terminal[]>([]);
   readonly #listeners = new Set<(event: TerminalEvent) => void>();
@@ -51,8 +50,10 @@ export class Machine {
   #timers: ReturnType<typeof setTimeout>[] = [];
   #failures = 0;
 
-  constructor(name: string) {
+  /** Hub に入れてもらえなくなったら、つなぎ直すのをやめて `barred` を呼ぶ。呼ばれた側が、この Machine を捨てる。 */
+  constructor(name: string, barred: (why: Barred) => void) {
     this.name = name;
+    this.#barred = barred;
     this.#connect();
   }
 
@@ -158,7 +159,7 @@ export class Machine {
     const { kind } = this.#state.get();
     if (reply === null || reply.kind === "ok" || kind === "online" || kind === "stopped") return;
     this.#release();
-    this.#stop(reply.kind);
+    this.#barred(reply);
   }
 
   #stop(reason: StopReason): void {

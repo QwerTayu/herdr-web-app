@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Barred } from "./hub.ts";
 import { Machine } from "./machine.ts";
 import { FakeHub, settle, terminal } from "./test/fake-hub.ts";
 
@@ -7,12 +8,14 @@ const HOUR = 3_600 * SECOND;
 
 let hub: FakeHub;
 let machines: Machine[];
+let barred: Barred[];
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(1);
   hub = new FakeHub();
   machines = [];
+  barred = [];
 });
 
 afterEach(() => {
@@ -23,7 +26,7 @@ afterEach(() => {
 });
 
 function start(name = "box"): Machine {
-  const machine = new Machine(name);
+  const machine = new Machine(name, (why) => barred.push(why));
   machines.push(machine);
   return machine;
 }
@@ -203,12 +206,12 @@ describe("つなぎ直さない失敗", () => {
     ["ログインの画面への転送", { ok: false, status: 0, type: "opaqueredirect" as const }, "signInNeeded"],
     ["登録がないときの 403", { ok: false, status: 403, json: async () => ({ reason: "register" }) }, "registrationNeeded"],
     ["ほかのわけの 403", { ok: false, status: 403, json: async () => ({ reason: "foreignPage" }) }, "signInNeeded"],
-  ])("開く前に断られ、/api/machines が %s なら、つなぎ直さずに、ログインか登録を頼む", async (_, response, reason) => {
+  ])("開く前に断られ、/api/machines が %s なら、そう知らせて、つなぎ直さない", async (_, response, kind) => {
     hub.machines = async () => response;
-    const machine = start();
+    start();
     hub.latest.drop();
     await settle();
-    expect(machine.state.get()).toEqual({ kind: "stopped", reason });
+    expect(barred).toEqual([{ kind }]);
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(hub.sockets).toHaveLength(1);
   });
@@ -223,6 +226,7 @@ describe("つなぎ直さない失敗", () => {
     hub.latest.drop();
     await settle();
     expect(machine.state.get().kind).toBe("waiting");
+    expect(barred).toEqual([]);
     expect(await timeToNextSocket()).toBe(1 * SECOND);
   });
 
