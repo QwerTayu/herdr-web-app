@@ -42,7 +42,9 @@ export async function readSubject(request: Request, { issuer, audience }: GateCo
     // 人ではなく、サービストークンで入ったときは空になる。
     return typeof payload.sub === "string" && payload.sub !== "" ? payload.sub : null;
   } catch (error) {
-    if (BAD_TOKEN.some((type) => error instanceof type)) return null;
-    throw error;
+    if (!BAD_TOKEN.some((type) => error instanceof type)) throw error;
+    // 「unexpected "aud" claim value」のような文で、JWT の中身は入らない。
+    console.warn(`Access の JWT を断った: ${error}`);
+    return null;
   }
 }

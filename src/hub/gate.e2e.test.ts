@@ -190,7 +190,7 @@ describe("通すもの", () => {
   });
 
   test("ほかのアプリの Cookie が混ざっていてもよい", async () => {
-    const cookie = `CF_Authorization=x; ${mine}; theme=dark`;
+    const cookie = `CF_Authorization=not-read; ${mine}; theme=dark`;
     expect((await send("/api/machines", { cookie })).status).toBe(200);
   });
 
@@ -368,7 +368,9 @@ describe("登録", () => {
   });
 
   test("間違った番号なら、登録しない", async () => {
+    const before = await sql("SELECT * FROM registrations");
     expect(await register(phone.wrongCode())).toMatchObject({ status: 403, body: { reason: "wrongCode" }, set: null });
+    expect(await sql("SELECT * FROM registrations")).toEqual(before);
   });
 
   test.each([{}, { code: 123456 }, { code: "12345" }, { code: "1234567" }, { code: "１２３４５６" }, "not json", "null"])(
@@ -513,9 +515,10 @@ describe("設定が足りないか間違っていれば、登録したブラウ�
   });
 });
 
-test("ここまでの Hub のログに、JWT・Cookie・番号・種がない", () => {
+test("Hub のログには、断ったわけがあり、JWT・Cookie・番号・種がない", () => {
   const log = main.hub.getLogs().map(({ level, message }) => `${level}: ${message}`).join("\n");
   expect(log).toContain("登録を断った: locked");
+  expect(log).toContain('Access の JWT を断った: JWTClaimValidationFailed: unexpected "aud" claim value');
   expect(log).not.toMatch(/uncaught|unhandled/i);
   expect(secrets.size).toBeGreaterThan(20);
   for (const secret of secrets) expect(log).not.toContain(secret);
