@@ -336,6 +336,8 @@ describe("SSH の方式", () => {
     ["ciphers stoc", "aes128-gcm@openssh.com,aes256-gcm@openssh.com"],
     ["MACs ctos", "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com"],
     ["MACs stoc", "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com"],
+    ["compression ctos", "none"],
+    ["compression stoc", "none"],
   ])("%s に %s だけを差し出す", async (kind, algorithms) => {
     expect(await offered(kind)).toBe(algorithms);
   });

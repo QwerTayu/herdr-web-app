@@ -106,6 +106,8 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
         cipher: ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com"],
         // GCM では使わない。書かなければ、ssh2 は SHA-1 のものも差し出す。
         hmac: ["hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com"],
+        // ssh2 は、縮めて届いたデータを広げる大きさに上限を置かない。
+        compress: ["none"],
       },
       readyTimeout: 0,
       keepaliveInterval: KEEPALIVE_MS,
