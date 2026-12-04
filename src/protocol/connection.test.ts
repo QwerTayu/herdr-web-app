@@ -106,11 +106,11 @@ const reply = (request: Request, result: unknown) => rpc({ jsonrpc: "2.0", id: r
 const data = (channel: number, value: string) => encodeFrame({ channel, kind: "data", data: text(value) });
 const EXITED = { reason: "exited", exitCode: 0, signal: null };
 
-async function openConnection() {
+async function openConnection(hello: object = HELLO) {
   const core = new FakeCore();
   const opening = HcConnection.open(core.transport);
   const request = core.takeHello();
-  core.deliver(line({ jsonrpc: "2.0", id: request.id, result: HELLO }));
+  core.deliver(line({ jsonrpc: "2.0", id: request.id, result: hello }));
   return { core, connection: await opening };
 }
 
@@ -152,7 +152,7 @@ describe("HcConnection.open", () => {
     const request = core.takeHello();
     expect(request).toMatchObject({ jsonrpc: "2.0", method: "hello", params: { generation: 1, framed: true } });
     core.deliver(line({ jsonrpc: "2.0", id: request.id, result: HELLO }));
-    expect((await opening).hello).toEqual({ version: "0.1.23", core: { name: "box" } });
+    expect((await opening).hello).toEqual({ version: "0.1.23", core: { name: "box" }, features: [] });
   });
 
   test("hello の返事とフレームが 1 つのかたまりで届いても、どこで割れて届いても、フレームを失わない", async () => {
@@ -353,6 +353,19 @@ describe("attach", () => {
       { channel: 1, kind: "focus", focused: true },
       { channel: 1, kind: "credit", bytes: 4096 },
     ]);
+  });
+
+  test.each([
+    ["core と途中の両方が対応していれば、人の操作と分けて送る", ["automatic_input"], true, "automaticInput"],
+    ["hello が対応を伝えていなければ、DATA で送る", [], true, "data"],
+    ["attach の返事が対応を認めなければ、DATA で送る", ["automatic_input"], false, "data"],
+    ["attach の返事に項目がなければ、DATA で送る", ["automatic_input"], undefined, "data"],
+  ])("端末エミュレーターの応答は、%s", async (_, features, confirmed, kind) => {
+    const { core, connection } = await openConnection({ ...HELLO, features });
+    const attaching = connection.attach({ terminal: "t7", cols: 80, rows: 24 });
+    core.deliver(reply(core.takeRequest(), { channel: 1, terminal: T7, automatic_input: confirmed }));
+    (await attaching).reply(text("\x1b[?1;2c"));
+    expect(core.takeFrames()).toEqual([{ channel: 1, kind, data: text("\x1b[?1;2c") }]);
   });
 
   test("CREDIT は、書き終えたと伝えられるまで送らない", async () => {

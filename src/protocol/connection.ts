@@ -134,7 +134,9 @@ export class HcConnection {
       const reply = readRecord(result, "terminal.attach");
       const channel = readInteger(reply.channel, "terminal.attach.channel");
       const terminal = readTerminal(reply.terminal, "terminal.attach.terminal");
-      const stream = new AttachChannel(channel, terminal, this.#send, this.#crash);
+      // core と、その先のマシンまでの途中が、どちらも対応しているときだけ使える。
+      const automaticInput = this.hello.features.includes("automatic_input") && reply.automatic_input === true;
+      const stream = new AttachChannel(channel, terminal, automaticInput, this.#send, this.#crash);
       this.#open(channel, stream);
       return stream;
     });

@@ -22,8 +22,10 @@ export interface AttachStream {
   onData(listener: (data: Uint8Array) => void): void;
   /** 受け手は 1 つ。届いたデータを `onData` がすべて受け取ったあとに、1 度だけ呼ばれる。 */
   onClose(listener: (end: ChannelEnd) => void): void;
-  /** 人が打ったものを送る。 */
+  /** 人が打ったものを送る。この端末を最後に操作した側になり、端末の大きさがこちらに合う。 */
   write(data: Uint8Array): void;
+  /** 端末エミュレーターがプログラムの問い合わせに自分で返した応答を送る。人の操作には数えられない。 */
+  reply(data: Uint8Array): void;
   resize(cols: number, rows: number): void;
   focus(focused: boolean): void;
   /** 画面に書き終えたバイト数を伝える。伝えないと 256 KiB で止まる。 */
@@ -41,6 +43,7 @@ type Phase =
 export class AttachChannel implements AttachStream, Channel {
   readonly terminal: Terminal;
   readonly #channel: number;
+  readonly #automaticInput: boolean;
   readonly #send: (frame: Frame) => void;
   readonly #crash: (thrown: unknown) => void;
   #phase: Phase = { kind: "open" };
@@ -53,11 +56,13 @@ export class AttachChannel implements AttachStream, Channel {
   constructor(
     channel: number,
     terminal: Terminal,
+    automaticInput: boolean,
     send: (frame: Frame) => void,
     crash: (thrown: unknown) => void,
   ) {
     this.#channel = channel;
     this.terminal = terminal;
+    this.#automaticInput = automaticInput;
     this.#send = send;
     this.#crash = crash;
   }
@@ -74,6 +79,12 @@ export class AttachChannel implements AttachStream, Channel {
 
   write(data: Uint8Array): void {
     this.#sendIfOpen({ channel: this.#channel, kind: "data", data });
+  }
+
+  reply(data: Uint8Array): void {
+    // 対応していない core は知らない kind を捨てるので、応答が消えないように DATA で送る。
+    const kind = this.#automaticInput ? "automaticInput" : "data";
+    this.#sendIfOpen({ channel: this.#channel, kind, data });
   }
 
   resize(cols: number, rows: number): void {

@@ -6,6 +6,8 @@ export type Hello = {
   /** herdr-core の版。 */
   readonly version: string;
   readonly core: { readonly name: string };
+  /** 追加の機能の名前。 */
+  readonly features: readonly string[];
 };
 
 export type Terminal = {
@@ -31,6 +33,7 @@ export const readHello: Reader<Hello> = (value, path) => {
   return {
     version: readString(hello.version, `${path}.version`),
     core: { name: readString(readRecord(hello.core, `${path}.core`).name, `${path}.core.name`) },
+    features: orNull(listOf(readString))(hello.features, `${path}.features`) ?? [],
   };
 };
 
