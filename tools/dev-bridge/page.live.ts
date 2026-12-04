@@ -1,0 +1,394 @@
+// 公開するものと同じ画面を headless の Chrome で開き、手元の herdr-core の使い捨ての端末で操作する確かめ。
+// `npm run test:browser` で動かす。仕事で使っている端末には触れない（test-terminal.ts の見張り）。
+// 画面の写しには、ほかの端末の題が写る。引数に渡したフォルダにだけ置き、git に入れない。
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import puppeteer, { type Page, type Viewport } from "puppeteer-core";
+import { builtPage, startBridge } from "./bridge.ts";
+import { asleep, type Connect, coreIsRunning } from "./machines.ts";
+import { guarded, TestTerminal } from "./test-terminal.ts";
+
+const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const DEVICES: Readonly<Record<string, Viewport>> = {
+  iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+  ipad: { width: 820, height: 1180, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  desktop: { width: 1280, height: 800 },
+};
+
+if (!coreIsRunning()) throw new Error("herdr-core が動いていない。動かしてから、もう一度試す。");
+
+const [shots, only] = process.argv.slice(2);
+if (shots) mkdirSync(shots, { recursive: true });
+const cwd = mkdtempSync(join(tmpdir(), "herdr-web-test-"));
+// 横 200 文字を超える色付きの行を 9000 行。256 KiB の CREDIT を何度も使い切る。
+writeFileSync(
+  join(cwd, "big.sh"),
+  `perl -e 'for $i (1..9000) { printf "\\033[38;5;%dm%s\\033[0m\\n", $i % 256, "x" x 220 } print "BIG-" . "END\\n"'\n`,
+);
+
+const violations: string[] = [];
+/** core から画面に届いたバイト数。 */
+let received = 0;
+const local: Connect = (receive, closed) => {
+  const connect = guarded(terminal.address, (what) => violations.push(what));
+  return connect((bytes) => {
+    received += bytes.length;
+    receive(bytes);
+  }, closed);
+};
+const bridge = await startBridge(0, { local, asleep }, builtPage);
+const { origin } = new URL(bridge.url);
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+const terminal = new TestTerminal(cwd);
+/** 誰も見ていないときの大きさ。 */
+const unseen = terminal.size();
+console.log(`使い捨ての端末 ${terminal.address}`);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.once(signal, () => {
+    terminal.remove();
+    process.exit(1);
+  });
+}
+
+/**
+ * headless の Chrome にはソフトキーボードがない。iPhone の Safari がキーボードを出したときの
+ * `visualViewport`（低くなり、上にずれる）を、`showKeyboard(高さ, ずれ)` で伝える。
+ */
+const FAKE_KEYBOARD = `(() => {
+  const real = window.visualViewport;
+  const shown = { height: null, offsetTop: 0 };
+  const fake = Object.assign(new EventTarget(), { scale: 1 });
+  Object.defineProperty(fake, "height", { get: () => shown.height ?? real.height });
+  Object.defineProperty(fake, "offsetTop", { get: () => shown.offsetTop });
+  real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
+  Object.defineProperty(window, "visualViewport", { value: fake });
+  window.showKeyboard = (height, offsetTop) => {
+    Object.assign(shown, { height, offsetTop });
+    fake.dispatchEvent(new Event("resize"));
+  };
+})()`;
+
+const ROW = `.machine[data-machine="local"] [data-address="${terminal.address}"]`;
+let page: Page;
+
+async function screenText(): Promise<string> {
+  return page.$eval(".xterm-rows", (rows) =>
+    Array.from((rows as unknown as { children: Iterable<{ textContent: string }> }).children, (row) => row.textContent.trimEnd()).join("\n"),
+  );
+}
+
+async function until<T>(what: string, read: () => Promise<T> | T, done: (value: T) => boolean, limit = 10_000): Promise<T> {
+  const deadline = Date.now() + limit;
+  for (;;) {
+    const value = await read();
+    if (done(value)) return value;
+    if (Date.now() > deadline) throw new Error(`${what} にならない。最後の値:\n${JSON.stringify(value, null, 1)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+const untilShown = (text: string | RegExp, limit?: number) =>
+  until(String(text), screenText, (shown) => (typeof text === "string" ? shown.includes(text) : text.test(shown)), limit);
+
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+const button = (label: string) => page.locator(`.keys ::-p-aria([name="${label}"][role="button"])`);
+
+async function run(command: string): Promise<void> {
+  await page.keyboard.type(command);
+  await page.keyboard.press("Enter");
+}
+
+/** xterm は、決めた文字を setTimeout のあとに送る。人の打つ速さより詰めて次のキーを送ると、決めた文字が欠ける。 */
+const typingPause = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+async function shoot(name: string): Promise<void> {
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) as `${string}.png` });
+}
+
+async function step(name: string, check: () => Promise<string | void>): Promise<void> {
+  const startedAt = performance.now();
+  const note = await check();
+  console.log(`ok ${name}（${Math.round(performance.now() - startedAt)} ms）${note ? `: ${note}` : ""}`);
+}
+
+async function testDevice(name: string, viewport: Viewport): Promise<void> {
+  console.log(`\n# ${name} ${viewport.width}x${viewport.height}`);
+  const context = await browser.createBrowserContext();
+  page = await context.newPage();
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  await page.setViewport(viewport);
+  const touch = viewport.hasTouch === true;
+  if (touch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
+
+  /** headless の Chrome のクリップボードは、Mac のものとは別。 */
+  const copy = async (text: string) => {
+    await context.overridePermissions(origin, ["clipboard-read", "clipboard-sanitized-write"]);
+    await page.evaluate((text) => (globalThis as any).navigator.clipboard.writeText(text), text);
+  };
+
+  await step("一覧が出て、届かないマシンがあっても、もう 1 台は使える", async () => {
+    await page.goto(bridge.url);
+    await page.waitForSelector(ROW);
+    await until("asleep が切れていると出る", () => page.$eval('[data-machine="asleep"]', (node) => node.textContent ?? ""), (text) => text.includes("届きません"));
+    assert.equal(await page.$eval('[data-machine="local"] summary', (node) => node.textContent), "local接続中");
+    await shoot(`${name}-1-list`);
+  });
+
+  await step("選ぶまでは、端末につながない", async () => {
+    assert.deepEqual(terminal.size(), unseen);
+  });
+
+  await step("選ぶと画面が写り、端末の大きさが画面に合う", async () => {
+    await page.locator(ROW).click();
+    const size = await until("大きさが変わる", () => terminal.size(), ({ cols }) => cols !== unseen.cols);
+    await untilShown("test>");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(terminal.size(), size, "開いたあとで、もう 1 度大きさが変わった");
+    if (touch) await page.locator(".xterm-screen").click();
+    return `${size.cols}x${size.rows}`;
+  });
+
+  await step("打った文字が 1 度だけ届く", async () => {
+    await run("echo typed-$((40+2))");
+    const shown = await untilShown("typed-42");
+    assert.equal(count(shown, "echo typed-$((40+2))"), 1);
+    assert.equal(count(shown, "typed-42"), 1);
+  });
+
+  await step("IME で決めた日本語が 1 度だけ届く", async () => {
+    const cdp = await page.createCDPSession();
+    await page.keyboard.type("echo ime-");
+    for (const text of ["あ", "あい", "あいう"]) {
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", windowsVirtualKeyCode: 229 });
+      await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    }
+    await typingPause();
+    await cdp.send("Input.insertText", { text: "あいう" });
+    await typingPause();
+    await run("-ok");
+    const shown = await untilShown(/^ime-あいう-ok$/m);
+    assert.equal(count(shown, "あいう"), 2, shown);
+  });
+
+  await step("core は絵文字を 2 桁に数える（screen.test.ts が xterm も 2 桁にしている）", async () => {
+    await run("printf '\\r✅\\033[6n'; read -rs -d R place; echo \" column-${place##*;}\"");
+    await untilShown("column-3");
+  });
+
+  await step("sleep 100 を Ctrl+C で止める", async () => {
+    // 始まる前に送った Ctrl+C は sleep に届かないので、始まったのを見てから押す。
+    await run("sh -c 'echo sleeping-$((5+5)); exec sleep 100'");
+    await untilShown(/^sleeping-10$/m);
+    if (touch) {
+      await button("Ctrl+C").click();
+    } else {
+      await page.keyboard.down("Control");
+      await page.keyboard.press("c");
+      await page.keyboard.up("Control");
+    }
+    await untilShown("^C");
+    await run("echo after-sleep-$((1+1))");
+    await untilShown("after-sleep-2");
+  });
+
+  await step("矢印で前のコマンドを呼び戻す", async () => {
+    await run("echo recalled-$RANDOM");
+    const first = await untilShown(/^recalled-\d+$/m);
+    const before = [...first.matchAll(/^recalled-\d+$/gm)].length;
+    if (touch) await button("上").click();
+    else await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await until("もう 1 度動く", screenText, (shown) => [...shown.matchAll(/^recalled-\d+$/gm)].length === before + 1);
+  });
+
+  if (!touch) {
+    await step("ブラウザの貼り付けで、改行の入った文字を、動かさずに入れる", async () => {
+      await copy("echo pasted-$((1+0))\necho pasted-$((1+1))");
+      await page.keyboard.down("Meta");
+      await page.keyboard.press("v", { commands: ["Paste"] });
+      await page.keyboard.up("Meta");
+      const shown = await untilShown("echo pasted-$((1+1))");
+      assert.ok(!shown.includes("pasted-1\n"), "Enter の前に動いた");
+      await page.keyboard.press("Enter");
+      await untilShown(/^pasted-1\npasted-2$/m);
+    });
+  }
+
+  if (touch) {
+    await step("Ctrl を押してから打った 1 文字に、Ctrl が付く", async () => {
+      await page.keyboard.type("to-be-erased");
+      await untilShown("to-be-erased");
+      await button("Ctrl").click();
+      assert.equal(await page.$eval(".keys [aria-pressed]", (node) => node.getAttribute("aria-pressed")), "true");
+      await page.keyboard.type("u");
+      await until("行が消える", screenText, (shown) => !shown.includes("to-be-erased"));
+      assert.equal(await page.$eval(".keys [aria-pressed]", (node) => node.getAttribute("aria-pressed")), "false");
+      await page.keyboard.type("u");
+      await untilShown(/test> u$/m);
+      await page.keyboard.press("Backspace");
+    });
+
+    await step("帯のボタンを押しても、端末からフォーカスが移らない", async () => {
+      await button("Esc").click();
+      assert.equal(await page.evaluate("document.activeElement.className"), "xterm-helper-textarea");
+      const heights = await page.$$eval(".keys button", (nodes) => nodes.map((node) => node.getBoundingClientRect().height));
+      assert.ok(heights.every((height) => height >= 44), String(heights));
+      await run("");
+    });
+
+    await step("「貼り付け」で、改行の入った文字を、動かさずに入れる", async () => {
+      await copy("echo pasted-$((1+0))\necho pasted-$((1+1))");
+      await button("貼り付け").click();
+      const shown = await untilShown("echo pasted-$((1+1))");
+      assert.ok(!shown.includes("pasted-1\n"), "Enter の前に動いた");
+      await page.keyboard.press("Enter");
+      await untilShown(/^pasted-1\npasted-2$/m);
+    });
+
+    await step("クリップボードを読めなければ、貼り付ける欄を出す", async () => {
+      await context.clearPermissionOverrides();
+      const cdp = await page.createCDPSession();
+      const browserContextId = context.id ?? "";
+      await cdp.send("Browser.setPermission", {
+        origin,
+        permission: { name: "clipboard-read" },
+        setting: "denied",
+        browserContextId,
+      });
+      await button("貼り付け").click();
+      await page.waitForSelector(".paste-field textarea");
+      await shoot(`${name}-4-paste-field`);
+      await page.keyboard.type("echo from-field-$((2+1))");
+      await page.locator(".paste-field button[type=submit]").click();
+      await untilShown("echo from-field");
+      await page.keyboard.press("Enter");
+      await untilShown("from-field-3");
+    });
+  }
+
+  await step("切れたら、操作しなくても同じ端末に戻る。遡れる行は二重にならない", async () => {
+    await run("clear; printf '\\033[3J'; seq -f 'line-%g.' 1 300; echo before-drop");
+    await untilShown(/^before-drop$/m);
+    bridge.dropAll();
+    await until("切れたと出る", () => page.$$eval(".stage .notice", (nodes) => nodes.map((node) => node.textContent ?? "").join()), (text) => text !== "");
+    assert.match(await screenText(), /^before-drop$/m, "切れている間、前の画面が消えた");
+    await shoot(`${name}-3-reconnecting`);
+    const startedAt = performance.now();
+    await until("知らせが消える", () => page.$$(".stage .notice").then((nodes) => nodes.length), (length) => length === 0);
+    const elapsed = Math.round(performance.now() - startedAt);
+    await run("echo after-drop");
+    await untilShown(/^after-drop$/m);
+    const all = await allText();
+    assert.equal(count(all, "line-1.\n"), 1, "遡れる行の数");
+    assert.equal(count(all, "line-300.\n"), 1, "画面の行の数");
+    assert.equal(count(all, "\nbefore-drop\n"), 1);
+    return `${elapsed} ms で戻った`;
+  });
+
+  await step("1 MiB を超える横長の書き直しが、止まらない", async () => {
+    const before = received;
+    await run("sh big.sh");
+    await untilShown(/^BIG-END$/m, 60_000);
+    const bytes = received - before;
+    await run("echo still-$((3+1))");
+    await untilShown("still-4");
+    assert.ok(bytes > 1024 * 1024, `${bytes} バイトしか届いていない`);
+    return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+  });
+
+  if (touch) {
+    await step("指でなぞって遡る", async () => {
+      await run("clear; seq 1 300");
+      await untilShown(/^300$/m);
+      const box = await page.$eval(".xterm-screen", (node) => node.getBoundingClientRect().toJSON());
+      const x = box.x + box.width / 2;
+      await page.touchscreen.touchStart(x, box.y + 100);
+      for (let y = 120; y <= 400; y += 20) await page.touchscreen.touchMove(x, box.y + y);
+      await page.touchscreen.touchEnd();
+      await until("300 が画面の外に出る", screenText, (shown) => !/^300$/m.test(shown) && /^2\d\d$/m.test(shown));
+      await page.keyboard.press("Enter");
+      await untilShown(/^300$/m);
+    });
+  }
+
+  if (touch) {
+    await step("ソフトキーボードが出ると、帯がその上に付き、端末が低くなる。閉じると戻る", async () => {
+      const before = terminal.size();
+      await page.evaluate("showKeyboard(500, 60)");
+      const during = await until("低くなる", () => terminal.size(), ({ rows }) => rows < before.rows);
+      const bar = await page.$eval(".keys", (node) => node.getBoundingClientRect().toJSON());
+      assert.equal(bar.bottom, 560, "帯の下端が、見えている範囲の下端にない");
+      await shoot(`${name}-6-keyboard`);
+      await page.evaluate("showKeyboard(null, 0)");
+      await until("元に戻る", () => terminal.size(), ({ rows }) => rows === before.rows);
+      return `${before.rows} 行 → ${during.rows} 行`;
+    });
+  }
+
+  await step("画面の向きを変えると、端末の大きさが付いてくる", async () => {
+    const before = terminal.size();
+    await page.setViewport({ ...viewport, width: viewport.height, height: viewport.width });
+    const after = await until("大きさが変わる", () => terminal.size(), ({ rows }) => rows !== before.rows);
+    await page.setViewport(viewport);
+    await until("元に戻る", () => terminal.size(), ({ cols, rows }) => cols === before.cols && rows === before.rows);
+    return `${before.cols}x${before.rows} → ${after.cols}x${after.rows}`;
+  });
+
+  await step("再読み込みしても、同じ端末に戻る", async () => {
+    await run("clear; echo before-reload");
+    await untilShown(/^before-reload$/m);
+    await shoot(`${name}-2-terminal`);
+    await page.reload();
+    await untilShown(/^before-reload$/m);
+  });
+
+  await step("「戻る」で一覧に戻り、端末から離れる", async () => {
+    await page.goBack();
+    await until("どの行も選ばれていない", () => page.$$('.row[aria-current="true"]').then((rows) => rows.length), (length) => length === 0);
+    assert.equal(await page.$eval(ROW, (row) => row.getBoundingClientRect().height > 0), true);
+    await until("誰も見ていない大きさに戻る", () => terminal.size(), ({ cols }) => cols === unseen.cols);
+    await shoot(`${name}-5-back`);
+  });
+
+  // 届かないマシンを 4003 で閉じるので、Chrome は WebSocket のエラーを出さない。
+  assert.deepEqual(problems, []);
+  await context.close();
+}
+
+/** 遡れる行も含めた全部。人がするのと同じく、すべて選んでコピーする。 */
+async function allText(): Promise<string> {
+  const copied = page.evaluate(
+    'new Promise((resolve) => addEventListener("copy", (event) => resolve(event.clipboardData.getData("text/plain")), { once: true }))',
+  ) as Promise<string>;
+  await page.keyboard.down("Meta");
+  await page.keyboard.press("a");
+  await page.keyboard.up("Meta");
+  await page.evaluate('document.execCommand("copy")');
+  const text = await copied;
+  await page.evaluate("getSelection().removeAllRanges()");
+  return text.replace(/[ \t]+$/gm, "");
+}
+
+try {
+  for (const [name, viewport] of Object.entries(DEVICES)) {
+    if (!only || only === name) await testDevice(name, viewport);
+  }
+  assert.deepEqual(violations, []);
+} catch (error) {
+  console.error(error);
+  if (page! && !page.isClosed()) {
+    console.error(`画面:\n${await screenText().catch(String)}`);
+    await shoot("failed");
+  }
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  await bridge.close();
+  terminal.remove();
+  console.log(`\n${terminal.address} を終わらせ、一覧から消えたことを確かめた。見張りが止めた呼び出し: ${violations.length}`);
+}
