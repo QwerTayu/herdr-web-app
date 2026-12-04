@@ -3,6 +3,7 @@ import {
   type ChannelEnd,
   type CloseReason,
   DisconnectedError,
+  type HcConnection,
   HcError,
   type TerminalEvent,
 } from "../protocol/index.ts";
@@ -36,6 +37,7 @@ export type PaneState =
   | { readonly kind: "closed" };
 
 type Link = {
+  readonly connection: HcConnection;
   readonly stream: AttachStream;
   /** core に伝えた、この画面に入る大きさ。 */
   told: Size;
@@ -45,6 +47,8 @@ type Link = {
   acted: boolean;
   /** この画面にフォーカスがあると、core に伝えてある。 */
   toldFocus: boolean;
+  /** 接続が切れたか、core が中継をやめたか、プログラムが終わった。こちらから離れただけなら false。 */
+  cut: boolean;
 };
 
 /** 見ている間、`Panes` から借りるもの。 */
@@ -208,8 +212,11 @@ export class Pane {
   /** 入力欄に書いた文を貼り付ける。送れなければ、残して false を返す。 */
   sendDraft(): boolean {
     // 終わりの改行は送らない。貼り付けの印を頼まないシェルでは、書きかけの文が動く。
-    if (!this.paste(this.draft.replace(/\n\s*$/, ""))) return false;
-    this.draft = "";
+    const text = this.draft.replace(/\n\s*$/, "");
+    if (!this.paste(text)) return false;
+    const link = this.#link;
+    if (text !== "" && link) void this.drafts.sent(this.key, text, arrival(link));
+    else this.draft = "";
     return true;
   }
 
@@ -295,7 +302,7 @@ export class Pane {
       .then(
         (stream) => {
           this.#attaching = false;
-          this.#attached(stream, size, resumed);
+          this.#attached(machine.connection, stream, size, resumed);
         },
         (error: Error) => {
           this.#attaching = false;
@@ -304,7 +311,7 @@ export class Pane {
       );
   }
 
-  #attached(stream: AttachStream, told: Size, resumed: boolean): void {
+  #attached(connection: HcConnection, stream: AttachStream, told: Size, resumed: boolean): void {
     const before = this.#link;
     if (this.#state.get().kind === "closed" || before?.acted) {
       stream.close();
@@ -312,7 +319,8 @@ export class Pane {
       if (before) this.#settleSize(before);
       return;
     }
-    const link: Link = { stream, told, actual: this.#announced ?? stream.terminal, acted: !resumed, toldFocus: false };
+    const actual = this.#announced ?? stream.terminal;
+    const link: Link = { connection, stream, told, actual, acted: !resumed, toldFocus: false, cut: false };
     this.#link = link;
     this.#refusals = 0;
     this.#screen.show(stream);
@@ -326,7 +334,9 @@ export class Pane {
     this.#settleSize(link);
     // 返事と同じかたまりで終わりも届いていると、渡したその場で呼ばれるので、最後に渡す。
     stream.onClose((end) => {
-      if (link === this.#link) this.#closed(end);
+      if (link !== this.#link) return;
+      link.cut = true;
+      this.#closed(end);
     });
   }
 
@@ -398,6 +408,20 @@ export class Pane {
 /** 断られたわけが、端末が終わっていること。選び直しても開けない。 */
 export function isOver(error: Error): boolean {
   return error instanceof HcError && (error.kind === "not_found" || error.kind === "finished");
+}
+
+/**
+ * 今までに書いたものが、core に届いたか。切れた回線に書いても、すぐにはわからない。
+ * core は届いた順に読むので、あとに送った呼び出しに答えが来れば、届いている。
+ */
+async function arrival(link: Link): Promise<boolean> {
+  try {
+    await link.connection.call("server.status");
+  } catch {
+    return false;
+  }
+  // core が先に中継をやめていれば、届いても捨てられている。
+  return !link.cut;
 }
 
 function sizeIn(event: TerminalEvent, address: string): Size | null {

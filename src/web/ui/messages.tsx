@@ -3,6 +3,7 @@ import type { CloseReason } from "../../protocol/index.ts";
 import type { Machine, MachineState, StopReason } from "../machine.ts";
 import { isOver, type Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
+import { keepFocus } from "./focus.ts";
 
 const STOPPED: Record<StopReason, string> = {
   hostKeyMismatch: "ホスト鍵が登録した値と違うので、つなぐのをやめました。",
@@ -99,6 +100,32 @@ export function PaneNotice({ pane, isActive }: { pane: Pane; isActive: boolean }
     case "refused":
       return <p class="notice problem">{refusal(state.error)}</p>;
   }
+}
+
+/** 入力欄からこの端末に入れた文が、届いたかどうかわからないとき。戻せなかった文は、ここに出す。 */
+export function DraftNotice({ pane: { key, drafts } }: { pane: Pane }) {
+  const uncertain = useStore(drafts.uncertain).get(key);
+  return (
+    <div class="sending" role="status" onMouseDown={keepFocus}>
+      {uncertain && (
+        <div class="notice">
+          <div class="text">
+            <p>
+              {uncertain.returned
+                ? "入れた文が、届いたかどうかわかりません。入力欄に戻したので、端末になければ、もう一度入れてください。"
+                : "次の文が、届いたかどうかわかりません。端末になければ、もう一度書いてください。"}
+            </p>
+            {!uncertain.returned && <p class="lost">{uncertain.text}</p>}
+          </div>
+          <div class="actions">
+            <button type="button" onClick={() => drafts.dismiss(key)}>
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** 開いている途中。マシンとつながっていなければ、そのわけとできることを出す。 */

@@ -11,8 +11,10 @@ import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { WriteField } from "./WriteField.tsx";
 
-/** 「貼り付け」で何もできなかったことを、これだけ見せる。 */
+/** 「貼り付け」で何もできなかったわけを、これだけ見せる。 */
 const HINT_MS = 8_000;
+const NOTHING_TO_PASTE = "クリップボードに文字がありません。画像は、右の「ファイル」から送ってください。";
+const NOT_PASTED = "接続が切れたので、貼り付けていません。もう一度押してください。";
 
 /** ソフトキーボードにないキーと、入力欄と、ファイルを選ぶところ。 */
 export function KeyBar({ pane }: { pane: Pane | null }) {
@@ -37,7 +39,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
   const typing = useTyping();
   const [arrows, setArrows] = useState(false);
   const [page, setPage] = useState(0);
-  const [nothingToPaste, setNothingToPaste] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
   const pages = useRef<HTMLDivElement>(null);
   const write = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -95,17 +97,17 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     return () => document.removeEventListener("click", touched);
   }, [writing]);
 
-  // 次にどこかを触るまで見せる。
+  // 次にどこかを触るか、打つまで見せる。
   useEffect(() => {
-    if (!nothingToPaste) return;
-    const clear = () => setNothingToPaste(false);
+    if (!hint) return;
+    const clear = () => setHint(null);
     const timer = setTimeout(clear, HINT_MS);
-    document.addEventListener("pointerdown", clear, { capture: true });
+    for (const event of ["pointerdown", "input"]) document.addEventListener(event, clear, { capture: true });
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("pointerdown", clear, { capture: true });
+      for (const event of ["pointerdown", "input"]) document.removeEventListener(event, clear, { capture: true });
     };
-  }, [nothingToPaste]);
+  }, [hint]);
 
   /** 押したその場でクリップボードを読み、文字なら `use` に渡す。画像なら、この端末に送る。 */
   const paste = (use: (text: string) => unknown) => {
@@ -114,13 +116,21 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
         if (clip.kind === "image") return pane.files.send([{ file: clip.file, isFolder: false }]);
         // 確認を待つ間に別の端末に移っていたら、やめる。
         if (!pane.isActive) return;
-        if (clip.kind === "neither") setNothingToPaste(true);
+        if (clip.kind === "neither") setHint(NOTHING_TO_PASTE);
         else use(clip.text);
       },
       // 読ませてもらえなければ、入力欄に貼り付けてもらう。
       () => pane.isActive && openField(),
     );
   };
+
+  const pasteToTerminal = () => paste((text) => pane.paste(text) || setHint(NOT_PASTED));
+
+  const notice = (
+    <div class="hint" role="status">
+      {hint && <p>{hint}</p>}
+    </div>
+  );
 
   return (
     <>
@@ -133,7 +143,9 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
           send={send}
           paste={() => paste(insert)}
           leave={closeField}
-        />
+        >
+          {writing && notice}
+        </WriteField>
       </div>
       <div
         class="keys"
@@ -158,7 +170,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
               <Key label="矢印" face={<Icon name="arrows" />} aria-expanded={arrows} press={() => setArrows(!arrows)} />
             </div>
             <div class="page">
-              <Key label="貼り付け" face="貼付" disabled={offline} press={() => paste((text) => pane.paste(text))} />
+              <Key label="貼り付け" face="貼付" disabled={offline} press={pasteToTerminal} />
               <Key
                 label="入力欄"
                 face={<Icon name="write" />}
@@ -179,9 +191,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
           </div>
           {arrows && <ArrowPad keys={keys} disabled={offline} close={() => setArrows(false)} />}
         </div>
-        <div class="hint" role="status">
-          {nothingToPaste && <p>クリップボードに文字がありません。画像は、右の「ファイル」から送ってください。</p>}
-        </div>
+        {!writing && notice}
         <div class="fixed">
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
           <Key

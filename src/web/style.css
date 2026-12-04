@@ -665,11 +665,11 @@ small {
   color: var(--error);
 }
 
-/* 端末の大きさが変わらないように、画面に重ねて出す。 */
+/* 端末の大きさが変わらないように、画面に重ねて出す。上に伸びた入力欄（.write）よりも手前に置き、ボタンをいつも押せるようにする。 */
 .notices {
   position: absolute;
   inset: 0 0 auto;
-  z-index: 10;
+  z-index: 16;
   max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -690,6 +690,11 @@ small {
 .sending p {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.sending .lost {
+  margin-top: 4px;
+  white-space: pre-wrap;
 }
 
 .sending .notice:has(.text) {
@@ -935,6 +940,11 @@ small {
   pointer-events: none;
 }
 
+/* 入力欄を出していれば、書きかけの文に重ならないように、その上に出す。 */
+.card .hint {
+  inset: auto 2px calc(100% + 8px);
+}
+
 .hint p {
   padding: 8px 12px;
   border: 1px solid var(--input);
@@ -1170,6 +1180,10 @@ small {
 
   .card textarea {
     max-height: 44px;
+  }
+
+  .card .hint {
+    bottom: 2px;
   }
 
   .pad {

@@ -352,6 +352,42 @@ describe("アプリで並びが変わったら", () => {
   });
 });
 
+describe("入力欄の文を入れた直後に、タブを替えて戻ると", () => {
+  /** 見えている端末の、欄の文と、届いたかどうかわからないと出ているか。 */
+  const drafts = () => [...workspace.panes.shown.values()].map(({ target, key, draft, drafts }) => [target.address, draft, drafts.uncertain.get().has(key)]);
+
+  beforeEach(async () => {
+    openTab("dev");
+    await mount();
+  });
+
+  function sendThenLeave(): void {
+    const { active } = workspace.panes;
+    if (!active) throw new Error("打つ先がない");
+    active.draft = "long text";
+    expect(active.sendDraft()).toBe(true);
+    openTab("logs");
+  }
+
+  test("届いていれば、戻さない。離れたことへの core の返事が、届いたという返事と一緒に来ても、切れたとは数えない", async () => {
+    const channel = socket.attaches[0]?.channel ?? 0;
+    sendThenLeave();
+    socket.end(channel, null);
+    await settle();
+    openTab("dev");
+    expect([drafts(), socket.typed(channel)]).toEqual([[["t1", "", false], ["t2", "", false]], "long text"]);
+  });
+
+  test("届く前に切れていれば、入れた端末の欄にだけ残っている", async () => {
+    hub.silent = true;
+    sendThenLeave();
+    socket.drop();
+    await settle();
+    openTab("dev");
+    expect(drafts()).toEqual([["t1", "long text", true], ["t2", "", false]]);
+  });
+});
+
 test("画面の広さが変わると、見えなくなった端末から離れ、打つ先はつないだまま", async () => {
   openTerminal("t2");
   await mount();

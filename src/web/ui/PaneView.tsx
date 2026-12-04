@@ -8,7 +8,7 @@ import { SendingNotice } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { ProgramIcon, StatusMark } from "./Mark.tsx";
-import { endLabel, PaneNotice } from "./messages.tsx";
+import { DraftNotice, endLabel, PaneNotice } from "./messages.tsx";
 import { nameOfViewed } from "./Tabs.tsx";
 
 const css = ({ share, px }: Length, room: number) =>
@@ -68,6 +68,7 @@ export function PaneView({ pane, viewed, rect, isActive, head }: Props) {
           <div class="notices">
             <PaneNotice pane={pane} isActive={isActive} />
             <SendingNotice files={pane.files} back={pane} />
+            <DraftNotice pane={pane} />
           </div>
         </div>
       </div>

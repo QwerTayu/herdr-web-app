@@ -658,6 +658,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         expect(await isFocused(FIELD)).toBe(true);
       });
 
+      test("コマンドも書くので、端末に打つときと同じく、大文字にも、ほかの語にも直させない", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        for (const field of [TERMINAL, FIELD]) {
+          const asked = await page.$eval(field, (node) => ["autocapitalize", "autocorrect", "spellcheck"].map((name) => node.getAttribute(name)));
+          expect(asked, field).toEqual(["off", "off", "false"]);
+        }
+      });
+
       test("端末を触ると、閉じて、端末に打つほうに戻る。なぞるだけなら、閉じない", async () => {
         await openPage(DEVICES.iphone);
         const channel = await choose("t1");
@@ -832,6 +841,55 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(() => line.typed(channel) === "long text");
       });
 
+      describe("黙って切れた回線に入れて、切れたとわかったら", () => {
+        const notice = () => page.$eval(".notices > :last-child", (node) => node.textContent);
+
+        afterEach(() => {
+          core.silent = false;
+        });
+
+        /** 画面から送ったものが、core に届かなくなる。 */
+        async function openFieldThenGoSilent(): Promise<void> {
+          await openField();
+          core.silent = true;
+        }
+
+        async function dropThenAccept(): Promise<number> {
+          core.silent = false;
+          await drop();
+          return accept("t1");
+        }
+
+        test("文を欄に戻して、そう出す。次に押すと、Enter ではなく、その文を入れる", async () => {
+          await openFieldThenGoSilent();
+          await page.keyboard.type("long text");
+          await send();
+          await page.waitForSelector(`${SEND}[aria-label=Enter]`);
+          const channel = await dropThenAccept();
+          expect([await textIn(FIELD), await isFocused(FIELD), line.typed(channel)]).toEqual(["long text", true, ""]);
+          expect(await notice()).toBe("入れた文が、届いたかどうかわかりません。入力欄に戻したので、端末になければ、もう一度入れてください。閉じる");
+          await page.waitForSelector(`${SEND}[aria-label="端末に入れる"]`);
+          await send();
+          await until(() => line.typed(channel) === "long text");
+          expect([await textIn(FIELD), await notice()]).toEqual(["", ""]);
+        });
+
+        test("次の文を書き始めていれば、それを変えずに、入れた文を出す。「閉じる」を押しても、ソフトキーボードは閉じない", async () => {
+          await openFieldThenGoSilent();
+          await page.keyboard.type("long text");
+          await send();
+          await page.keyboard.type("next");
+          await dropThenAccept();
+          expect([await textIn(FIELD), await notice()]).toEqual([
+            "next",
+            "次の文が、届いたかどうかわかりません。端末になければ、もう一度書いてください。long text閉じる",
+          ]);
+          await tap(".notices .actions button");
+          await until(async () => (await notice()) === "");
+          expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["next", true]);
+        });
+      });
+
       test("長く書くと、端末の大きさを変えずに、上に伸びる", async () => {
         await openField();
         const [stage, field] = [await rectOf(".stage"), await rectOf(FIELD)];
@@ -911,6 +969,25 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       });
     });
 
+    test("離れても変換が続くブラウザ（iPad の外付けキーボード）で、端末に戻ってから決めると、端末に残る", async () => {
+      await openPage(DEVICES.ipad);
+      await choose("t1");
+      await tap(".xterm-screen");
+      const notify = (type: string) =>
+        page.$eval(
+          TERMINAL,
+          (node, type) => node.dispatchEvent(new (node.ownerDocument as any).defaultView.CompositionEvent(type, { bubbles: true })),
+          type,
+        );
+      await notify("compositionstart");
+      await press("キーボード");
+      expect(await isFocused(TERMINAL)).toBe(false);
+      await press("キーボード");
+      await notify("compositionend");
+      await pause(100);
+      expect(await isFocused(TERMINAL)).toBe(true);
+    });
+
     describe("「貼り付け」", () => {
       test("クリップボードを読めなければ、入力欄を開く。書きかけの文は残る", async () => {
         await openPage(DEVICES.iphone);
@@ -930,13 +1007,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(() => line.typed(channel) === "half done");
       });
 
-      test("読む間に切れたら、貼り付けない。つながってからも貼り付けず、入力欄も出さない", async () => {
+      test("読む間に切れたら、貼り付けずに、そう出す。つながってからも貼り付けず、入力欄も出さない", async () => {
         await openPage(DEVICES.iphone);
         await choose("t1");
         await holdClipboard();
         await press("貼り付け");
         await drop();
         await page.evaluate('clipboard.resolve("long text")');
+        await page.waitForSelector(".hint p");
+        expect(await page.$eval(".hint", (node) => node.textContent)).toBe("接続が切れたので、貼り付けていません。もう一度押してください。");
         const channel = await accept("t1");
         // 届いた順に並ぶので、次に押したものだけが届いていれば、貼り付けは送っていない。
         await press("Ctrl+D");
@@ -1034,6 +1113,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
           expect([core.files.received, await page.evaluate("reads")]).toEqual([0, ["read"]]);
         });
 
+        test("文字があれば、一緒にある画像が読めなくても、文字を貼り付ける", async () => {
+          await openPage(DEVICES.iphone);
+          const channel = await choose("t1");
+          await page.evaluate(`navigator.clipboard.read = async () => [{ types: ["text/plain", "image/png"], getType: async (type) => {
+            if (type !== "text/plain") throw new DOMException("読めない", "NotFoundError");
+            return new Blob(["cells"], { type });
+          } }]`);
+          await press("貼り付け");
+          await until(() => line.typed(channel) === "cells");
+          expect(await isShown(FIELD)).toBe(false);
+        });
+
         test("画像を読む間に別の端末に移ったら、どこにも送らず、そう出す", async () => {
           await openPage(DEVICES.ipad);
           await choose("t1");
@@ -1067,6 +1158,41 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
           await press("Ctrl+D");
           await until(() => line.typed(channel) === "\x04");
           expect(await page.$(HINT)).toBeNull();
+        });
+
+        test.each([1, 14])("入力欄に %d 行書いていても、その文に重ねずに出す", async (lines) => {
+          await openPage({ ...DEVICES.iphone, height: 500 });
+          await choose("t1");
+          await page.evaluate("navigator.clipboard.read = async () => []");
+          await press("入力欄");
+          for (let i = 1; i < lines; i++) await page.keyboard.press("Enter");
+          await page.keyboard.type("half");
+          for (const button of [".card .paste", key("貼り付け")]) {
+            if (button !== ".card .paste") await turnTo(2);
+            await tap(button);
+            await page.waitForSelector(HINT);
+            const [hint, card] = [await rectOf(HINT), await rectOf(".card")];
+            expect(hint.y + hint.height, button).toBeLessThanOrEqual(card.y);
+            expect(hint.y, button).toBeGreaterThanOrEqual(0);
+          }
+        });
+
+        test("入力欄の上に場所がないほど低い画面では、欄に重ねて出し、打つと消える", async () => {
+          await openPage({ ...DEVICES.iphone, width: 667, height: 114 });
+          await choose("t1");
+          await page.evaluate("navigator.clipboard.read = async () => []");
+          await press("入力欄");
+          await tap(".card .paste");
+          await page.waitForSelector(HINT);
+          const [hint, bar] = [await rectOf(HINT), await rectOf(".keys")];
+          expect(hint.y).toBeGreaterThanOrEqual(0);
+          expect(hint.y + hint.height).toBeLessThanOrEqual(bar.y);
+          // 出してから、打ったことを見始めるまでに、少し間がある。
+          await pause(200);
+          await page.keyboard.type("a");
+          // 打たなくても、8 秒で消える。
+          await vi.waitUntil(async () => (await page.$(HINT)) === null, { timeout: 3_000 });
+          expect(await textIn(FIELD)).toBe("a");
         });
 
         test("画像を読めないブラウザでも、文字は貼り付ける", async () => {
@@ -1354,12 +1480,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
 
       test.each([
         // ソフトキーボードを出した、小さな iPhone。
-        { width: 375, height: 380 },
-        { width: 375, height: 240 },
-        { width: 667, height: 200 },
-      ])("知らせは端末の中に収まり、「閉じる」と帯をいつも押せる（$width x $height）", async (size) => {
+        { width: 375, height: 380, lines: 0 },
+        { width: 375, height: 240, lines: 0 },
+        { width: 667, height: 200, lines: 0 },
+        // 長い文を書いた入力欄は、端末に重なって、上に伸びている。
+        { width: 375, height: 380, lines: 14 },
+        { width: 375, height: 240, lines: 14 },
+        { width: 667, height: 200, lines: 14 },
+      ])("知らせは端末の中に収まり、「閉じる」と帯をいつも押せる（$width x $height、入力欄に $lines 行）", async ({ lines, ...size }) => {
         await openPage({ ...DEVICES.iphone, ...size });
         await choose("t1");
+        if (lines > 0) await press("入力欄");
+        for (let i = 0; i < lines; i++) await page.keyboard.press("Enter");
         core.files.refuse = { kind: "internal", message: "cannot write the file: no space left on device (os error 28)" };
         const big = Buffer.alloc(8 * 1024 * 1024 + 1, 1);
         const empty = [save(long("a", ".txt"), ""), save(long("b", ".txt"), "")];

@@ -3,7 +3,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
+import puppeteer, { type Browser, type BrowserContext, type CDPSession, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Terminal } from "../../src/protocol/index.ts";
@@ -105,6 +105,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
   });
 
   beforeEach(() => {
+    core.silent = false;
     core.terminals = TERMINALS;
     core.files = new FakeFiles();
     core.layout.refuse = null;
@@ -161,6 +162,16 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
   async function reportMouse(title: string, channel: number, mode: string): Promise<void> {
     line.data(channel, `${mode}\x1b[?1006hmouse`);
     await page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf(title))}).textContent.includes("mouse")`);
+  }
+
+  /** IME で変換している。 */
+  async function compose(...texts: string[]): Promise<CDPSession> {
+    const cdp = await page.createCDPSession();
+    for (const text of texts) {
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", windowsVirtualKeyCode: 229 });
+      await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    }
+    return cdp;
   }
 
   async function openSplit(viewport: Viewport): Promise<void> {
@@ -391,19 +402,36 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     test("変換中に別の端末を押しても、その文字は、押した端末に入らない", async () => {
       await openSplit(DEVICES.desktop);
       await untilShown("test");
-      const cdp = await page.createCDPSession();
-      for (const text of ["か", "かな"]) {
-        await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", windowsVirtualKeyCode: 229 });
-        await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-      }
+      await compose("か", "かな");
       await page.locator(screenOf("test")).click();
       await untilActive("test");
       await page.keyboard.type("x");
       await until(async () => (await typed("t2")) === "x");
       await pause(300);
-      expect(await typed("t2")).toBe("x");
-      // xterm は、フォーカスが離れると自分の欄を空にするので、決まる前の文字は消えることがある。
-      expect(["", "かな"]).toContain(await typed("t1"));
+      expect([await typed("t1"), await typed("t2")]).toEqual(["かな", "x"]);
+    });
+
+    test("見ているだけの端末に日本語で打ち始めると、決めた文字が 1 度だけ入り、その端末を選んだことになる", async () => {
+      const layout = (front: string) => {
+        const stack = { type: "stack", active: front, children: [block("t1"), block("t2")] };
+        return { spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "row", children: [stack, block("t3")] })] }] };
+      };
+      core.layout.write(layout("p-t1"));
+      await openSplit(DEVICES.desktop);
+      await untilShown("server");
+      const cdp = await compose("に", "にほん");
+      expect(acts("t1")).toEqual([]);
+      await cdp.send("Input.insertText", { text: "日本" });
+      await page.keyboard.type("!");
+      await until(async () => (await typed("t1")).endsWith("!"));
+      await pause(100);
+      expect([await typed("t1"), acts("t1"), acts("t3")]).toEqual(["日本!", ["focus", "data", "data"], []]);
+      // 選んだ端末は、アプリで重ねた裏に回っても、見え続ける。
+      core.layout.write(layout("p-t2"));
+      line.documentChanged();
+      await until(async () => (await shown()).join() === "直す");
+      await page.keyboard.type("?");
+      await until(async () => (await typed("t1")) === "日本!?");
     });
 
     test("ファイルは、落とした端末に届き、そこが打つ先になる", async () => {
@@ -480,6 +508,107 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
 
   describe("iPad", () => {
     const key = (label: string) => `.keys [aria-label="${label}"]`;
+    const FIELD = ".write textarea";
+    const textInField = () => page.$eval(FIELD, (field) => (field as unknown as { value: string }).value);
+    const pressIn = (selector: string) => page.$eval(selector, (button) => (button as unknown as { click(): void }).click());
+
+    async function openField(): Promise<void> {
+      await page.evaluate(`document.querySelector(".pages").scrollTo({ left: 9999, behavior: "instant" })`);
+      await pressIn(key("入力欄"));
+      await page.waitForSelector(`${FIELD}:focus`);
+    }
+
+    test("入れた文が届いたかわからなければ、その端末にだけ出し、欄に戻す。ほかの端末にもタブにも付いていかず、戻ると残っている", async () => {
+      await openSplit(DEVICES.ipad);
+      await untilShown("server");
+      await tap(screenOf("test"));
+      await untilActive("test");
+      await openField();
+      core.silent = true;
+      await page.keyboard.type("long text");
+      await tap(".card .enter");
+      await until(async () => (await textInField()) === "");
+      core.silent = false;
+      const before = line;
+      bridge.dropAll();
+      await until(() => line !== before && line.attaches.length === 3);
+      /** 知らせの出ている端末と、欄の文。 */
+      const state = async () => [
+        await page.$$eval(".slot", (slots) => slots.filter((slot) => slot.textContent?.includes("届いたかどうか")).map((slot) => slot.getAttribute("aria-label"))),
+        await textInField(),
+      ];
+      await until(async () => (await textInField()) === "long text");
+      expect(await state()).toEqual([["test"], "long text"]);
+
+      await tap(`${slotOf("直す")} .head .name`);
+      await untilActive("直す");
+      expect(await state()).toEqual([["test"], ""]);
+      await tap(".top .tab:nth-child(2)");
+      await untilShown("書く");
+      expect(await state()).toEqual([[], ""]);
+      await tap(".top .tab:nth-child(1)");
+      await untilShown("test");
+      await tap(`${slotOf("test")} .head .name`);
+      await untilActive("test");
+      expect(await state()).toEqual([["test"], "long text"]);
+
+      await tap(".card .enter");
+      await until(async () => (await typed("t2")) === "long text");
+      expect([await state(), await typed("t1"), await typed("t3"), await typed("t4")]).toEqual([[[], ""], "", "", ""]);
+    });
+
+    test.each([
+      { how: "並べているとき", titles: ["直す", "test", "server"], height: 430 },
+      { how: "1 つを全面にしたとき", titles: ["server"], height: 400 },
+    ])("長い文を書いた入力欄が端末に重なっても、どの端末の知らせのボタンも押せる（$how）", async ({ titles, height }) => {
+      await openSplit({ ...DEVICES.ipad, width: 1180, height: 820 });
+      await untilShown("server");
+      for (const title of titles) {
+        await tap(screenOf(title));
+        await untilActive(title);
+        await page.evaluate(`(() => {
+          const clipboardData = new DataTransfer();
+          clipboardData.items.add(new File([], "empty.txt"));
+          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+        })()`);
+        await page.waitForSelector(`${slotOf(title)} .sending .actions button`);
+      }
+      if (titles.length === 1) {
+        await tap(`${slotOf("server")} .zoom`);
+        await until(async () => (await shown()).join() === "server");
+      }
+      await openField();
+      for (let i = 0; i < 14; i++) await page.keyboard.press("Enter");
+      await page.evaluate(`showKeyboard(${height}, 0)`);
+      const card = await rectOf(".card");
+      const covered: boolean[] = [];
+      for (const title of titles) {
+        const button = `${slotOf(title)} .sending .actions button`;
+        const [x, y] = await center(button);
+        covered.push(y > card.y);
+        expect(await page.evaluate(`document.querySelector(${JSON.stringify(button)}).contains(document.elementFromPoint(${x}, ${y}))`), title).toBe(true);
+      }
+      // 確かめになるように、少なくとも 1 つは、欄と重なる高さにある。
+      expect(covered).toContain(true);
+    });
+
+    test("「貼付」で何もできなかったわけは、帯か入力欄のすぐ上に、端末の側の幅で出る", async () => {
+      await openSplit(DEVICES.ipad);
+      await page.evaluate("navigator.clipboard.read = async () => []");
+      await page.evaluate(`document.querySelector(".pages").scrollTo({ left: 9999, behavior: "instant" })`);
+      const main = await rectOf(".main");
+      for (const below of [".keys", ".card"]) {
+        if (below === ".card") await openField();
+        await pressIn(key("貼り付け"));
+        await page.waitForSelector(".hint p");
+        const [hint, next] = [await rectOf(".hint p"), await rectOf(below)];
+        expect(next.y - (hint.y + hint.height), below).toBeCloseTo(8, -1);
+        expect(hint.x, below).toBeGreaterThan(main.x);
+        expect(hint.x + hint.width, below).toBeLessThan(main.x + main.width);
+        await tap(`${slotOf("直す")} .head small`);
+        await page.waitForFunction('!document.querySelector(".hint p")');
+      }
+    });
 
     test("帯のキーと入力欄は、打つ先の端末に入る。別の端末を触ると、押してあった Ctrl も入力欄も持ち込まない", async () => {
       await openSplit(DEVICES.ipad);

@@ -5,6 +5,7 @@ import type { AttachStream, Display } from "../protocol/index.ts";
 import { pastedFiles } from "./clipboard.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
+import { takeTypedText } from "./typed-text.ts";
 
 export type Size = { readonly cols: number; readonly rows: number };
 
@@ -229,6 +230,7 @@ export class Screen {
     };
     textarea.addEventListener("focus", () => setFocused(true));
     textarea.addEventListener("blur", () => setFocused(false));
+    takeTypedText(this.#xterm, element, textarea);
     // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
     const pass = (event: MouseEvent) => {
       const reported = this.#xterm.modes.mouseTrackingMode === "any";

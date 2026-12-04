@@ -23,7 +23,7 @@ export type Clip =
  */
 export async function readClipboard(): Promise<Clip> {
   const { clipboard } = navigator;
-  if (!clipboard.read) return textOr(await clipboard.readText(), null);
+  if (!clipboard.read) return textIn(await clipboard.readText());
   const items = await clipboard.read();
   const find = async (matches: (type: string) => boolean) => {
     for (const item of items) {
@@ -32,14 +32,12 @@ export async function readClipboard(): Promise<Clip> {
     }
     return null;
   };
-  const text = await (await find((type) => type === "text/plain"))?.text();
-  return textOr(text ?? "", await find((type) => type.startsWith("image/")));
+  const text = (await (await find((type) => type === "text/plain"))?.text()) ?? "";
+  // 使わない画像は読まない。読めないと、文字も使えなくなる。
+  const image = text.trim() === "" ? await find((type) => type.startsWith("image/")) : null;
+  if (!image) return textIn(text);
+  const extension = image.type.replace(/^image\/|\+.*$/g, "");
+  return { kind: "image", file: new File([image], `クリップボードの画像.${extension}`, { type: image.type }) };
 }
 
-function textOr(text: string, image: Blob | null): Clip {
-  if (image && text.trim() === "") {
-    const extension = image.type.replace(/^image\/|\+.*$/g, "");
-    return { kind: "image", file: new File([image], `クリップボードの画像.${extension}`, { type: image.type }) };
-  }
-  return text === "" ? { kind: "neither" } : { kind: "text", text };
-}
+const textIn = (text: string): Clip => (text === "" ? { kind: "neither" } : { kind: "text", text });

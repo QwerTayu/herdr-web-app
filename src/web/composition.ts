@@ -25,6 +25,14 @@ export function followComposition(): void {
     // ほかのアプリに移っただけなら、フォーカスはこの欄に残っている。
     if (current && target === current.field && document.activeElement !== target) current.goal = relatedTarget as HTMLElement | null;
   });
+  // 外付けキーボードの iPad は、離れても変換を続け、戻ってから決めることがある。ほかの所を押し直したら、前の行き先には戻さない。
+  document.addEventListener(
+    "pointerdown",
+    ({ target }) => {
+      if (!current?.goal?.contains(target as Node)) delete current?.goal;
+    },
+    { capture: true },
+  );
   document.addEventListener("compositionend", () => {
     const ended = current;
     current = null;
