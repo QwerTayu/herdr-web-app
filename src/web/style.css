@@ -666,6 +666,21 @@ h2 {
   color: var(--accent);
 }
 
+.hint {
+  position: absolute;
+  inset: auto calc(8px + var(--right)) calc(100% + 8px) calc(8px + var(--left));
+  pointer-events: none;
+}
+
+.hint p {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raise);
+  box-shadow: 0 6px 24px #0008;
+  font-size: 13px;
+}
+
 /* 押したボタンに重ねる。 */
 .picker {
   position: absolute;

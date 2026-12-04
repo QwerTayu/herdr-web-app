@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { pastedFiles } from "../clipboard.ts";
 import { finishComposing } from "../composition.ts";
 import type { Pane } from "../pane.ts";
 
@@ -35,6 +36,13 @@ export function WriteField({ pane, field, offline, onFocus }: Props) {
         placeholder="ここに書いて、まとめて送る"
         onFocus={onFocus}
         onInput={({ currentTarget }) => target && pane.drafts.write(target, currentTarget.value)}
+        onPaste={(event) => {
+          // ファイルは、欄に入らない。端末に貼り付けたときと同じに送る。
+          const files = event.clipboardData ? pastedFiles(event.clipboardData) : [];
+          if (files.length === 0) return;
+          event.preventDefault();
+          pane.files.send(files, pane.target);
+        }}
         onKeyDown={(event) => {
           // 変換中のキーは IME のもの。Safari は、変換を終わらせたキーを、変換のあとに番号 229 で知らせる。
           if (event.isComposing || event.keyCode === 229) return;

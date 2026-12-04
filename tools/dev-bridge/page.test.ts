@@ -270,10 +270,17 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
   const drop = () => reconnectAfter(() => bridge.dropAll());
 
   describe("端末の下の帯", () => {
+    /** クリップボードに、読まれたときに決まる文字がある。 */
+    const answerClipboard = (text: string) =>
+      page.evaluate(`navigator.clipboard.read = async () => [new ClipboardItem({ "text/plain": new Blob([${text}], { type: "text/plain" }) })]`);
+
     /** 「貼り付け」を押したあと、クリップボードを読み終えるか断られるかを、テストが決める。 */
     const holdClipboard = () =>
       page.evaluate(
-        "navigator.clipboard.readText = () => new Promise((resolve, reject) => Object.assign(window, { clipboard: { resolve, reject } }))",
+        `navigator.clipboard.read = () => new Promise((resolve, reject) => {
+          const item = (text) => new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }) });
+          window.clipboard = { resolve: (text) => resolve([item(text)]), reject };
+        })`,
       );
 
     test.each([320, 375, 393, 820])("幅 %d ピクセルで、どのボタンも 44 ピクセルの高さで、重ならず、文字もはみ出さない", async (width) => {
@@ -305,7 +312,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await tap(".xterm-screen");
         await page.evaluate("showKeyboard(500, 60)");
       }
-      await page.evaluate('navigator.clipboard.readText = async () => "pasted by mistake"');
+      await answerClipboard('"pasted by mistake"');
       const focused = await isFocused(TERMINAL);
       const before = await page.evaluate("JSON.stringify([history.length, history.state, scrollX, scrollY])");
       for (const number of [2, 1, 2] as const) await turnTo(number);
@@ -328,7 +335,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       // めくれ終わるまで、指はブラウザのもの。
       await pause(300);
       const [, y] = await center(key("貼り付け"));
-      await page.evaluate("navigator.clipboard.readText = async () => `active ${navigator.userActivation.isActive}`");
+      await answerClipboard("`active ${navigator.userActivation.isActive}`");
       // クリップボードは、人が押したその場でだけ読める。
       await page.touchscreen.tap(12, y);
       await until(() => line.typed(channel) === "active true");
@@ -404,7 +411,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await expectKept(label);
       }
       await turnTo(2);
-      await page.evaluate('navigator.clipboard.readText = async () => "pasted"');
+      await answerClipboard('"pasted"');
       for (const label of ["貼り付け", "Alt", "Ctrl+D", "PageUp", "PageDown"]) {
         await press(label);
         await expectKept(label);
@@ -865,6 +872,118 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         const channel = await accept("t1");
         await tap(".write button");
         await until(() => line.typed(channel) === "half long text");
+      });
+
+      describe("文字のないとき", () => {
+        const PNG = makePng(60, 40, () => [40, 40, 40]);
+        const HINT = ".hint p";
+
+        beforeEach(() => {
+          core.files = new FakeFiles();
+        });
+
+        /** 本物のクリップボードに入れて、「貼り付け」を押す。何度読んだかを数える。 */
+        async function copyThenPress(parts: Readonly<Record<string, string | Buffer>>, viewport: Viewport = DEVICES.iphone): Promise<number> {
+          await openPage(viewport);
+          await page.browserContext().overridePermissions(new URL(bridge.url).origin, ["clipboard-read", "clipboard-sanitized-write"]);
+          const channel = await choose("t1");
+          const encoded = Object.entries(parts).map(([type, data]) => [type, Buffer.from(data).toString("base64")]);
+          await page.evaluate(`(async () => {
+            const blob = (type, data) => new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type });
+            const parts = ${JSON.stringify(encoded)}.map(([type, data]) => [type, blob(type, data)]);
+            if (parts.length > 0) await navigator.clipboard.write([new ClipboardItem(Object.fromEntries(parts))]);
+            window.reads = [];
+            for (const name of ["read", "readText"]) {
+              const real = navigator.clipboard[name].bind(navigator.clipboard);
+              navigator.clipboard[name] = () => { reads.push(name); return real(); };
+            }
+          })()`);
+          await turnTo(2);
+          await press("貼り付け");
+          return channel;
+        }
+
+        test("画像だけなら、開いている端末に送る。読むのは 1 度だけ", async () => {
+          const channel = await copyThenPress({ "image/png": PNG });
+          const file = await until(() => core.files.landed[0]);
+          expect(file).toMatchObject({ terminal: "t1", name: expect.stringMatching(/^image-\d{8}-\d{6}\.png$/) });
+          await until(() => line.typed(channel) === `${file.path} `);
+          expect(await page.evaluate("reads")).toEqual(["read"]);
+        });
+
+        test("文字もあれば、文字を貼り付ける", async () => {
+          const channel = await copyThenPress({ "image/png": PNG, "text/plain": "cells" });
+          await until(() => line.typed(channel) === "cells");
+          expect([core.files.received, await page.evaluate("reads")]).toEqual([0, ["read"]]);
+        });
+
+        test("画像を読む間に別の端末に移ったら、どこにも送らず、そう出す", async () => {
+          await openPage(DEVICES.ipad);
+          await choose("t1");
+          await page.evaluate(`navigator.clipboard.read = () => new Promise((resolve) => {
+            const blob = new Blob(["image"], { type: "image/png" });
+            window.answer = () => resolve([new ClipboardItem({ "image/png": blob })]);
+          })`);
+          await turnTo(2);
+          await press("貼り付け");
+          const channel = await choose("t2");
+          await page.evaluate("answer()");
+          await page.waitForFunction('document.querySelector(".notices .sending").innerText.includes("「クリップボードの画像.png」: 端末を離れたので、送っていません。")');
+          expect([core.files.received, line.typed(channel)]).toEqual([0, ""]);
+        });
+
+        test.each([
+          ["何もない", "navigator.clipboard.read = async () => []"],
+          ["読める種類がない", 'navigator.clipboard.read = async () => [new ClipboardItem({ "web text/x-other": new Blob(["x"], { type: "text/x-other" }) })]'],
+          ["画像を読めないブラウザ", "navigator.clipboard.read = undefined; navigator.clipboard.readText = async () => ''"],
+        ])("%sなら、文字がないことと、画像の送り方を出す。次に触ると消える", async (_, answer) => {
+          await openPage(DEVICES.iphone);
+          const channel = await choose("t1");
+          await page.evaluate(answer);
+          await turnTo(2);
+          await press("貼り付け");
+          await page.waitForSelector(HINT);
+          expect(await page.$eval(HINT, (node) => node.textContent)).toBe("クリップボードに文字がありません。画像は、隣の「ファイル」から送ってください。");
+          expect(await isShown(FIELD)).toBe(false);
+          const [hint, bar] = [await rectOf(HINT), await rectOf(".keys")];
+          expect(hint.y + hint.height).toBeLessThanOrEqual(bar.y);
+          await press("Ctrl+D");
+          await until(() => line.typed(channel) === "\x04");
+          expect(await page.$(HINT)).toBeNull();
+        });
+
+        test("画像を読めないブラウザでも、文字は貼り付ける", async () => {
+          await openPage(DEVICES.iphone);
+          const channel = await choose("t1");
+          await page.evaluate("navigator.clipboard.read = undefined; navigator.clipboard.readText = async () => 'text'");
+          await turnTo(2);
+          await press("貼り付け");
+          await until(() => line.typed(channel) === "text");
+        });
+
+        test("入力欄に画像を貼り付けると、書きかけの文を残して、端末に送る。文字は欄に入る", async () => {
+          await openPage(DEVICES.ipad);
+          await page.browserContext().overridePermissions(new URL(bridge.url).origin, ["clipboard-read", "clipboard-sanitized-write"]);
+          const channel = await choose("t1");
+          await press("入力欄");
+          await page.keyboard.type("half ");
+          const paste = async (type: string, data: Buffer) => {
+            await page.evaluate(`(async () => {
+              const blob = new Blob([Uint8Array.from(atob("${data.toString("base64")}"), (char) => char.charCodeAt(0))], { type: "${type}" });
+              await navigator.clipboard.write([new ClipboardItem({ "${type}": blob })]);
+            })()`);
+            await page.keyboard.down("Meta");
+            await page.keyboard.press("v", { commands: ["Paste"] });
+            await page.keyboard.up("Meta");
+          };
+          await paste("image/png", PNG);
+          const file = await until(() => core.files.landed[0]);
+          await until(() => line.typed(channel) === `${file.path} `);
+          expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["half ", true]);
+          await paste("text/plain", Buffer.from("done"));
+          await until(async () => (await textIn(FIELD)) === "half done");
+          expect(line.typed(channel)).toBe(`${file.path} `);
+        });
       });
 
       test.each([
@@ -1480,6 +1599,22 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         expect(await until(() => line.typed(channel))).toBe("\x03");
         expect(line.calls.filter((method) => method.startsWith("terminal.put"))).toEqual([]);
         await notice("「long.bin」: 接続が切れたので、送れませんでした。");
+      });
+
+      test.each([
+        ["入力欄から文を送ると、パスの前に空白を入れる", ["入力欄"], "look:", "look: "],
+        ["帯の矢印と Shift+Tab を押しただけなら、空白を入れない", ["矢印", "上", "Shift+Tab"], "", "\x1b[A\x1b[Z"],
+      ])("%s", async (_, labels, draft, typed) => {
+        const channel = await startSending(DEVICES.iphone);
+        await turnTo(1);
+        for (const label of labels) await press(label);
+        if (draft) {
+          await page.keyboard.type(draft);
+          await tap(".write button");
+        }
+        await until(() => line.typed(channel) === typed.trimEnd());
+        core.files.release();
+        await until(() => line.typed(channel) === `${typed}${pathsOf()}` && core.files.landed.length === 1);
       });
 
       test("「やめる」を押すと、何も貼り付けない", async () => {

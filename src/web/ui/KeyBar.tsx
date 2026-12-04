@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { readClipboard } from "../clipboard.ts";
 import { finishComposing } from "../composition.ts";
 import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
@@ -9,6 +10,9 @@ import { useFilePicker } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { WriteField } from "./WriteField.tsx";
+
+/** 「貼り付け」で何もできなかったことを、これだけ見せる。 */
+const HINT_MS = 8_000;
 
 /** ソフトキーボードにないキーと、長い文を書く入力欄と、ファイルを選ぶところ。 */
 export function KeyBar({ pane }: { pane: Pane }) {
@@ -34,6 +38,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
   const typing = useTyping();
   const [arrows, setArrows] = useState(false);
   const [page, setPage] = useState(0);
+  const [nothingToPaste, setNothingToPaste] = useState(false);
   const pages = useRef<HTMLDivElement>(null);
   const write = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -62,19 +67,34 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     else pane.focus();
   };
 
-  // iPhone の Safari は、押したその場で読み始めたときだけ、小さな「ペースト」の確認を出す。
+  // 次にどこかを触るまで見せる。
+  useEffect(() => {
+    if (!nothingToPaste) return;
+    const clear = () => setNothingToPaste(false);
+    const timer = setTimeout(clear, HINT_MS);
+    document.addEventListener("pointerdown", clear, { capture: true });
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("pointerdown", clear, { capture: true });
+    };
+  }, [nothingToPaste]);
+
   const paste = () => {
     const { target } = pane;
-    const reading = navigator.clipboard?.readText() ?? Promise.reject(new Error("クリップボードを読めない"));
     const putInField = (text: string) => {
       if (!target || !field.current) return;
       drafts.write(target, drafts.read(target) + text);
       field.current.value = drafts.read(target);
       openField();
     };
-    // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
-    reading.then(
-      (text) => pane.target === target && !pane.paste(text) && putInField(text),
+    readClipboard().then(
+      (clip) => {
+        if (clip.kind === "image") return pane.files.send([{ file: clip.file, isFolder: false }], target);
+        // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
+        if (pane.target !== target) return;
+        if (clip.kind === "neither") setNothingToPaste(true);
+        else if (!pane.paste(clip.text)) putInField(clip.text);
+      },
       () => pane.target === target && putInField(""),
     );
   };
@@ -122,6 +142,9 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
             ))}
           </div>
           {arrows && <ArrowPad keys={keys} disabled={offline} close={() => setArrows(false)} />}
+        </div>
+        <div class="hint" role="status">
+          {nothingToPaste && <p>クリップボードに文字がありません。画像は、隣の「ファイル」から送ってください。</p>}
         </div>
         <div class="fixed">
           <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />
