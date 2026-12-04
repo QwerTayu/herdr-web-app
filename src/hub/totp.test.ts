@@ -80,13 +80,15 @@ describe("間違いが続いたとき", () => {
 
   test("5 回目から 15 分は、正しい番号も断る。断っている間に試しても延びない", () => {
     const { last, state } = tryAll(wrong(5));
-    const until = now + 15 * MINUTE;
-    expect(last).toEqual({ kind: "locked", until });
-    expect(tryAll([[RIGHT, now], [RIGHT, now + 1], [WRONG, until - 1]], state)).toMatchObject({
-      results: ["locked", "locked", "locked"],
-      last: { until },
-      state,
-    });
+    expect(last).toEqual({ kind: "locked", seconds: 900 });
+    const later = tryAll([[RIGHT, now], [RIGHT, now + 1], [WRONG, now + 15 * MINUTE - 1]], state);
+    expect(later).toMatchObject({ results: ["locked", "locked", "locked"], state });
+  });
+
+  test("残りの時間は、切り上げた秒で伝え、解ける直前でも 1 秒より短くしない", () => {
+    const { state } = tryAll(wrong(5));
+    const left = (ms: number) => tryAll([[RIGHT, state.lockedUntil - ms]], state).last;
+    expect([1, 1000, 1001].map(left)).toEqual([1, 1, 2].map((seconds) => ({ kind: "locked", seconds })));
   });
 
   test("15 分たてば、正しい番号で通り、数え直す", () => {
@@ -109,7 +111,7 @@ describe("間違いが続いたとき", () => {
   test("間違えるごとに 15 分だった間に残った状態も、そのまま数え続ける", () => {
     const stored: CodeState = { lastStep: 0, failures: 2000, lockedUntil: now };
     expect(tryAll([[RIGHT, now]], stored)).toMatchObject({ results: ["accepted"], state: { failures: 0, lockedUntil: 0 } });
-    expect(tryAll([[WRONG, now]], stored).last).toEqual({ kind: "locked", until: now + DAY });
+    expect(tryAll([[WRONG, now]], stored).last).toEqual({ kind: "locked", seconds: DAY / SECOND });
   });
 
   test("1 年じゅう試し続けても、調べるのは 375 回まで", () => {

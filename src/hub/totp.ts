@@ -21,14 +21,17 @@ export interface CodeState {
 export type CodeResult =
   | { readonly kind: "accepted" }
   | { readonly kind: "wrongCode" }
-  | { readonly kind: "locked"; readonly until: number };
+  /** あと `seconds` 秒（1 以上）は、正しい番号も断る。 */
+  | { readonly kind: "locked"; readonly seconds: number };
 
 /** 6 桁の番号を試した結果と、次の状態。 */
 export function tryCode(
   state: CodeState,
   { code, seed, now }: { readonly code: string; readonly seed: Uint8Array; readonly now: number },
 ): { readonly result: CodeResult; readonly next: CodeState } {
-  if (now < state.lockedUntil) return { result: { kind: "locked", until: state.lockedUntil }, next: state };
+  // 残りの時間も、止めた時刻と同じ時計で数える。
+  const locked = (until: number) => ({ kind: "locked", seconds: Math.ceil((until - now) / 1000) }) as const;
+  if (now < state.lockedUntil) return { result: locked(state.lockedUntil), next: state };
 
   const step = findStep(code, seed, now);
   if (step !== null && step > state.lastStep) {
@@ -37,7 +40,7 @@ export function tryCode(
   const failures = state.failures + 1;
   if (failures < MAX_FAILURES) return { result: { kind: "wrongCode" }, next: { ...state, failures } };
   const lockedUntil = now + Math.min(MAX_LOCK_MS, MIN_LOCK_MS * 2 ** (failures - MAX_FAILURES));
-  return { result: { kind: "locked", until: lockedUntil }, next: { ...state, failures, lockedUntil } };
+  return { result: locked(lockedUntil), next: { ...state, failures, lockedUntil } };
 }
 
 /** 今と前後 1 回のうち、その番号になる回。かかる時間から番号がわからないように、見つけても最後まで比べる。 */

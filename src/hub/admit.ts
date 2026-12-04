@@ -36,7 +36,7 @@ const register: Route = async (request, env) => {
     case "wrongCode":
       return refuse("wrongCode");
     case "locked":
-      return refuseWhileLocked(Math.ceil((result.until - Date.now()) / 1000));
+      return refuseWhileLocked(result.seconds);
   }
 };
 
