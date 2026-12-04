@@ -7,10 +7,10 @@ function hc(...args: string[]): string {
   return execFileSync("hc", args, { encoding: "utf8" });
 }
 
-/** 動いている端末の住所と大きさ。題や中身は見ない。 */
-export function listTerminals(): ReadonlyMap<string, string> {
-  const { terminals }: { terminals: { address: string; cols: number; rows: number }[] } = JSON.parse(hc("ls", "--json"));
-  return new Map(terminals.map(({ address, cols, rows }) => [address, `${cols}x${rows}`]));
+/** 動いている端末の住所。題や中身は見ない。`hc ls` に大きさは入っていない。 */
+export function listTerminals(): ReadonlySet<string> {
+  const { terminals }: { terminals: { address: string }[] } = JSON.parse(hc("ls", "--json"));
+  return new Set(terminals.map(({ address }) => address));
 }
 
 /** 目的の端末にしか触れないことを、呼び出しのたびに確かめる。 */

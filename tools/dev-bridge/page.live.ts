@@ -55,10 +55,12 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 const ROW = `.machine[data-machine="local"] [data-address="${terminal.address}"]`;
 let page: Page;
 
+/** 並びを読むまでは、端末の画面がないので、空。 */
 async function screenText(): Promise<string> {
-  return page.$eval(".xterm-rows", (rows) =>
-    Array.from((rows as unknown as { children: Iterable<{ textContent: string }> }).children, (row) => row.textContent.trimEnd()).join("\n"),
+  const [text = ""] = await page.$$eval(".xterm-rows", (screens) =>
+    screens.map((rows) => Array.from((rows as unknown as { children: Iterable<{ textContent: string }> }).children, (row) => row.textContent.trimEnd()).join("\n")),
   );
+  return text;
 }
 
 async function until<T>(what: string, read: () => Promise<T> | T, done: (value: T) => boolean, limit = 10_000): Promise<T> {
@@ -428,6 +430,6 @@ try {
   if (left.length > 0) process.exitCode = 1;
   // ほかの端末は、人やほかのエージェントも使っているので、この間に始まることも終わることもある。
   const now = listTerminals();
-  const changed = [...new Set([...others.keys(), ...now.keys()])].filter((address) => others.get(address) !== now.get(address));
-  console.log(`ほかの端末 ${others.size} 個のうち、始まった・終わった・大きさが変わったもの: ${changed.join("、") || "なし"}`);
+  const changed = [...new Set([...others, ...now])].filter((address) => others.has(address) !== now.has(address));
+  console.log(`ほかの端末 ${others.size} 個のうち、この間に始まったか終わったもの: ${changed.join("、") || "なし"}`);
 }
