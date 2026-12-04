@@ -645,6 +645,41 @@ describe("画面が隠れている間", () => {
     expect(seen).toEqual(["paused", "connecting", "online"]);
   });
 
+  describe("ファイルを送っていれば", () => {
+    /** 送り始めてから画面を隠した。core は、届いたかたまりに答えていない。 */
+    async function hideWhileSending() {
+      const { app, pane, box, boxSocket } = await startReady();
+      app.open({ machine: box, address: "t1" });
+      boxSocket.attaches[0]?.accept();
+      await settle();
+      hub.files.holding = true;
+      pane.files.send([{ file: new File(["x"], "a.txt"), isFolder: false }], pane.target);
+      await vi.waitUntil(() => hub.files.received > 0);
+      setVisibility("hidden");
+      return { pane, box, boxSocket, channel: boxSocket.attaches[0]?.channel ?? 0 };
+    }
+
+    test("そのマシンだけは 5 分たっても切らず、送り終えて場所を貼り付けたら、すぐに切る", async () => {
+      const { pane, box, boxSocket, channel } = await hideWhileSending();
+      await vi.advanceTimersByTimeAsync(12 * MINUTE);
+      expect([openSockets(), box.state.get().kind]).toEqual([1, "online"]);
+      hub.files.release();
+      await settle();
+      expect(boxSocket.typed(channel)).toBe("/state/files/t1/a.txt ");
+      expect(pane.files.state.get().kind).toBe("idle");
+      expect([openSockets(), box.state.get().kind]).toEqual([0, "paused"]);
+    });
+
+    test("送れないまま 30 分たったら切る。見えたら、送れなかったとわかる", async () => {
+      const { pane, box } = await hideWhileSending();
+      await vi.advanceTimersByTimeAsync(30 * MINUTE - 1);
+      expect(openSockets()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([openSockets(), box.state.get().kind]).toEqual([0, "paused"]);
+      expect(pane.files.state.get()).toMatchObject({ kind: "failed", failures: [{ name: "a.txt", why: "disconnected" }] });
+    });
+  });
+
   test("5 分にならないうちに見えたら切らず、次に隠れたときに、また 5 分数える", async () => {
     const { boxSocket } = await startReady();
     for (let i = 0; i < 5; i++) {

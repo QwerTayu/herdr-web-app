@@ -40,6 +40,11 @@ export type Attempt =
  * 接続がなければ、同じ間隔で、まだ入れてもらえるかを Hub に聞く。
  */
 const CHECK_MS = 5 * 60_000;
+/**
+ * ファイルを送っているマシンは、送り終わるまで切らない。送れなくなっていても切れるように、隠れてから
+ * この回数だけ調べたら（30 分）切る。1 日の上限の 2% ほどで、1 Mbps の回線でも 100 MB あまりを送れる。
+ */
+const MAX_CHECKS = 6;
 
 /** 人が頼んだ、登録を外すこと。 */
 type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
@@ -54,6 +59,7 @@ export class App {
   #failures = 0;
   /** 画面が隠れるか、見えるたびに、数え直す。 */
   #checking: ReturnType<typeof setInterval> | undefined;
+  #checks = 0;
   /** 外せたかどうかが、まだわからないもの。答えが届かなくても、Hub では外れていることがある。ページを開き直すと忘れる。 */
   #unregistering: Unregistering | null = null;
 
@@ -154,15 +160,22 @@ export class App {
 
   #followVisibility(): void {
     clearInterval(this.#checking);
+    this.#checks = 0;
     this.#checking = setInterval(() => {
-      const state = this.#state.get();
-      // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
-      if (state.kind === "ready" && document.visibilityState !== "visible") {
-        for (const machine of state.machines) machine.pause();
-      }
+      this.#checks++;
+      this.#rest();
       void this.#confirm();
     }, CHECK_MS);
     if (document.visibilityState === "visible") this.wake();
+  }
+
+  /** 5 分より長く隠れていれば、使っていない接続を切る。 */
+  #rest(): void {
+    const state = this.#state.get();
+    // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
+    if (state.kind !== "ready" || document.visibilityState === "visible" || this.#checks === 0) return;
+    const inUse = this.#checks < MAX_CHECKS ? state.pane.files.sendingTo : null;
+    for (const machine of state.machines) if (machine !== inUse) machine.pause();
   }
 
   /**
@@ -194,6 +207,8 @@ export class App {
       };
       const machines = reply.machines.map((name) => new Machine(name, barred));
       const ready: Ready = { kind: "ready", machines, pane: this.#createPane() };
+      // 隠れている間に送り終えたら、次に調べるのを待たずに切る。
+      ready.pane.files.state.subscribe(() => this.#rest());
       this.#state.set(ready);
       this.#follow(true);
     } catch {

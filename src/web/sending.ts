@@ -1,5 +1,6 @@
 import { DisconnectedError, HcError } from "../protocol/index.ts";
 import { pathToPaste } from "./file-name.ts";
+import type { Machine } from "./machine.ts";
 import type { Pane, Target } from "./pane.ts";
 import { type Picked, prepare, type Refusal } from "./prepare.ts";
 import { type Readable, Store } from "./store.ts";
@@ -77,6 +78,11 @@ export class FileSender {
 
   get state(): Readable<Sending> {
     return this.#state;
+  }
+
+  /** 今ファイルを送っているマシン。つながるのを待っている間は null。 */
+  get sendingTo(): Machine | null {
+    return this.#batch?.started ? this.#batch.target.machine : null;
   }
 
   /** `target` は、人が選び始めたときに開いていた端末。送っている途中なら、続きに足す。 */
