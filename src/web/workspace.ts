@@ -168,8 +168,15 @@ export class Workspace {
       return this.#open(sources);
     }
     this.#resuming = false;
-    // 打つ先が決まっていなくても、狭い画面では、初めの端末を見せる。並びが変わっても、打つ先が替わらないように、決めておく。
-    if (selection.address === null && view.active) this.#selection = { ...selection, address: view.active.address };
+    const { place, active } = view;
+    if (place && (place.machine !== selection.machine || place.tab.id !== selection.tab)) {
+      // 打つ先の端末が移った先のタブに、付いていった。そこで端末が閉じられても、元のタブに飛ばない。
+      this.#selection = { machine: place.machine, tab: place.tab.id, address: active?.address ?? null };
+      goTo(this.#selection);
+    } else if (selection.address === null && active) {
+      // 打つ先が決まっていなくても、狭い画面では、初めの端末を見せる。並びが変わっても、打つ先が替わらないように、決めておく。
+      this.#selection = { ...selection, address: active.address };
+    }
     this.#remember(view);
     const wanted = new Map<string, Target>();
     for (const { content } of view.slots) {
@@ -177,7 +184,7 @@ export class Workspace {
       const { key, route } = content.terminal;
       wanted.set(key, { machine: this.machines.find(({ name }) => name === route.machine) ?? machine, address: route.address });
     }
-    this.panes.show(wanted, view.active?.key ?? null);
+    this.panes.show(wanted, active?.key ?? null);
     return { kind: "view", view, panes: this.panes.shown, active: this.panes.active };
   }
 

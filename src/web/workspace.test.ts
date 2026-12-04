@@ -240,6 +240,18 @@ describe("アプリで並びが変わったら", () => {
     expect([shown(), workspace.panes.active]).toEqual([["t4", "t1"], typing]);
   });
 
+  test("付いていった先で端末が閉じられたら、そのタブに残る。ページを開き直しても、そのタブから始まる", async () => {
+    const draft = (...addresses: string[]) => ({ id: "notes", tabs: [tab("draft", ...addresses)] });
+    const web = { id: "web", tabs: [tab("dev", "t2")] };
+    openTerminal("t1");
+    await mount();
+    await rewrite({ spaces: [web, draft("t4", "t1")] });
+    await rewrite({ spaces: [web, draft("t4")] });
+    const view = opened();
+    expect([view?.kind === "view" && view.view.place?.tab.id, shown(), active()]).toEqual(["draft", ["t4"], null]);
+    expect(history.entries).toEqual(["list", { machine: "box", tab: "draft", address: "t1" }]);
+  });
+
   test("狭い画面で、打つ先が決まらないまま見せた端末も、左に端末が足されて、ほかに替わらない", async () => {
     wide.set(false);
     workspace.follow({ machine: "box", tab: "dev", address: null });
