@@ -30,6 +30,15 @@ export type Route = (request: Request, env: Env) => Promise<Response>;
 export const REGISTRATION_HEADER = "X-Registration";
 export const SIGNED_IN_UNTIL_HEADER = "X-Signed-In-Until";
 
+/** WebSocket のほかの、すべての答えに付けるヘッダー。画面のファイルに付けるものは、src/web/public/_headers にある。 */
+const HEADERS = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+  "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+};
+
 /**
  * `/api` と `/ws` の入口。`admit` が通さないリクエストには、設定もマシンも触らせない。
  * `routes` は門番が自分で答える POST の経路で、`admit` を通らない。
@@ -39,12 +48,10 @@ export function createHub(admit: Admit, routes: ReadonlyMap<string, Route> = new
     const { pathname } = new URL(request.url);
     if (!/^\/(api|ws)(\/|$)/.test(pathname)) return new Response("Not Found", { status: 404 });
     const route = routes.get(pathname);
-    if (route) {
-      if (request.method === "POST") return route(request, env);
-      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
-    }
+    if (route) return request.method === "POST" ? route(request, env) : refuseMethod("POST");
     const admission = await admit(request, env);
     if (admission.kind !== "admitted") return admission.response;
+    if (request.method !== "GET") return refuseMethod("GET");
 
     const config = readConfig(env);
     if (pathname === "/api/machines") return Response.json({ machines: [...config.machines.keys()] });
@@ -65,10 +72,14 @@ export function createHub(admit: Admit, routes: ReadonlyMap<string, Route> = new
       const response = await answer(request, env).catch(explainFailure);
       if (response.webSocket) return response;
       const fresh = new Response(response.body, response);
-      fresh.headers.set("Cache-Control", "no-store");
+      for (const [name, value] of Object.entries(HEADERS)) fresh.headers.set(name, value);
       return fresh;
     },
   };
+}
+
+function refuseMethod(allowed: string): Response {
+  return new Response("Method Not Allowed", { status: 405, headers: { Allow: allowed } });
 }
 
 /** 途中で失敗したリクエストは、通さない。 */

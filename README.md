@@ -234,7 +234,7 @@ SSH_KEY="$(cat <鍵のファイル>)" npm run dev
 | 400 | `badRequest` | 登録の本文に 6 桁の番号がない。間違いには数えない |
 | 503 | `unavailable` | Access の公開鍵を取れないなどで、通してよいかを確かめられない |
 
-門番を通ったあとは、設定にない名前は 404、WebSocket でなければ 426 を返す。設定が間違っていれば、`{"reason":"misconfigured","problem":"ACCESS_AUD に…"}` の形で、直すところを書いた 500 を返し、画面にも同じことを出す。門番の設定は、通すかを決める前に確かめる。どれも、マシンにはつながない。WebSocket のほかは、どの答えも `Cache-Control: no-store` を付ける。
+門番を通ったあとは、GET でなければ 405、設定にない名前は 404、WebSocket でなければ 426 を返す。設定が間違っていれば、`{"reason":"misconfigured","problem":"ACCESS_AUD に…"}` の形で、直すところを書いた 500 を返し、画面にも同じことを出す。門番の設定は、通すかを決める前に確かめる。どれも、マシンにはつながない。WebSocket のほかは、どの答えにも `Cache-Control: no-store` と、枠に入れることなどを禁じるヘッダーを付ける。
 
 WebSocket は、SSH の準備ができる前から送ってよい。閉じるときのコードは次のとおり。
 

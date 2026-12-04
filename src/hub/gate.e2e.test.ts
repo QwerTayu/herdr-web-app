@@ -63,7 +63,15 @@ async function send(path: string, sent: Sent = {}) {
     },
     ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
-  if (!response.webSocket) expect(response.headers.get("Cache-Control")).toBe("no-store");
+  if (!response.webSocket) {
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+      "referrer-policy": "no-referrer",
+      "strict-transport-security": "max-age=31536000",
+      "x-content-type-options": "nosniff",
+    });
+  }
   return response;
 }
 
@@ -196,6 +204,18 @@ describe("通すもの", () => {
   test("ほかのアプリの Cookie が混ざっていてもよい", async () => {
     const cookie = `CF_Authorization=not-read; ${mine}; theme=dark`;
     expect((await send("/api/machines", { cookie })).status).toBe(200);
+  });
+
+  test.each(["HEAD", "POST", "PUT", "DELETE"])("GET だけを受け、%s は 405 で断る。登録がなければ、それも言わない", async (method) => {
+    const sent = { method, headers: { Origin: ORIGIN } };
+    await withoutSsh(async () => {
+      for (const path of ["/api/machines", "/ws/box"]) {
+        const response = await send(path, { ...sent, cookie: mine });
+        expect([response.status, response.headers.get("Allow")]).toEqual([405, "GET"]);
+        expect((await send(path, sent)).status).toBe(403);
+        expect((await send(path, { ...sent, cookie: mine, token: null })).status).toBe(401);
+      }
+    });
   });
 
   // 同じ親のドメインのほかのサイトは、ブラウザが __Host- の名前とみなさないこの名前で、Cookie を置ける。
