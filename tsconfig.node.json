@@ -1,0 +1,10 @@
+{
+  // Node で動くもの: 設定ファイル
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo"
+  },
+  "include": ["*.config.ts"]
+}

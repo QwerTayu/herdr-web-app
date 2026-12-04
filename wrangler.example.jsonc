@@ -1,0 +1,13 @@
+// wrangler.jsonc に写してから、自分の環境の値に変える。wrangler.jsonc は git に入れない。
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "herdr-web-app",
+  "main": "src/hub/index.ts",
+  "compatibility_date": "2026-12-01",
+  // wrangler dev と deploy の前に、画面を作り直す
+  "build": { "command": "npx vite build", "watch_dir": ["src/web", "src/protocol"] },
+  // Access は独自ドメインにかける。workers.dev とプレビューの URL は Access を通らないので、出さない。
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./dist/web" }
+}
