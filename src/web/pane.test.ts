@@ -147,6 +147,19 @@ describe("つなぐ", () => {
     expect(hub.latest.attaches).toHaveLength(2);
   });
 
+  test.each([
+    ["internal", "opening", 2],
+    ["not_found", "refused", 1],
+    ["finished", "refused", 1],
+  ])("断られた端末を選び直すと、終わっていなければ、つなぎ直す（%s）", async (kind, state, attaches) => {
+    choose("t1");
+    attachTo(hub.latest, "t1").refuse(kind);
+    await settle();
+    expect(pane.state.get().kind).toBe("refused");
+    pane.choose();
+    expect([pane.state.get().kind, hub.latest.attaches.length]).toEqual([state, attaches]);
+  });
+
   describe("core が、今はつなげないと断ったら", () => {
     beforeEach(async () => {
       choose("t1");

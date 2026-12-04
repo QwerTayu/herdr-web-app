@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "preact/hooks";
-import { type CloseReason, HcError } from "../../protocol/index.ts";
+import type { CloseReason } from "../../protocol/index.ts";
 import type { Machine, MachineState, StopReason } from "../machine.ts";
-import type { Pane } from "../pane.ts";
+import { isOver, type Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
 
 const STOPPED: Record<StopReason, string> = {
@@ -108,7 +108,5 @@ export function Waiting({ machine, online }: { machine: Machine; online: string 
 }
 
 function refusal(error: Error): string {
-  const kind = error instanceof HcError ? error.kind : null;
-  if (kind === "not_found" || kind === "finished") return "この端末は終わっています。";
-  return `開けませんでした。${error.message}`;
+  return isOver(error) ? "この端末は終わっています。" : `開けませんでした。${error.message}`;
 }

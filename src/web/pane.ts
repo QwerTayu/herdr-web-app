@@ -164,8 +164,12 @@ export class Pane {
     const link = this.#link;
     if (link && (!link.acted || !sameSize(link.actual, link.told))) this.takeSize();
     if (link?.acted) this.#tellFocus(link);
+    const state = this.#state.get();
+    if (state.kind === "refused" && !isOver(state.error)) this.#state.set({ kind: "opening" });
+    if (this.#state.get().kind !== "opening") return;
     // 切れている間に選んでも、つながったときには、ほかの画面で使っているかもしれない。
-    if (this.#state.get().kind === "opening") this.#actsUntil = Date.now() + ACTS_MS;
+    this.#actsUntil = Date.now() + ACTS_MS;
+    this.#attach();
   }
 
   /** 見るのをやめて、画面ごと捨てる。端末は動き続ける。 */
@@ -380,6 +384,11 @@ export class Pane {
     if (state.kind === "open" && state.fitted === fitted) return;
     this.#state.set({ kind: "open", fitted });
   }
+}
+
+/** 断られたわけが、端末が終わっていること。選び直しても開けない。 */
+export function isOver(error: Error): boolean {
+  return error instanceof HcError && (error.kind === "not_found" || error.kind === "finished");
 }
 
 function sizeIn(event: TerminalEvent, address: string): Size | null {

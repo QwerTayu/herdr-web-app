@@ -158,6 +158,21 @@ describe("端末を選ぶと", () => {
   });
 });
 
+test.each([
+  ["一覧の端末", () => openTerminal("t3")],
+  ["タブ", () => openTab("logs")],
+  ["端末の見出し", () => workspace.choose(workspace.panes.active?.key ?? "")],
+])("一時的なエラーで開けなかった端末は、%sを押すと、開き直す", async (_, press) => {
+  openTab("logs");
+  for (const browser of browsers) browser.fitted(HALF);
+  socket.attaches[0]?.refuse("internal");
+  await settle();
+  expect(workspace.panes.active?.state.get().kind).toBe("refused");
+  press();
+  await mount();
+  expect([workspace.panes.active?.state.get().kind, attaches()]).toEqual(["open", ["t3 chosen", "t3 chosen"]]);
+});
+
 test("閉じたばかりの端末を選んでも（落としたファイルが間に合わなかったなど）、打つ先の端末の大きさを変えない", async () => {
   openTab("dev");
   await mount();
