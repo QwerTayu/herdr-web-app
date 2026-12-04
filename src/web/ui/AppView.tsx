@@ -63,7 +63,7 @@ function Workspace({ app, machines }: WorkspaceProps) {
           <ScreenArea app={app} />
           {target ? <PaneNotice state={state} takeSize={() => pane.takeSize()} /> : <p class="choose">端末を選んでください</p>}
         </div>
-        <KeyBar pane={pane} />
+        <KeyBar key={target && `${target.machine.name}/${target.address}`} pane={pane} />
       </main>
     </div>
   );

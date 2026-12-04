@@ -13,7 +13,7 @@ const KEYS: readonly { readonly key: NamedKey; readonly face: string; readonly l
 /** ボタンを押しても端末からフォーカスを移さない。移ると、ソフトキーボードが閉じる。 */
 const keepFocus = (event: Event) => event.preventDefault();
 
-/** ソフトキーボードにないキーと、「貼り付け」。 */
+/** ソフトキーボードにないキーと、「貼り付け」。貼り付ける欄の文字が別の端末に残らないように、端末ごとに作り直す。 */
 export function KeyBar({ pane }: { pane: Pane }) {
   const ctrl = useStore(pane.ctrl);
   const connected = useStore(pane.state).kind === "open";
@@ -22,10 +22,12 @@ export function KeyBar({ pane }: { pane: Pane }) {
 
   // iPhone の Safari は、押したその場で読み始めたときだけ、小さな「ペースト」の確認を出す。
   const paste = () => {
+    const { target } = pane;
     const reading = navigator.clipboard?.readText() ?? Promise.reject(new Error("クリップボードを読めない"));
     reading.then(
       (text) => {
-        if (!pane.paste(text)) setDraft(text);
+        // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
+        if (pane.target === target && !pane.paste(text)) setDraft(text);
       },
       () => setDraft(""),
     );

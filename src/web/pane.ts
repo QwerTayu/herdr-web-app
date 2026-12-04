@@ -88,6 +88,11 @@ export class Pane {
     return this.#state;
   }
 
+  /** 今選んでいる端末。別の端末を選ぶか、同じ端末を選び直すまで、同じオブジェクト。 */
+  get target(): Target | null {
+    return this.#choice?.target ?? null;
+  }
+
   /** 次に打つ 1 文字か、次に押す矢印に、Ctrl が付く。 */
   get ctrl(): Readable<boolean> {
     return this.#ctrl;

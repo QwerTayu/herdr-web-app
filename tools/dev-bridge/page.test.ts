@@ -140,17 +140,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect([count(up), count(down)]).toEqual([8, 28]);
   });
 
-  describe("端末の下の帯", () => {
-    const TERMINAL = ".xterm-helper-textarea";
-    const PASTE = ".keys .paste";
-    const FIELD = ".paste-field textarea";
-    const SEND = ".paste-field [type=submit]";
+  const TERMINAL = ".xterm-helper-textarea";
+  const PASTE = ".keys .paste";
+  const FIELD = ".paste-field textarea";
+  const SEND = ".paste-field [type=submit]";
 
-    /** 「貼り付け」を押したあと、クリップボードを読み終えるか断られるかを、テストが決める。 */
-    const holdClipboard = () =>
-      page.evaluate(
-        "navigator.clipboard.readText = () => new Promise((resolve, reject) => Object.assign(window, { clipboard: { resolve, reject } }))",
-      );
+  /** 「貼り付け」を押したあと、クリップボードを読み終えるか断られるかを、テストが決める。 */
+  const holdClipboard = () =>
+    page.evaluate(
+      "navigator.clipboard.readText = () => new Promise((resolve, reject) => Object.assign(window, { clipboard: { resolve, reject } }))",
+    );
+
+  describe("端末の下の帯", () => {
     const tap = async (selector: string) => {
       const { x, y, width, height } = await rectOf(selector);
       await page.touchscreen.tap(x + width / 2, y + height / 2);
@@ -209,6 +210,34 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await page.evaluate('clipboard.resolve("long text")');
       await page.waitForSelector(FIELD);
       expect(await textIn(FIELD)).toBe("long text");
+    });
+  });
+
+  describe("貼り付けの途中で別の端末に移ったら", () => {
+    test("貼り付ける欄の文字を、移った先に持ち込まない", async () => {
+      await openPage(DEVICES.ipad);
+      await choose("t1");
+      await holdClipboard();
+      await page.locator(PASTE).click();
+      await page.evaluate("clipboard.reject()");
+      await page.waitForSelector(FIELD);
+      await page.keyboard.type("for t1");
+      await choose("t2");
+      await page.waitForSelector(PASTE);
+      expect(await page.$(FIELD)).toBeNull();
+    });
+
+    test("読み終えたクリップボードを、移った先に貼り付けない", async () => {
+      await openPage(DEVICES.ipad);
+      await choose("t1");
+      await holdClipboard();
+      await page.locator(PASTE).click();
+      const channel = await choose("t2");
+      await page.evaluate('clipboard.resolve("for t1")');
+      // 届いた順に並ぶので、次に押したものだけが届いていれば、貼り付けは送っていない。
+      await page.locator('.keys [aria-label="Ctrl+C"]').click();
+      expect(await until(() => line.typed(channel))).toBe("\x03");
+      expect(await page.$(FIELD)).toBeNull();
     });
   });
 
