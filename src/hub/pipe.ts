@@ -1,0 +1,92 @@
+/**
+ * 中継が終わったわけと、ブラウザに送る WebSocket の閉じ方。コードの意味は画面と決めてある。
+ * 理由は画面にそのまま出せるように、アドレス・ユーザー名・秘密の値を入れない。
+ */
+export const ENDINGS = {
+  ended: { code: 1000, reason: "マシンの側が終わった" },
+  left: { code: 1000, reason: "ブラウザが閉じた" },
+  hostKeyMismatch: { code: 4001, reason: "ホスト鍵が設定と合わない" },
+  loginRefused: { code: 4002, reason: "SSH のログインを断られた" },
+  unreachable: { code: 4003, reason: "マシンに届かない" },
+  overflow: { code: 1011, reason: "マシンに送りきれないデータが溜まった" },
+  failed: { code: 1011, reason: "マシンとの接続が切れた" },
+} as const;
+
+export type Ending = keyof typeof ENDINGS;
+
+/** ブラウザから届き、まだマシンに送っていないデータの上限。 */
+export const MAX_UNSENT_BYTES = 16 * 1024 * 1024;
+
+/** ブラウザとつながった WebSocket。 */
+export type Browser = Pick<WebSocket, "addEventListener" | "send" | "close">;
+
+/** 呼んだ順に送り、送ったら `sent` を呼ぶ。 */
+export type Write = (bytes: Uint8Array, sent: () => void) => void;
+
+/** マシンの側で起きること。 */
+export interface RemoteEvents {
+  opened(write: Write): void;
+  data(bytes: Uint8Array): void;
+  /** `detail` はログにだけ出す。 */
+  ended(ending: Ending, detail: string): void;
+}
+
+/** マシンにつなぎ始め、切るための関数を返す。`events` は、返したあとに呼ぶ。切る関数は、つなぎかけでも使える。 */
+export type Dial = (events: RemoteEvents) => () => void;
+
+type State =
+  | { readonly kind: "connecting"; readonly waiting: Uint8Array[] }
+  | { readonly kind: "piping"; readonly write: Write }
+  | { readonly kind: "closed" };
+
+/** ブラウザとマシンの間で、バイト列を中身を見ずに流す。片方が終わったら、もう片方を 1 度だけ閉じる。 */
+export function pipe(browser: Browser, dial: Dial): void {
+  let state: State = { kind: "connecting", waiting: [] };
+  let unsent = 0;
+
+  const end = (ending: Ending, detail: string): void => {
+    if (state.kind === "closed") return;
+    state = { kind: "closed" };
+    hangUp();
+    const { code, reason } = ENDINGS[ending];
+    if (code !== 1000) console.warn(`${reason}（${code}）: ${detail}`);
+    browser.close(code, reason);
+  };
+
+  const send = (write: Write, bytes: Uint8Array): void =>
+    write(bytes, () => {
+      unsent -= bytes.length;
+    });
+
+  const hangUp = dial({
+    opened(write) {
+      if (state.kind !== "connecting") return;
+      const { waiting } = state;
+      state = { kind: "piping", write };
+      for (const bytes of waiting) send(write, bytes);
+    },
+    data(bytes) {
+      if (state.kind === "piping") browser.send(new Uint8Array(bytes).buffer);
+    },
+    ended: end,
+  });
+
+  // Blob の中身は待たないと取り出せない。届いた順を保つため、前のものが済んでから次に進む。
+  let previous = Promise.resolve();
+  const inOrder = (step: () => void | Promise<void>): void => {
+    previous = previous.then(step).catch((error: unknown) => end("failed", String(error)));
+  };
+
+  browser.addEventListener("message", ({ data }: { data: ArrayBuffer | Blob | string }) => {
+    const message = typeof data === "string" ? new Blob([data]) : data;
+    unsent += message instanceof Blob ? message.size : message.byteLength;
+    if (unsent > MAX_UNSENT_BYTES) return end("overflow", `${unsent} バイト`);
+    inOrder(async () => {
+      const bytes = new Uint8Array(message instanceof Blob ? await message.arrayBuffer() : message);
+      if (state.kind === "connecting") state.waiting.push(bytes);
+      else if (state.kind === "piping") send(state.write, bytes);
+    });
+  });
+  browser.addEventListener("close", () => inOrder(() => end("left", "")));
+  browser.addEventListener("error", () => end("left", ""));
+}
