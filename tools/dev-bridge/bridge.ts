@@ -1,0 +1,130 @@
+// Hub の代わりに、手元で画面を動かすサーバー。開発だけに使い、公開する成果物には入らない。
+// Access・登録・SSH がないので、外からは使えないように 127.0.0.1 で待ち受け、Host と Origin を確かめる。
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join } from "node:path";
+import { createServer as createVite } from "vite";
+import { type WebSocket, WebSocketServer } from "ws";
+import type { Connect } from "./machines.ts";
+
+export type Bridge = {
+  readonly url: string;
+  /** つながっている WebSocket を、閉じる合図なしに切る。画面にはコード 1006 で見える。 */
+  dropAll(): void;
+  close(): Promise<void>;
+};
+
+/** 画面のファイルの出し方。 */
+type Page = { readonly serve: RequestListener; close(): Promise<void> };
+
+const ROOT = join(import.meta.dirname, "../..");
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+};
+
+/** src/web を、直すとすぐに変わるように出す。 */
+export async function sourcePage(server: Server): Promise<Page> {
+  const vite = await createVite({
+    configFile: join(ROOT, "vite.config.ts"),
+    root: join(ROOT, "src/web"),
+    server: { middlewareMode: true, hmr: { server } },
+    logLevel: "warn",
+  });
+  return { serve: vite.middlewares, close: () => vite.close() };
+}
+
+/** `vite build` が作った、公開するものと同じファイルを出す。 */
+export async function builtPage(): Promise<Page> {
+  return {
+    async serve(request, response) {
+      // URL が `..` を消すので、dist/web の外は読めない。
+      const path = pathOf(request) === "/" ? "/index.html" : pathOf(request);
+      const file = await readFile(join(ROOT, "dist/web", path)).catch(() => null);
+      if (!file) return refuse(response, 404);
+      response.setHeader("content-type", CONTENT_TYPES[extname(path)] ?? "application/octet-stream");
+      response.end(file);
+    },
+    async close() {},
+  };
+}
+
+export async function startBridge(
+  port: number,
+  machines: Readonly<Record<string, Connect>>,
+  openPage: (server: Server) => Promise<Page> = sourcePage,
+): Promise<Bridge> {
+  const server = createServer((request, response) => {
+    if (!isOurHost(request)) return refuse(response, 403);
+    const path = pathOf(request);
+    if (path === "/api/machines") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ machines: Object.keys(machines) }));
+    } else if (path.startsWith("/api/") || path.startsWith("/ws/")) {
+      refuse(response, 404);
+    } else {
+      page.serve(request, response);
+    }
+  });
+  const page = await openPage(server);
+  const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+
+  server.on("upgrade", (request, socket, head) => {
+    const path = pathOf(request);
+    // ほかの WebSocket は、Vite が画面の差し替えに使う。
+    if (!path.startsWith("/ws/")) return;
+    const connect = machines[decodeURIComponent(path.slice("/ws/".length))];
+    if (!isOurHost(request) || request.headers.origin !== `http://${request.headers.host}` || !connect) {
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      return;
+    }
+    sockets.handleUpgrade(request, socket, head, (webSocket) => relay(webSocket, connect));
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  const address = server.address() as AddressInfo;
+  const hosts = [`127.0.0.1:${address.port}`, `localhost:${address.port}`];
+
+  function isOurHost(request: IncomingMessage): boolean {
+    return hosts.includes(request.headers.host ?? "");
+  }
+
+  return {
+    url: `http://${hosts[0]}/`,
+    dropAll() {
+      for (const client of sockets.clients) client.terminate();
+    },
+    async close() {
+      for (const client of sockets.clients) client.terminate();
+      await page.close();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+function relay(webSocket: WebSocket, connect: Connect): void {
+  const link = connect(
+    (bytes) => webSocket.send(bytes),
+    (code) => webSocket.close(code),
+  );
+  webSocket.binaryType = "nodebuffer";
+  webSocket.on("message", (data) => link.write(data as Buffer));
+  webSocket.on("close", () => link.end());
+  webSocket.on("error", () => webSocket.terminate());
+}
+
+function pathOf(request: IncomingMessage): string {
+  return new URL(request.url ?? "/", "http://localhost").pathname;
+}
+
+function refuse(response: ServerResponse, status: number): void {
+  response.statusCode = status;
+  response.end();
+}

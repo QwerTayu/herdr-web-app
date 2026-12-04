@@ -1,10 +1,10 @@
 {
-  // Node で動くもの: 設定ファイルとテスト
+  // Node で動くもの: 設定ファイル、src/protocol のテスト、開発の道具
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2024"],
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo"
   },
-  "include": ["*.config.ts", "src/protocol/**/*.test.ts", "src/protocol/**/*.live.ts"]
+  "include": ["*.config.ts", "src/protocol/**/*.test.ts", "src/protocol/**/*.live.ts", "tools/**/*.ts"]
 }
