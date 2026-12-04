@@ -274,6 +274,156 @@ describe("登録", () => {
   });
 });
 
+describe("登録を外すように頼んだ答えが、届かないとき", () => {
+  const unregistered = refusal(403, { reason: "register" });
+  const noAnswer = async () => Promise.reject(new TypeError("Failed to fetch"));
+  const PLAIN = { kind: "registrationNeeded", attempt: { kind: "none" } };
+  const LOGOUT = "/cdn-cgi/access/logout";
+  /** 登録がなくなっていたときの終わり方。すべてなら、ほかのブラウザの登録が残っているかもしれないので、人に任せる。 */
+  const ENDS = [
+    ["this", { screen: PLAIN, visits: [LOGOUT] }],
+    ["all", { screen: { kind: "registrationNeeded", attempt: { kind: "unregisterRefused" } }, visits: [] }],
+  ] as const;
+  const endOf = (app: App) => ({ screen: app.state.get(), visits: hub.visits });
+
+  /** 登録がなくなったブラウザの接続を、Hub が切り、つなぎ直しも断る。 */
+  async function cut(socket: FakeSocket): Promise<void> {
+    hub.machines = unregistered;
+    socket.drop(1011);
+    await vi.advanceTimersByTimeAsync(1_000);
+    hub.latest.drop();
+    await settle();
+  }
+
+  /** 頼んだが、答えがなく、Hub にもう一度聞くこともできなかったところ。 */
+  async function startUnsure(browsers: "this" | "all") {
+    const tab = await startReady();
+    const { machines } = hub;
+    hub.posted = noAnswer;
+    hub.machines = noAnswer;
+    expect(await tab.app.unregister(browsers)).toBe(false);
+    await settle();
+    expect(tab.app.state.get().kind).toBe("ready");
+    return { ...tab, letIn: () => (hub.machines = machines) };
+  }
+
+  test.each(ENDS)("登録がまだあるかを Hub に聞き、なくなっていれば、接続が切れるのを待たずに終える（%s）", async (browsers, end) => {
+    const { app } = await startReady();
+    hub.posted = noAnswer;
+    hub.machines = unregistered;
+    await app.unregister(browsers);
+    await settle();
+    expect(endOf(app)).toEqual(end);
+  });
+
+  test.each(ENDS)("答えを待つ間に、先に接続を断られても、同じに終える（%s）", async (browsers, end) => {
+    const { app, boxSocket } = await startReady();
+    const { promise, reject } = Promise.withResolvers<Partial<Response>>();
+    hub.posted = () => promise;
+    const asked = app.unregister(browsers);
+    await cut(boxSocket);
+    expect(endOf(app)).toEqual(end);
+    reject(new TypeError("Failed to fetch"));
+    await asked;
+    await settle();
+    expect(endOf(app)).toEqual(end);
+  });
+
+  test.each(ENDS)("答えがないとわかってから接続を断られても、同じに終える（%s）", async (browsers, end) => {
+    const { app, boxSocket } = await startUnsure(browsers);
+    await cut(boxSocket);
+    expect(endOf(app)).toEqual(end);
+  });
+
+  test.each(ENDS)("ほかのタブが先に断られても、頼んだタブは同じに終える（%s）", async (browsers, end) => {
+    const other = await startReady();
+    const { app } = await startUnsure(browsers);
+    await cut(other.boxSocket);
+    expect(endOf(app)).toEqual(end);
+    expect(other.app.state.get()).toEqual(PLAIN);
+  });
+
+  test("先に接続を断られたあとで、すべて外せたと答えが届いたら、ログアウトする", async () => {
+    const { app, boxSocket } = await startReady();
+    const { promise, resolve } = Promise.withResolvers<Partial<Response>>();
+    hub.posted = () => promise;
+    const asked = app.unregister("all");
+    await cut(boxSocket);
+    expect(hub.visits).toEqual([]);
+    resolve({ ok: true, status: 204 });
+    await asked;
+    expect(hub.visits).toEqual([LOGOUT]);
+  });
+
+  describe("頼んだことを忘れ、あとで登録が切れても、勝手にログアウトしない", () => {
+    test.each(["this", "all"] as const)("「やめる」を押した（%s）", async (browsers) => {
+      const { app, boxSocket } = await startUnsure(browsers);
+      app.keepRegistration();
+      await cut(boxSocket);
+      expect(endOf(app)).toEqual({ screen: PLAIN, visits: [] });
+    });
+
+    test("登録がなくなったとわかって、登録し直した", async () => {
+      const { app, boxSocket } = await startReady();
+      const { machines } = hub;
+      const { promise, reject } = Promise.withResolvers<Partial<Response>>();
+      hub.posted = () => promise;
+      const asked = app.unregister("all");
+      await cut(boxSocket);
+      reject(new TypeError("Failed to fetch"));
+      await asked;
+      hub.posted = async () => ({ ok: true, status: 204 });
+      hub.machines = machines;
+      await app.register("123456");
+      expect(app.state.get().kind).toBe("ready");
+      hub.latest.open();
+      await settle();
+      await cut(hub.latest);
+      expect(endOf(app)).toEqual({ screen: PLAIN, visits: [] });
+    });
+
+    test("すぐに聞いて、登録がまだあるとわかった", async () => {
+      const { app, boxSocket } = await startReady();
+      hub.posted = refusal(503, { reason: "unavailable" });
+      expect(await app.unregister("this")).toBe(false);
+      await settle();
+      await cut(boxSocket);
+      expect(endOf(app)).toEqual({ screen: PLAIN, visits: [] });
+    });
+
+    test.each([
+      ["ネットワークが戻ったとき", async () => void page.dispatchEvent(new Event("online"))],
+      ["5 分ごとの確かめ", () => vi.advanceTimersByTimeAsync(5 * MINUTE)],
+    ])("%sに、登録がまだあるとわかった", async (_, wait) => {
+      const { app, boxSocket, letIn } = await startUnsure("this");
+      letIn();
+      await wait();
+      await settle();
+      await cut(boxSocket);
+      expect(endOf(app)).toEqual({ screen: PLAIN, visits: [] });
+    });
+  });
+
+  test("頼む前や、答えを待つ間に聞いた「まだある」では、頼んだことを忘れない", async () => {
+    const { app, boxSocket, letIn } = await startUnsure("this");
+    const late = Promise.withResolvers<void>();
+    letIn();
+    const { machines } = hub;
+    hub.machines = () => late.promise.then(machines);
+    page.dispatchEvent(new Event("online"));
+    const second = Promise.withResolvers<Partial<Response>>();
+    hub.posted = () => second.promise;
+    const asked = app.unregister("this");
+    late.resolve();
+    page.dispatchEvent(new Event("online"));
+    await settle();
+    await cut(boxSocket);
+    expect(endOf(app)).toEqual({ screen: PLAIN, visits: [LOGOUT] });
+    second.reject(new TypeError("Failed to fetch"));
+    await asked;
+  });
+});
+
 describe("Hub に入れてもらえなくなったら", () => {
   /** 端末を開き、中身が写っているタブ。 */
   async function openTab() {

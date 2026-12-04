@@ -19,6 +19,8 @@ const HOP_BY_HOP = /^(host|connection|upgrade|content-length|transfer-encoding|s
 export class Edge {
   /** Access のログインが切れる時刻（1970 年からのミリ秒）。 */
   signedInUntil = 0;
+  /** POST を Worker に渡すが、答えをブラウザに返さずに切る。 */
+  losesAnswers = false;
   readonly #access: FakeAccess;
   readonly #hub: LocalHub;
   readonly #sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
@@ -88,6 +90,7 @@ export class Edge {
       redirect: "manual",
       ...(chunks.length === 0 ? {} : { body: Buffer.concat(chunks) }),
     });
+    if (this.losesAnswers && request.method === "POST") return void response.destroy();
     const headers = [...answer.headers].filter(([name]) => !/^(content-encoding|content-length|transfer-encoding)$/.test(name));
     response.writeHead(answer.status, headers.flat());
     response.end(Buffer.from(await answer.arrayBuffer()));

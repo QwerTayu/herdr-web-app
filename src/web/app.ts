@@ -22,7 +22,7 @@ type Ready = { readonly kind: "ready"; readonly machines: readonly Machine[]; re
 /** 登録の番号を送ったところ。 */
 export type Attempt =
   | { readonly kind: "none" }
-  /** 番号はまだ送っていない。すべての登録を外そうとしたが、このブラウザの登録がなくなっていて、断られた。 */
+  /** 番号はまだ送っていない。すべての登録を外そうとしたが、外せたとわからないうちに、このブラウザの登録がなくなっていた。 */
   | { readonly kind: "unregisterRefused" }
   | { readonly kind: "sending" }
   /** 6 桁の数字でないので、送らなかった。 */
@@ -41,6 +41,9 @@ export type Attempt =
  */
 const CHECK_MS = 5 * 60_000;
 
+/** 人が頼んだ、登録を外すこと。 */
+type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
+
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、選んだ端末を 1 つ開く。 */
 export class App {
   readonly #createPane: () => Pane;
@@ -51,11 +54,13 @@ export class App {
   #failures = 0;
   /** 画面が隠れるか、見えるたびに、数え直す。 */
   #checking: ReturnType<typeof setInterval> | undefined;
+  /** 外せたかどうかが、まだわからないもの。答えが届かなくても、Hub では外れていることがある。ページを開き直すと忘れる。 */
+  #unregistering: Unregistering | null = null;
 
   constructor(createPane = () => new Pane()) {
     this.#createPane = createPane;
     this.#tabs.onmessage = ({ data }: MessageEvent<Barred | { readonly kind: "registered" }>) => {
-      if (data.kind !== "registered") this.#leave(screenFor(data));
+      if (data.kind !== "registered") this.#leave(data);
       else if (this.#state.get().kind === "registrationNeeded") void this.#load();
     };
     addEventListener("popstate", () => this.#follow(false));
@@ -112,16 +117,30 @@ export class App {
 
   /** 登録を外し、Access からもログアウトする。外せたかどうかわからなければ false。 */
   async unregister(browsers: Browsers): Promise<boolean> {
+    this.#unregistering = { browsers, sending: true };
     const reply = await unregisterBrowsers(browsers).catch(() => null);
-    if (reply === null) return false;
+    if (reply === null) {
+      // 待つ間に断られていれば、もう `#leave` が続きを済ませている。
+      if (this.#unregistering) this.#unregistering = { browsers, sending: false };
+      void this.#confirm();
+      return false;
+    }
     if (reply.kind === "ok") {
+      this.#unregistering = null;
       // 先に端末の中身を捨てる。「戻る」で、ブラウザが取っておいたページが出ることがある。
       this.#barred({ kind: "registrationNeeded" });
       signOut();
+    } else if (reply.kind === "signInNeeded") {
+      this.#barred(reply, { ...reply, unregistering: browsers });
     } else {
-      this.#barred(reply, screenForRefusal(reply, browsers));
+      this.#barred(reply);
     }
     return true;
+  }
+
+  /** 人が、登録を外すのをやめた。 */
+  keepRegistration(): void {
+    this.#unregistering = null;
   }
 
   /** 画面に戻ったか、ネットワークが戻った。 */
@@ -147,16 +166,20 @@ export class App {
   }
 
   /**
-   * どのマシンにもつながず、つなぎ直してもいなければ、登録がなくなっても断られることがないので、Hub に聞く。
-   * 答えがなければ、何も変えない。
+   * 登録がまだあるかを、Hub に聞く。聞くのは、どのマシンにもつながず、つなぎ直してもいないので断られることがないときと、
+   * 登録を外せたかどうかがわからないとき。答えがなければ、何も変えない。
    */
   async #confirm(): Promise<void> {
     const state = this.#state.get();
-    if (state.kind !== "ready") return;
-    if (!state.machines.every((machine) => ["paused", "stopped"].includes(machine.state.get().kind))) return;
+    const unregistering = this.#unregistering;
+    if (state.kind !== "ready" || unregistering?.sending) return;
+    const resting = state.machines.every((machine) => ["paused", "stopped"].includes(machine.state.get().kind));
+    if (!resting && !unregistering) return;
     const reply = await fetchMachines().catch(() => null);
-    if (reply === null || reply.kind === "ok" || this.#state.get() !== state) return;
-    this.#barred(reply);
+    if (reply === null || this.#state.get() !== state) return;
+    if (reply.kind !== "ok") this.#barred(reply);
+    // 聞いたあとに頼まれたことは、忘れない。
+    else if (this.#unregistering === unregistering) this.#unregistering = null;
   }
 
   async #load(): Promise<void> {
@@ -180,19 +203,25 @@ export class App {
   }
 
   /** Hub に入れてもらえなくなった。ほかのタブにもすぐに伝える。 */
-  #barred(why: Barred, screen = screenFor(why)): void {
+  #barred(why: Barred, screen?: AppState): void {
     this.#tabs.postMessage(why);
-    this.#leave(screen);
+    this.#leave(why, screen);
   }
 
-  /** 接続と、端末の中身・名前・フォルダをすべて捨てて、`screen` を見せる。 */
-  #leave(screen: AppState): void {
+  /**
+   * 接続と、端末の中身・名前・フォルダをすべて捨てて、`screen` を見せる。
+   * このブラウザの登録を外すように頼まれていて、登録がなくなっていたら、ログアウトもする。
+   */
+  #leave(why: Barred, screen = screenFor(why, this.#unregistering?.browsers)): void {
     const state = this.#state.get();
     if (state.kind !== "ready") return;
-    if (screen.kind === "registrationNeeded") forgetPlace();
+    const signsOut = why.kind === "registrationNeeded" && this.#unregistering?.browsers === "this";
+    this.#unregistering = null;
+    if (why.kind === "registrationNeeded") forgetPlace();
     state.pane.dispose();
     for (const machine of state.machines) machine.dispose();
     this.#state.set(screen);
+    if (signsOut) signOut();
   }
 
   /** 履歴にある端末を開く。なければ一覧に戻る。 */
@@ -208,18 +237,8 @@ export class App {
   }
 }
 
-/** `browsers` の登録を外そうとして、断られたときの画面。 */
-function screenForRefusal(why: Barred, browsers: Browsers): AppState {
-  switch (why.kind) {
-    case "signInNeeded":
-      return { ...why, unregistering: browsers };
-    case "registrationNeeded":
-      return { ...why, attempt: { kind: "unregisterRefused" } };
-    case "misconfigured":
-      return why;
-  }
-}
-
-function screenFor(why: Barred): AppState {
-  return why.kind === "registrationNeeded" ? { ...why, attempt: { kind: "none" } } : why;
+/** `unregistering` は、外せたかどうかがまだわからないもの。 */
+function screenFor(why: Barred, unregistering?: Browsers): AppState {
+  if (why.kind !== "registrationNeeded") return why;
+  return { ...why, attempt: { kind: unregistering === "all" ? "unregisterRefused" : "none" } };
 }

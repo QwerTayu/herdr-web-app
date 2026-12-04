@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App, Attempt } from "../app.ts";
-import type { Browsers } from "../hub.ts";
+import { type Browsers, signOut } from "../hub.ts";
 
 /** 1Password の番号で、このブラウザを登録する画面。 */
 export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt }) {
@@ -28,6 +28,10 @@ export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt 
       </p>
       <button type="submit" disabled={sending}>
         {sending ? "確かめています" : "登録する"}
+      </button>
+      {/* 共用の PC で登録がなくなり、登録し直さずに離れる人のため。 */}
+      <button type="button" disabled={sending} onClick={signOut}>
+        ログアウトする
       </button>
     </form>
   );
@@ -80,7 +84,11 @@ export function Unregister({ app }: { app: App }) {
   useLayoutEffect(() => opener.current?.focus(), [pressed]);
 
   if (pressed?.asking) {
-    return <Ask app={app} browsers={pressed.browsers} onCancel={() => setPressed({ ...pressed, asking: false })} />;
+    const cancel = () => {
+      app.keepRegistration();
+      setPressed({ ...pressed, asking: false });
+    };
+    return <Ask app={app} browsers={pressed.browsers} onCancel={cancel} />;
   }
   return (["this", "all"] as const).map((browsers) => (
     <button

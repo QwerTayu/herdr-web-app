@@ -423,6 +423,57 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     return `置いてきたブラウザは ${elapsed} ms で移った`;
   });
 
+  await step("外した答えが届かなくても、登録がなくなっていれば、このブラウザだけならログアウトまで進み、すべてなら人に任せる", async () => {
+    const registerAgain = async () => {
+      await forgetCodes();
+      assert.equal(await register(phone.code()), 204);
+      await useTerminal(viewport, "secret");
+      if (viewport.hasTouch) await button("‹ 一覧").click();
+    };
+    const unregister = async (opener: string, confirm: string) => {
+      await button(opener).click();
+      // 「すべて外す」は、出てすぐには押せない。
+      await page.waitForFunction("document.getAnimations().length === 0");
+      await button(confirm).click();
+    };
+    await registerAgain();
+    edge.losesAnswers = true;
+    await unregister("すべてのブラウザの登録を外す", "すべて外す");
+    await shown("ほかのブラウザの登録を外せたかどうかわかりません。");
+    edge.losesAnswers = false;
+    await expectNoTerminals();
+    await shoot(`${name}-11-answer-lost`);
+    // 開き直すと、外そうとしたことは忘れる。ログアウトはできる。
+    await page.reload();
+    assert.doesNotMatch(await shown("このブラウザを登録する"), /わかりません/);
+    await button("ログアウトする").click();
+    await shown("logged out");
+    await page.goto(HUB);
+    await signIn();
+
+    await registerAgain();
+    await page.setOfflineMode(true);
+    await unregister("このブラウザの登録を外す", "外す");
+    await shown("Hub から答えがないので");
+    await button("やめる").click();
+    await page.waitForSelector(".unregister");
+    // ほかのタブからの知らせ。やめたあとなので、ログアウトはしない。
+    await page.evaluate('new BroadcastChannel("herdr-web-app").postMessage({ kind: "registrationNeeded" })');
+    await shown("このブラウザを登録する");
+    await page.setOfflineMode(false);
+    await page.reload();
+    await shown("接続中");
+
+    edge.losesAnswers = true;
+    await unregister("このブラウザの登録を外す", "外す");
+    await shown("logged out");
+    edge.losesAnswers = false;
+    await expectNoTerminals();
+    await page.goto(HUB);
+    await signIn();
+    await shown("このブラウザを登録する");
+  });
+
   await step("Content-Security-Policy は、この画面が使うものを 1 つも止めず、外のホストは止める", async () => {
     assert.equal(problems.join("\n"), "");
     const response = await page.goto(HUB);
