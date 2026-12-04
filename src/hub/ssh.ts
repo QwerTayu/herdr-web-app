@@ -54,10 +54,14 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
       // code が数なのは、相手が送ってきた DISCONNECT だけ。sshd は、試した回数が上限に届くと、断る返事の代わりに送る。
       const disconnected = "code" in error && typeof error.code === "number";
       if (error.level === "client-authentication" || (loggingIn && disconnected)) ended("loginRefused", error.message);
-      else if (HOST_NOT_PROVEN.has(error.message)) ended("hostKeyMismatch", error.message);
-      else lost(error.message);
+      else if (HOST_NOT_PROVEN.has(error.message)) {
+        // 相手が誰かわからないので、送りかけのものを待たない。
+        socket.destroy();
+        ended("hostKeyMismatch", error.message);
+      } else lost(error.message);
     });
     client.on("ready", () => {
+      if (!loggingIn) return;
       loggingIn = false;
       // マシンの authorized_keys でも、この鍵で動くコマンドを `hc connect` に固定しておく。
       client.exec("hc connect", (error, stream) => {
@@ -84,7 +88,12 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
       username: machine.user,
       privateKey: sshKey,
       authHandler: ["publickey"],
-      hostVerifier: (key: Buffer) => key.equals(machine.hostKey),
+      hostVerifier: (key: Buffer, verify: (valid: boolean) => void) => {
+        const valid = key.equals(machine.hostKey);
+        verify(valid);
+        // ssh2 は、断ったあとも、同じかたまりで届いた続きを読み、ログインの署名まで進む。例外で抜けて、そこで止める。
+        if (!valid) throw new Error("ホスト鍵を断った");
+      },
       algorithms: {
         serverHostKey: ["ssh-ed25519"],
         // chacha20-poly1305 は、Workers が断る「その場で作る WebAssembly」を使う。

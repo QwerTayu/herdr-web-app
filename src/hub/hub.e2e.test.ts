@@ -9,6 +9,7 @@ import ssh2 from "ssh2";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
 import { readConfig, readGateConfig } from "./config.ts";
+import { rushing } from "./testing/fake-sshd.ts";
 import { example, startHub, type Vars } from "./testing/local-hub.ts";
 import { Line, makeKey, type Sshd, startSshd, unusedPort, waitFor } from "./testing/local-ssh.ts";
 
@@ -143,6 +144,7 @@ beforeAll(async () => {
   const ecdsaOnly = await keepLine(Line.to(ecdsaSshd.port));
   const oneTry = await keepLine(Line.to(oneTrySshd.port));
   const fake = await keepLine(impostor());
+  const rush = await keepLine(rushing(otherKey, loginKey));
   const vanish = await keepLine(vanishing());
   const silent = await keepLine(Line.serve((socket) => void socket.resume()));
   const refuse = await keepLine(
@@ -157,6 +159,7 @@ beforeAll(async () => {
       "changed-key": { ...machine, address: `127.0.0.1:${box.port}`, hostKey: otherKey.publicKey },
       "ecdsa-only": { ...machine, address: `127.0.0.1:${ecdsaOnly.port}` },
       impostor: { ...machine, address: `127.0.0.1:${fake.port}` },
+      rushing: { ...machine, address: `127.0.0.1:${rush.port}` },
       "other-user": { ...machine, address: `127.0.0.1:${box.port}`, user: "no-such-user" },
       "one-try": { ...machine, address: `127.0.0.1:${oneTry.port}` },
       vanishing: { ...machine, address: `127.0.0.1:${vanish.port}` },
@@ -332,6 +335,11 @@ describe("ホスト鍵", () => {
     const browser = await open("impostor");
     expect(await browser.closed()).toMatchObject({ code: 4001 });
     expect(impostorLogins).toEqual([]);
+  });
+
+  test("違う鍵と、ログインが通るところまでを 1 度に送ってきても、4001 で閉じる", async () => {
+    const browser = await open("rushing");
+    expect(await browser.closed()).toMatchObject({ code: 4001 });
   });
 });
 
