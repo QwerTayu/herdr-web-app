@@ -53,8 +53,11 @@ export class HcConnection {
   #nextId = HELLO_ID + 1;
   readonly #calls = new Map<number, Call>();
   readonly #channels = new Map<number, Channel>();
-  /** `events.subscribe` の channel には、返事より先にイベントが届くことがある。返事が来るまで取っておく。 */
-  readonly #early = new Map<number, Uint8Array[]>();
+  /**
+   * まだ開いていない channel に届いたフレーム。`events.subscribe` では、返事より先にイベントが届くことがある。
+   * 断られた attach の CLOSE のように、開かれないまま残るものもある。番号は使い回されないので、ほかに混ざらない。
+   */
+  readonly #early = new Map<number, Frame[]>();
 
   /** hello を送って framed mode に切り替える。 */
   static open(transport: Transport): Promise<HcConnection> {
@@ -181,7 +184,7 @@ export class HcConnection {
     this.#channels.set(number, channel);
     const early = this.#early.get(number) ?? [];
     this.#early.delete(number);
-    for (const data of early) channel.receive(data);
+    for (const frame of early) this.#receive(frame);
   }
 
   #receive(frame: Frame): void {
@@ -191,13 +194,14 @@ export class HcConnection {
       return;
     }
     const channel = this.#channels.get(frame.channel);
-    if (frame.kind === "data") {
-      if (channel) channel.receive(frame.data);
-      else this.#early.set(frame.channel, [...(this.#early.get(frame.channel) ?? []), frame.data]);
+    if (!channel) {
+      // 両側が同時に閉じると、終わった channel にもう 1 つ届く CLOSE も、ここに来る。
+      this.#early.set(frame.channel, [...(this.#early.get(frame.channel) ?? []), frame]);
+    } else if (frame.kind === "data") {
+      channel.receive(frame.data);
     } else if (frame.kind === "close") {
-      // 両側が同時に閉じると、終わった channel にもう 1 つ CLOSE が届く。
       this.#channels.delete(frame.channel);
-      channel?.end(frame.reason ? { kind: "ended", ...frame.reason } : { kind: "detached" });
+      channel.end(frame.reason ? { kind: "ended", ...frame.reason } : { kind: "detached" });
     }
   }
 

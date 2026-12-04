@@ -321,6 +321,17 @@ describe("attach", () => {
     expect(record(stream)).toEqual(["paint", "live", { kind: "ended", ...EXITED }]);
   });
 
+  test("返事より先に届いたデータと終わりも、順に受け取る", async () => {
+    const { core, connection } = await openConnection();
+    const attaching = connection.attach({ terminal: "box/t7", cols: 80, rows: 24 });
+    core.deliver(
+      data(1, "paint"),
+      encodeFrame({ channel: 1, kind: "close", reason: EXITED }),
+      reply(core.takeRequest(), { channel: 1, terminal: T7 }),
+    );
+    expect(record(await attaching)).toEqual(["paint", { kind: "ended", ...EXITED }]);
+  });
+
   test("ほかの channel のデータは混ざらない", async () => {
     const { core, connection, stream } = await attachT7();
     const log = record(stream);
@@ -572,6 +583,13 @@ describe("subscribe", () => {
       ),
     );
     expect(events.slice(1)).toEqual([{ kind: "update", address: "t7", fields: { title: "next" } }]);
+  });
+
+  test("購読の返事より先にイベントの channel が閉じていたら、購読を断り、接続を閉じる", async () => {
+    const { core, connection, subscribing, request } = await subscribe();
+    core.deliver(encodeFrame({ channel: 1, kind: "close", reason: null }), reply(request, { channel: 1, seq: 10, terminals: [] }));
+    await expect(subscribing).rejects.toBeInstanceOf(ProtocolError);
+    expect(await connection.closed).toBeInstanceOf(ProtocolError);
   });
 
   test("イベントの channel だけが閉じたら、一覧が古いままにならないように接続を閉じる", async () => {
