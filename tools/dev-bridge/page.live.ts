@@ -2,8 +2,7 @@
 // `npm run test:browser` で動かす。仕事で使っている端末には触れない（test-terminal.ts の見張り）。
 // 画面の写しには、ほかの端末の題が写る。引数に渡したフォルダにだけ置き、git に入れない。
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
 import { builtPage, startBridge } from "./bridge.ts";
@@ -21,7 +20,9 @@ if (!coreIsRunning()) throw new Error("herdr-core が動いていない。動か
 
 const [shots, only] = process.argv.slice(2);
 if (shots) mkdirSync(shots, { recursive: true });
-const cwd = mkdtempSync(join(tmpdir(), "herdr-web-test-"));
+/** 端末を始めるフォルダ。git に入らない。 */
+const cwd = join(import.meta.dirname, "../../dist/browser-test");
+mkdirSync(cwd, { recursive: true });
 // 横 200 文字を超える色付きの行を 9000 行。256 KiB の CREDIT を何度も使い切る。
 writeFileSync(
   join(cwd, "big.sh"),
