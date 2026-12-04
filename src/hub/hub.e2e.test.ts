@@ -339,14 +339,17 @@ describe("終わり方", () => {
     expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
   });
 
-  test("ブラウザが閉じたら、その前に送ったものを届けてから SSH を切り、hc connect も終わる", async () => {
-    const browser = await openBox();
-    writeFileSync(hcLog, "");
-    browser.send("note last words");
-    browser.close();
-    await waitFor("SSH が切れる", () => box.open === 0);
-    await waitFor("hc connect が終わる", () => readFileSync(hcLog, "utf8").includes("stdin ended"));
-    expect(readFileSync(hcLog, "utf8")).toBe("note last words\nstdin ended\n");
+  // 急いで切ると、数十回に 1 回だけ失われる。くり返して確かめる。
+  test("ブラウザが閉じたら、その前に送ったものを届けてから SSH を切り、hc connect も終わる", { timeout: 30_000 }, async () => {
+    for (let i = 0; i < 30; i++) {
+      const browser = await openBox();
+      writeFileSync(hcLog, "");
+      browser.send(`note last words ${i}`);
+      browser.close();
+      await waitFor("SSH が切れる", () => box.open === 0);
+      await waitFor("hc connect が終わる", () => readFileSync(hcLog, "utf8").includes("stdin ended"));
+      expect(readFileSync(hcLog, "utf8")).toBe(`note last words ${i}\nstdin ended\n`);
+    }
   });
 
   test("ブラウザが閉じるあいさつなしで消えても、SSH を切る", async () => {

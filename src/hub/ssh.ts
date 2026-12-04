@@ -1,4 +1,5 @@
 import { Duplex } from "node:stream";
+import type { ClientChannel } from "ssh2";
 import { ConfigError, type Machine } from "./config.ts";
 import type { Dial } from "./pipe.ts";
 
@@ -35,6 +36,8 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
   return ({ opened, data, ended }) => {
     const socket = toDuplex(mesh.connect(machine.address));
     const client = new Client();
+    /** 動いている `hc connect`。 */
+    let running: ClientChannel | null = null;
     const lost = (detail: string) => ended(socket.readableDidRead ? "failed" : "unreachable", detail);
 
     const deadline = setTimeout(() => lost("時間切れ"), CONNECT_TIMEOUT_MS);
@@ -51,6 +54,7 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
       client.exec("hc connect", (error, stream) => {
         if (error) return lost(error.message);
         clearTimeout(deadline);
+        running = stream;
         let exit: number | string | null = null;
         stream.on("data", data);
         // 読まないと、溜まったところで止まり、終わりも届かない。
@@ -58,7 +62,10 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
         stream.on("exit", (code: number | null, signal?: string) => {
           exit = code ?? signal ?? null;
         });
-        stream.on("close", () => ended(exit === 0 ? "ended" : "failed", `hc connect の終了コード: ${exit}`));
+        stream.on("close", () => {
+          running = null;
+          ended(exit === 0 ? "ended" : "failed", `hc connect の終了コード: ${exit}`);
+        });
         opened((bytes, sent) => void stream.write(bytes, () => sent()));
       });
     });
@@ -84,7 +91,10 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
       const giveUp = setTimeout(() => socket.destroy(), FLUSH_TIMEOUT_MS);
       socket.on("close", () => clearTimeout(giveUp));
       socket.on("finish", () => socket.destroy());
-      client.end();
+      if (!running) return void client.end();
+      // すぐに SSH を切ると、sshd が `hc connect` に渡す前のデータを捨てることがある。入力の終わりを伝え、終わるのを待つ。
+      running.on("close", () => client.end());
+      running.end();
     };
   };
 }
