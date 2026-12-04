@@ -259,6 +259,35 @@ describe("途中で様子が変わったら", () => {
   });
 });
 
+describe("分けて送れない端末では", () => {
+  const puts = (socket: FakeSocket) => socket.calls.filter((method) => method === "terminal.put").length;
+
+  /** 選んで、中身を読み終え、送れるようになるまで待つ。 */
+  async function sendAndRead(name: string, target: Target): Promise<void> {
+    const picked = text(name);
+    const reading = vi.spyOn(picked.file, "arrayBuffer");
+    pane.files.send([picked], target);
+    await until(() => reading.mock.settledResults[0]?.type === "fulfilled");
+    await settle();
+  }
+
+  test("やめたものが回線に残っていれば、終わるまで次を送らない。待つ間にやめたものは送らない", async () => {
+    const { socket, channel, target } = await open("box2/t1");
+    hub.files.holding = true;
+    await sendAndRead("a.txt", target);
+    pane.files.cancel();
+    await sendAndRead("b.txt", target);
+    pane.files.cancel();
+    await sendAndRead("c.txt", target);
+    expect(puts(socket)).toBe(1);
+
+    hub.files.release();
+    await sent();
+    expect(landed()).toEqual(["a.txt", "c.txt"]);
+    expect(socket.typed(channel)).toBe("/state/files/box2/t1/c.txt ");
+  });
+});
+
 describe("選んでいる間に", () => {
   test("画面が 5 分より長く隠れて接続を休んでも、戻ったら、選んだ端末に送る", async () => {
     const { target } = await open("t1");

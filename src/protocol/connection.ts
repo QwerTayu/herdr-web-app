@@ -59,6 +59,8 @@ export class HcConnection {
   #closedBy: Error | null = null;
   #nextId = HELLO_ID + 1;
   #wholePuts = 0;
+  /** 1 度に送ったものが、すべて終わるまで。 */
+  #wholePutsDone: Promise<unknown> = Promise.resolve();
   readonly #calls = new Map<number, Call>();
   readonly #channels = new Map<number, Channel>();
   /**
@@ -168,6 +170,7 @@ export class HcConnection {
   /**
    * 端末のそばに、端末と一緒に消えるファイルを置く。何も打たない。
    * 置いた場所（端末のあるマシンでのパス）を返す。途中でやめたら null。
+   * 1 度に送るしかないものは、前に 1 度に送ったものが終わってから送る。
    */
   async put(options: PutOptions): Promise<string | null> {
     const call = (method: string, params: object) => this.call(method, params);
@@ -175,8 +178,11 @@ export class HcConnection {
     const inPieces = this.hello.features.includes("put_chunks") && !options.terminal.includes("/");
     if (inPieces) return putInPieces(call, options);
     this.#wholePuts++;
+    // やめても送り終わるまで続くので、待たずに次を送ると、8 MB のフレームがいくつも並び、その間は何も打てない。
+    const putting = this.#wholePutsDone.then(() => (options.signal.aborted ? null : putWhole(call, options)));
+    this.#wholePutsDone = putting.catch(() => {});
     try {
-      return await putWhole(call, options);
+      return await putting;
     } finally {
       this.#wholePuts--;
     }
