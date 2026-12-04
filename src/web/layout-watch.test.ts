@@ -178,7 +178,7 @@ describe("続けて変わる", () => {
 });
 
 describe("切れたとき", () => {
-  test("つなぎ直すまで前の並びを残し、つながったら、知らせがなくても読み直す", async () => {
+  test("読み直すまで前の並びを残し、つながったら、知らせがなくても読み直す", async () => {
     hub.layout.write(documentOf("before"));
     const old = await start();
     old.drop();
@@ -186,9 +186,21 @@ describe("切れたとき", () => {
     await settle();
     expect(machine.state.get().kind).toBe("waiting");
     expect(shown()).toEqual(["before"]);
+    hub.layout.holding = true;
     await vi.advanceTimersByTimeAsync(5 * SECOND);
     await connect();
+    expect(shown()).toEqual(["before"]);
+    hub.layout.held.shift()?.();
+    await settle();
     expect(shown()).toEqual(["after"]);
+  });
+
+  test("つなぎ直した先で断られたら、前の並びを残す", async () => {
+    hub.layout.write(documentOf("before"));
+    await start();
+    hub.layout.refuse = "unavailable";
+    await reconnect();
+    expect(shown()).toEqual(["before"]);
   });
 
   test("core の状態が消えて版が小さくなっても、新しい並びを見せる", async () => {
