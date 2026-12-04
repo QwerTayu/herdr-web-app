@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
 import { builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
 import { asleep, type Connect, coreIsRunning } from "./machines.ts";
 import { makePng, noise, PDF } from "./sample-files.ts";
 import { guarded, listTerminals, TestTerminal } from "./test-terminal.ts";
@@ -51,24 +51,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.exit(1);
   });
 }
-
-/**
- * headless の Chrome にはソフトキーボードがない。iPhone の Safari がキーボードを出したときの
- * `visualViewport`（低くなり、上にずれる）を、`showKeyboard(高さ, ずれ)` で伝える。
- */
-const FAKE_KEYBOARD = `(() => {
-  const real = window.visualViewport;
-  const shown = { height: null, offsetTop: 0 };
-  const fake = Object.assign(new EventTarget(), { scale: 1 });
-  Object.defineProperty(fake, "height", { get: () => shown.height ?? real.height });
-  Object.defineProperty(fake, "offsetTop", { get: () => shown.offsetTop });
-  real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
-  Object.defineProperty(window, "visualViewport", { value: fake });
-  window.showKeyboard = (height, offsetTop) => {
-    Object.assign(shown, { height, offsetTop });
-    fake.dispatchEvent(new Event("resize"));
-  };
-})()`;
 
 const ROW = `.machine[data-machine="local"] [data-address="${terminal.address}"]`;
 let page: Page;
@@ -200,8 +182,14 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await run("echo recalled-$RANDOM");
     const first = await untilShown(/^recalled-\d+$/m);
     const before = [...first.matchAll(/^recalled-\d+$/gm)].length;
-    if (touch) await button("上").click();
-    else await page.keyboard.press("ArrowUp");
+    if (touch) {
+      await button("矢印").click();
+      await button("上").click();
+      await shoot(`${name}-7-arrows`);
+      await button("矢印").click();
+    } else {
+      await page.keyboard.press("ArrowUp");
+    }
     await page.keyboard.press("Enter");
     await until("もう 1 度動く", screenText, (shown) => [...shown.matchAll(/^recalled-\d+$/gm)].length === before + 1);
   });
@@ -223,14 +211,26 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await step("Ctrl を押してから打った 1 文字に、Ctrl が付く", async () => {
       await page.keyboard.type("to-be-erased");
       await untilShown("to-be-erased");
+      const pressed = () => page.$eval(".keys [aria-label=Ctrl]", (node) => node.getAttribute("aria-pressed"));
       await button("Ctrl").click();
-      assert.equal(await page.$eval(".keys [aria-pressed]", (node) => node.getAttribute("aria-pressed")), "true");
+      assert.equal(await pressed(), "true");
       await page.keyboard.type("u");
       await until("行が消える", screenText, (shown) => !shown.includes("to-be-erased"));
-      assert.equal(await page.$eval(".keys [aria-pressed]", (node) => node.getAttribute("aria-pressed")), "false");
+      assert.equal(await pressed(), "false");
       await page.keyboard.type("u");
       await untilShown(/test> u$/m);
       await page.keyboard.press("Backspace");
+    });
+
+    await step("Shift+Tab と、Alt の付いた Enter が、プログラムに届く", async () => {
+      await run("cat -v");
+      await button("Shift+Tab").click();
+      await button("Alt").click();
+      await button("Enter").click();
+      await untilShown(/^\^\[\[Z\^\[$/m);
+      await button("Ctrl+C").click();
+      await run("echo after-cat-$((1+1))");
+      await untilShown("after-cat-2");
     });
 
     await step("帯のボタンを押しても、端末からフォーカスが移らない", async () => {
@@ -250,7 +250,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await untilShown(/^pasted-1\npasted-2$/m);
     });
 
-    await step("クリップボードを読めなければ、貼り付ける欄を出す", async () => {
+    await step("クリップボードを読めなければ、入力欄を開く。「送る」だけでは動かない", async () => {
       await context.clearPermissionOverrides();
       const cdp = await page.createCDPSession();
       const browserContextId = context.id ?? "";
@@ -261,13 +261,18 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
         browserContextId,
       });
       await button("貼り付け").click();
-      await page.waitForSelector(".paste-field textarea");
-      await shoot(`${name}-4-paste-field`);
+      await page.waitForSelector(".write textarea", { visible: true });
       await page.keyboard.type("echo from-field-$((2+1))");
-      await page.locator(".paste-field button[type=submit]").click();
-      await untilShown("echo from-field");
       await page.keyboard.press("Enter");
-      await untilShown("from-field-3");
+      await page.keyboard.type("echo from-field-$((2+2))");
+      await shoot(`${name}-4-field`);
+      await page.locator(".write button").click();
+      const shown = await untilShown("echo from-field-$((2+2))");
+      assert.ok(!shown.includes("from-field-3"), "Enter の前に動いた");
+      await button("Enter").click();
+      await untilShown(/^from-field-3\nfrom-field-4$/m);
+      await button("入力欄").click();
+      await until("端末に戻る", () => page.evaluate("document.activeElement.className"), (focused) => focused === "xterm-helper-textarea");
     });
   }
 

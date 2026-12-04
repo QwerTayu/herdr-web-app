@@ -7,7 +7,7 @@ import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 import { makePng, noise, PDF, UNREADABLE_HEIC, withExif } from "./sample-files.ts";
 
@@ -82,6 +82,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     );
     await page.setViewport(viewport);
     await page.setUserAgent({ platform });
+    if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
     await page.goto(bridge.url);
   }
 
@@ -229,103 +230,646 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
   });
 
   const TERMINAL = ".xterm-helper-textarea";
-  const PASTE = ".keys .paste";
-  const FIELD = ".paste-field textarea";
-  const SEND = ".paste-field [type=submit]";
+  const FIELD = ".write textarea";
+  const PAD = ".pad";
 
-  /** 「貼り付け」を押したあと、クリップボードを読み終えるか断られるかを、テストが決める。 */
-  const holdClipboard = () =>
-    page.evaluate(
-      "navigator.clipboard.readText = () => new Promise((resolve, reject) => Object.assign(window, { clipboard: { resolve, reject } }))",
-    );
+  const key = (label: string) => `.keys [aria-label="${label}"]`;
+  const center = async (selector: string) => {
+    const { x, y, width, height } = await rectOf(selector);
+    return [x + width / 2, y + height / 2] as const;
+  };
+  const tap = async (selector: string) => page.touchscreen.tap(...(await center(selector)));
+  const press = (label: string) => tap(key(label));
+  const isFocused = async (selector: string) => (await page.$(`${selector}:focus`)) !== null;
+  const stateOf = (label: string, state: string) => page.$eval(key(label), (node, name) => node.getAttribute(name), state);
+  const textIn = (selector: string) => page.$eval(selector, (field) => (field as unknown as { value: string }).value);
+  const isShown = (selector: string) => page.$eval(selector, (node) => node.getClientRects().length > 0).catch(() => false);
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const untilTurned = (number: 1 | 2) =>
+    until(async () => Math.abs((await rectOf(`.page:nth-child(${number})`)).x - (await rectOf(".pages")).x) < 0.5);
+
+  /** 帯を横になぞって、めくる。指は、ボタンの上から動かし始める。 */
+  async function turnTo(number: 1 | 2): Promise<void> {
+    const [x, y] = await center(key(number === 2 ? "矢印" : "Alt"));
+    const distance = (await rectOf(".pages")).width * (number === 2 ? -0.75 : 0.75);
+    await page.touchscreen.touchStart(x, y);
+    for (let i = 1; i <= 10; i++) await page.touchscreen.touchMove(x + (distance * i) / 10, y);
+    await page.touchscreen.touchEnd();
+    await untilTurned(number);
+  }
+
+  /** つなぎ直した先の core の、返事を待っているところまで進める。 */
+  async function reconnectAfter(act: () => unknown): Promise<void> {
+    const before = line;
+    await act();
+    await until(() => line !== before && line.attaches.length > 0);
+  }
+  const drop = () => reconnectAfter(() => bridge.dropAll());
 
   describe("端末の下の帯", () => {
-    const tap = async (selector: string) => {
-      const { x, y, width, height } = await rectOf(selector);
-      await page.touchscreen.tap(x + width / 2, y + height / 2);
-    };
-    const isFocused = async (selector: string) => (await page.$(`${selector}:focus`)) !== null;
-    const textIn = (selector: string) => page.$eval(selector, (field) => (field as unknown as { value: string }).value);
+    /** 「貼り付け」を押したあと、クリップボードを読み終えるか断られるかを、テストが決める。 */
+    const holdClipboard = () =>
+      page.evaluate(
+        "navigator.clipboard.readText = () => new Promise((resolve, reject) => Object.assign(window, { clipboard: { resolve, reject } }))",
+      );
 
-    /** 切れて、つなぎ直した先の core の返事を待っているところ。 */
-    async function drop(): Promise<void> {
-      const before = line;
-      bridge.dropAll();
-      await until(() => line !== before && line.attaches.length > 0);
-    }
+    test.each([320, 375, 393, 820])("幅 %d ピクセルで、どのボタンも 44 ピクセルの高さで、重ならず、文字もはみ出さない", async (width) => {
+      await openPage({ ...DEVICES.iphone, width });
+      await choose("t1");
+      for (const number of [1, 2] as const) {
+        if (number === 2) await turnTo(2);
+        const buttons = await page.$$eval(`.page:nth-child(${number}) button, .fixed button`, (nodes) =>
+          nodes.map((node) => {
+            const { left, right, height } = node.getBoundingClientRect();
+            const { scrollWidth, clientWidth } = node as unknown as { scrollWidth: number; clientWidth: number };
+            return { name: node.getAttribute("aria-label"), left, right, height, overflows: scrollWidth > clientWidth };
+          }),
+        );
+        expect(buttons).toHaveLength(9);
+        let edge = 0;
+        for (const { name, left, right, height, overflows } of buttons) {
+          expect({ name, height, overflows, apart: left >= edge }).toEqual({ name, height: 44, overflows: false, apart: true });
+          edge = right;
+        }
+        expect(edge).toBeLessThanOrEqual(width);
+      }
+    });
+
+    test.each(["出したまま", "出さずに"])("ソフトキーボードを%s横になぞると、めくれる。押したことにはならない", async (how) => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      if (how === "出したまま") {
+        await tap(".xterm-screen");
+        await page.evaluate("showKeyboard(500, 60)");
+      }
+      const focused = await isFocused(TERMINAL);
+      const before = await page.evaluate("JSON.stringify([history.length, history.state, scrollX, scrollY])");
+      for (const number of [2, 1, 2] as const) await turnTo(number);
+      expect(await isFocused(TERMINAL)).toBe(focused);
+      expect(await page.evaluate("JSON.stringify([history.length, history.state, scrollX, scrollY])")).toBe(before);
+      // 届いた順に並ぶので、次に押したものだけが届いていれば、なぞったことは送っていない。
+      await press("Ctrl+D");
+      await until(() => line.typed(channel) === "\x04");
+      expect([await stateOf("Alt", "aria-pressed"), await stateOf("矢印", "aria-expanded")]).toEqual(["false", "false"]);
+    });
+
+    test("画面の左端から始めた指は、Safari に渡さずに、めくるか押すかにする", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      await page.evaluate(
+        'addEventListener("touchstart", (event) => { window.taken = event.defaultPrevented; }, { passive: true })',
+      );
+      await turnTo(2);
+      expect(await page.evaluate("taken")).toBe(false);
+      // めくれ終わるまで、指はブラウザのもの。
+      await pause(300);
+      const [, y] = await center(key("Alt"));
+      await page.touchscreen.touchStart(3, y);
+      for (let x = 10; x <= 100; x += 10) await page.touchscreen.touchMove(x, y);
+      await page.touchscreen.touchEnd();
+      expect(await page.evaluate("taken")).toBe(true);
+      await untilTurned(1);
+      await page.touchscreen.tap(12, y);
+      await until(() => line.typed(channel) === "\x1b");
+      expect(await stateOf("Alt", "aria-pressed")).toBe("false");
+      // 押してから、ボタンの外に指をずらして離した。
+      await page.touchscreen.touchStart(12, y);
+      await page.touchscreen.touchMove(12, y - 100);
+      await page.touchscreen.touchEnd();
+      await press("Tab");
+      await until(() => line.typed(channel) === "\x1b\t");
+    });
+
+    test("帯のキーが、端末に届く。Ctrl と Alt は、次に打った 1 文字に付き、付くことがわかる", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      await tap(".xterm-screen");
+      for (const label of ["Esc", "Tab", "Shift+Tab", "Ctrl+C", "Enter"]) await press(label);
+      await until(() => line.typed(channel) === "\x1b\t\x1b[Z\x03\r");
+
+      await press("Ctrl");
+      await turnTo(2);
+      await press("Alt");
+      expect([await stateOf("Ctrl", "aria-pressed"), await stateOf("Alt", "aria-pressed")]).toEqual(["true", "true"]);
+      expect(await page.$$eval(".dots [data-held=true]", (dots) => dots.length)).toBe(2);
+      await page.keyboard.type("r");
+      await until(() => line.typed(channel).endsWith("\r\x1b\x12"));
+      expect([await stateOf("Ctrl", "aria-pressed"), await stateOf("Alt", "aria-pressed")]).toEqual(["false", "false"]);
+
+      await press("Ctrl+R");
+      line.data(channel, "\x1b[?1049h");
+      await until(() => line.credit(channel) >= 10);
+      await press("PageUp");
+      await press("PageDown");
+      await until(() => line.typed(channel).endsWith("\x12\x12\x1b[5~\x1b[6~"));
+    });
 
     test("切れている間は押せず、押してもソフトキーボードが閉じない", async () => {
       await openPage(DEVICES.iphone);
       await choose("t1");
-      await page.locator(".xterm-screen").click();
+      await tap(".xterm-screen");
       expect(await isFocused(TERMINAL)).toBe(true);
       await drop();
-      expect(await page.$$eval(".keys button:not(:disabled)", (buttons) => buttons.length)).toBe(0);
-      await tap('.keys [aria-label="Ctrl+C"]');
+      const enabled = await page.$$eval(".keys button:not(:disabled)", (nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+      expect(enabled).toEqual(["矢印", "キーボード", "入力欄"]);
+      await press("Ctrl+C");
       expect(await isFocused(TERMINAL)).toBe(true);
 
       const channel = await accept("t1");
-      await page.locator('.keys [aria-label="Ctrl+C"]').click();
+      await press("Ctrl+C");
       await until(() => line.typed(channel) === "\x03");
     });
 
-    test("貼り付ける欄の文字は、切れている間は送れずに残り、つながったら送れる", async () => {
+    test.each([
+      ["フォーカスなし", null],
+      ["端末", TERMINAL],
+      ["入力欄", FIELD],
+    ])("ほかのボタンは、フォーカスを変えない（%s）", async (_, focus) => {
       await openPage(DEVICES.iphone);
       await choose("t1");
-      await holdClipboard();
-      await page.locator(PASTE).click();
-      await page.evaluate("clipboard.reject()");
-      await page.waitForSelector(FIELD);
-      await page.keyboard.type("long text");
-      await drop();
-      await tap(SEND);
-      expect(await textIn(FIELD)).toBe("long text");
-      expect(await isFocused(FIELD)).toBe(true);
-
-      const channel = await accept("t1");
-      await page.locator(SEND).click();
-      await until(() => line.typed(channel) === "long text");
-      await page.waitForSelector(PASTE);
-      expect(await isFocused(TERMINAL)).toBe(true);
+      if (focus === TERMINAL) await tap(".xterm-screen");
+      if (focus === FIELD) await press("入力欄");
+      const expectKept = async (label: string) => {
+        const kept = focus ? await isFocused(focus) : await page.evaluate("document.activeElement === document.body");
+        expect({ label, kept }).toEqual({ label, kept: true });
+      };
+      for (const label of ["Esc", "Ctrl", "Ctrl+C", "Tab", "Shift+Tab", "矢印", "上", "左", "下", "右", "Enter", "矢印"]) {
+        await press(label);
+        await expectKept(label);
+      }
+      await turnTo(2);
+      await page.evaluate('navigator.clipboard.readText = async () => "pasted"');
+      for (const label of ["Alt", "貼り付け", "Ctrl+D", "Ctrl+R", "PageUp", "PageDown"]) {
+        await press(label);
+        await expectKept(label);
+      }
     });
 
-    test("クリップボードを読む間に切れたら、読んだ文字を欄に残す", async () => {
-      await openPage(DEVICES.iphone);
-      await choose("t1");
-      await holdClipboard();
-      await page.locator(PASTE).click();
-      await drop();
-      await page.evaluate('clipboard.resolve("long text")');
-      await page.waitForSelector(FIELD);
-      expect(await textIn(FIELD)).toBe("long text");
-    });
-  });
+    describe("「矢印」", () => {
+      test("開くと、続けて何度でも押せる。プログラムが頼んだ形で送る", async () => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        expect(await stateOf("矢印", "aria-expanded")).toBe("false");
+        await press("矢印");
+        expect(await stateOf("矢印", "aria-expanded")).toBe("true");
+        for (const label of ["下", "下", "上", "Enter", "左"]) await press(label);
+        await until(() => line.typed(channel) === "\x1b[B\x1b[B\x1b[A\r\x1b[D");
+        line.data(channel, "\x1b[?1h");
+        await until(() => line.credit(channel) >= 7);
+        await press("右");
+        await until(() => line.typed(channel).endsWith("\x1b[D\x1bOC"));
+      });
 
-  describe("貼り付けの途中で別の端末に移ったら", () => {
-    test("貼り付ける欄の文字を、移った先に持ち込まない", async () => {
-      await openPage(DEVICES.ipad);
-      await choose("t1");
-      await holdClipboard();
-      await page.locator(PASTE).click();
-      await page.evaluate("clipboard.reject()");
-      await page.waitForSelector(FIELD);
-      await page.keyboard.type("for t1");
-      await choose("t2");
-      await page.waitForSelector(PASTE);
-      expect(await page.$(FIELD)).toBeNull();
+      test("書いている途中の入力欄を触ると、隠れていたところが見えるように、閉じる", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await press("入力欄");
+        await press("矢印");
+        expect([await isShown(PAD), await isFocused(FIELD)]).toEqual([true, true]);
+        const { x, y } = await rectOf(FIELD);
+        await page.touchscreen.tap(x + 20, y + 20);
+        await until(async () => !(await isShown(PAD)));
+      });
+
+      test("指の動きなしに押されても（VoiceOver など）、1 度だけ送る", async () => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await press("矢印");
+        await page.$eval(key("上"), (node) => (node as unknown as { click(): void }).click());
+        await press("Enter");
+        expect(await until(() => line.typed(channel).endsWith("\r") && line.typed(channel))).toBe("\x1b[A\r");
+      });
+
+      test.each([
+        ["もう 1 度「矢印」を押す", () => press("矢印")],
+        ["端末を触る", () => tap(".xterm-screen")],
+        ["別の端末に移る", () => choose("t2")],
+        ["入力欄を開く", () => press("入力欄")],
+      ])("%sと、閉じる", async (_, act) => {
+        await openPage(DEVICES.ipad);
+        await choose("t1");
+        await press("矢印");
+        // ほかのボタンや、めくることでは、閉じない。
+        await turnTo(2);
+        await press("Alt");
+        await turnTo(1);
+        expect(await isShown(PAD)).toBe(true);
+        await act();
+        await until(async () => !(await isShown(PAD)));
+        expect(await stateOf("矢印", "aria-expanded")).toBe("false");
+      });
+
+      type Finger = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", dy?: number) => Promise<unknown>;
+      test.each<[string, (finger: Finger) => Promise<unknown>]>([
+        ["指を離す", (finger) => finger("touchEnd")],
+        ["指がボタンの外に出る", (finger) => finger("touchMove", -150)],
+        ["OS が指を取り上げる", (finger) => finger("touchCancel")],
+        ["ほかのアプリに移る", () => page.evaluate("dispatchEvent(new Event('blur'))")],
+        ["ページが隠れる", () => page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")],
+        ["吹き出しが閉じる", () => page.$eval(key("矢印"), (node) => (node as unknown as { click(): void }).click())],
+        ["切れる", () => drop()],
+      ])("押したままにすると繰り返し、%sと止まる", async (_, end) => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await press("矢印");
+        const held = line;
+        const sent = () => held.typed(channel).split("\x1b[B").length - 1;
+        const [x, y] = await center(key("下"));
+        const cdp = await page.createCDPSession();
+        const finger: Finger = (type, dy = 0) =>
+          cdp.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: type === "touchStart" || type === "touchMove" ? [{ x, y: y + dy }] : [],
+          });
+        await finger("touchStart");
+        await until(() => sent() > 4);
+        await end(finger);
+        await pause(100);
+        const stopped = sent();
+        await pause(600);
+        expect(sent()).toBe(stopped);
+        expect(held.typed(channel)).toBe("\x1b[B".repeat(stopped));
+      });
+
+      test.each([
+        { name: "320 ピクセル", width: 320, height: 568, keyboard: 254 },
+        { name: "iPhone", ...DEVICES.iphone, keyboard: 500 },
+        // シミュレーターの Safari で測った低さ。
+        { name: "横向きの iPhone", width: 874, height: 340, keyboard: 114 },
+        { name: "iPad", ...DEVICES.ipad, keyboard: 700 },
+        { name: "横向きの iPad", width: 1180, height: 746, keyboard: 340 },
+      ])("$name で、ソフトキーボードや入力欄が出ていても、切れず、帯を隠さない", async ({ width, height, keyboard }) => {
+        await openPage({ ...DEVICES.iphone, width, height });
+        await choose("t1");
+        const expectInside = async (bottom: number) => {
+          const [pad, opener] = [await rectOf(PAD), await rectOf(key("矢印"))];
+          expect(pad.x).toBeGreaterThanOrEqual(0);
+          expect(pad.x + pad.width).toBeLessThanOrEqual(width);
+          expect(pad.y).toBeGreaterThanOrEqual(0);
+          expect(pad.y + pad.height).toBeLessThanOrEqual(opener.y);
+          const bar = await rectOf(".keys");
+          expect(bar.y + bar.height).toBe(bottom);
+          // ボタンの中央に、実際に触れる。
+          for (const label of ["上", "左", "下", "右", "矢印"]) {
+            const [x, y] = await center(key(label));
+            const hit = `document.elementFromPoint(${x}, ${y})?.closest("button")?.getAttribute("aria-label")`;
+            expect(await page.evaluate(hit)).toBe(label);
+            expect(await page.$eval(key(label), (node) => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+          }
+        };
+        await press("矢印");
+        await expectInside(height);
+        await page.evaluate(`showKeyboard(${keyboard}, 0)`);
+        await expectInside(keyboard);
+        await press("入力欄");
+        await press("矢印");
+        await expectInside(keyboard);
+      });
     });
 
-    test("読み終えたクリップボードを、移った先に貼り付けない", async () => {
-      await openPage(DEVICES.ipad);
+    describe("「キーボード」", () => {
+      /** 押したその場で、どこにフォーカスがあるか。iPhone の Safari は、あとからフォーカスしても、キーボードを出さない。 */
+      const focusAfter = (label: string) =>
+        page.$eval(key(label), (node) => {
+          (node as unknown as { click(): void }).click();
+          return (node.ownerDocument as unknown as { activeElement: { className: string; tagName: string } }).activeElement.tagName;
+        });
+
+      test("端末にフォーカスして出し、もう 1 度押すとしまう。どちらなのかがわかる", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        expect(await stateOf("キーボード", "aria-pressed")).toBe("false");
+        expect(await focusAfter("キーボード")).toBe("TEXTAREA");
+        expect(await isFocused(TERMINAL)).toBe(true);
+        await page.waitForSelector(`${key("キーボード")}[aria-pressed=true]`);
+        expect(await focusAfter("キーボード")).toBe("BODY");
+        await page.waitForSelector(`${key("キーボード")}[aria-pressed=false]`);
+        await tap(".xterm-screen");
+        await page.waitForSelector(`${key("キーボード")}[aria-pressed=true]`);
+      });
+
+      test("入力欄を開いていれば、入力欄にフォーカスする", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await press("入力欄");
+        await press("キーボード");
+        expect(await page.evaluate("document.activeElement === document.body")).toBe(true);
+        await press("キーボード");
+        expect(await isFocused(FIELD)).toBe(true);
+      });
+
+      test("しまうと、端末が帯の上まで広がる", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        const before = await rectOf(".stage");
+        await page.evaluate("showKeyboard(500, 60)");
+        expect((await rectOf(".stage")).height).toBeLessThan(before.height);
+        await page.evaluate("showKeyboard(null, 0)");
+        expect(await rectOf(".stage")).toEqual(before);
+      });
+    });
+
+    describe("入力欄", () => {
+      const BRACKETED_PASTE = "\x1b[?2004h";
+      const pasted = (text: string) => `\x1b[200~${text}\x1b[201~`;
+
+      /** 端末を開き、貼り付けの印を頼むプログラムが動いているところで、入力欄を開く。 */
+      async function openField(viewport: Viewport = DEVICES.iphone): Promise<number> {
+        await openPage(viewport);
+        const channel = await choose("t1");
+        line.data(channel, BRACKETED_PASTE);
+        await until(() => line.credit(channel) >= 10);
+        await press("入力欄");
+        return channel;
+      }
+
+      const send = () => tap(".write button");
+
+      async function compose(...steps: string[]): Promise<void> {
+        const cdp = await page.createCDPSession();
+        for (const text of steps) {
+          await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", windowsVirtualKeyCode: 229 });
+          await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+        }
+      }
+
+      test("押したその場でフォーカスする。もう 1 度押すと閉じて、端末にフォーカスが移る", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        expect(await isShown(FIELD)).toBe(false);
+        const focused = await page.$eval(key("入力欄"), (node) => {
+          (node as unknown as { click(): void }).click();
+          return (node.ownerDocument as unknown as { activeElement: { placeholder?: string } }).activeElement.placeholder;
+        });
+        expect(focused).toBe("ここに書いて、まとめて送る");
+        await page.waitForSelector(`${key("入力欄")}[aria-expanded=true]`);
+        await press("入力欄");
+        await page.waitForSelector(`${key("入力欄")}[aria-expanded=false]`);
+        expect([await isShown(FIELD), await isFocused(TERMINAL)]).toEqual([false, true]);
+
+        // キーボードをしまってあれば、閉じても出さない。
+        await press("入力欄");
+        await press("キーボード");
+        await press("入力欄");
+        expect([await isShown(FIELD), await isFocused(TERMINAL)]).toEqual([false, false]);
+      });
+
+      test("何行でも書けて、「送る」で 1 度だけ、Enter なしで送る。欄は空になり、開いたまま", async () => {
+        const channel = await openField();
+        await page.keyboard.type("one");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("two");
+        await page.keyboard.press("Enter");
+        expect(await textIn(FIELD)).toBe("one\ntwo\n");
+        await send();
+        await until(() => line.typed(channel) === pasted("one\rtwo"));
+        expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["", true]);
+
+        await send();
+        await press("Enter");
+        await until(() => line.typed(channel) === `${pasted("one\rtwo")}\r`);
+        expect(await isFocused(FIELD)).toBe(true);
+      });
+
+      test("貼り付けの印を頼まないシェルでも、書いた文を動かさない", async () => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await press("入力欄");
+        await page.keyboard.type("rm -rf x");
+        await page.keyboard.press("Enter");
+        await send();
+        await press("Esc");
+        expect(await until(() => line.typed(channel).endsWith("\x1b") && line.typed(channel))).toBe("rm -rf x\x1b");
+      });
+
+      test("変換中のまま「送る」を押すと、その文字も 1 度だけ送り、次に書く文に残さない", async () => {
+        const channel = await openField();
+        await page.keyboard.type("say ");
+        await compose("に", "にほ", "にほんご");
+        await send();
+        await until(() => line.typed(channel) === pasted("say にほんご"));
+        expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["", true]);
+        await page.keyboard.type("next");
+        await send();
+        await until(() => line.typed(channel) === pasted("say にほんご") + pasted("next"));
+      });
+
+      test("外付けキーボードで、Cmd+Enter は送り、Esc は端末に戻る。変換中は、どちらも IME のもの", async () => {
+        const channel = await openField(DEVICES.ipad);
+        await compose("か", "かな");
+        const cdp = await page.createCDPSession();
+        for (const name of ["Enter", "Escape"]) {
+          await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: name, modifiers: 4, windowsVirtualKeyCode: 229 });
+        }
+        expect(await isFocused(FIELD)).toBe(true);
+        await cdp.send("Input.insertText", { text: "かな" });
+        expect([await textIn(FIELD), line.typed(channel)]).toEqual(["かな", ""]);
+
+        await page.keyboard.down("Meta");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+        await page.keyboard.up("Meta");
+        await until(() => line.typed(channel) === pasted("かな"));
+        expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["", true]);
+
+        await page.keyboard.type("later");
+        await page.keyboard.press("Escape");
+        expect(await isFocused(TERMINAL)).toBe(true);
+        await page.keyboard.type("l");
+        await until(() => line.typed(channel) === `${pasted("かな")}l`);
+        expect(await textIn(FIELD)).toBe("later");
+      });
+
+      test("書きかけの文は、書いた端末だけのもの。別の端末には送らず、戻ると残っている", async () => {
+        await openField(DEVICES.ipad);
+        await page.keyboard.type("for t1");
+        const second = await choose("t2");
+        expect([await isShown(FIELD), await textIn(FIELD)]).toEqual([true, ""]);
+        await send();
+        await press("Esc");
+        await until(() => line.typed(second) === "\x1b");
+        await tap(FIELD);
+        await page.keyboard.type("for t2");
+
+        const first = await choose("t1");
+        expect(await textIn(FIELD)).toBe("for t1");
+        await send();
+        await until(() => line.typed(first) === "for t1");
+        await choose("t2");
+        expect(await textIn(FIELD)).toBe("for t2");
+      });
+
+      test("変換中に別の端末に移っても、その文字を移った先に持ち込まない", async () => {
+        await openField(DEVICES.ipad);
+        await compose("か", "かな");
+        await choose("t2");
+        expect(await textIn(FIELD)).toBe("");
+        await choose("t1");
+        expect(await textIn(FIELD)).toBe("かな");
+      });
+
+      test("一覧に戻って、同じ端末を開き直しても残っている。ページを開き直すと、残らない", async () => {
+        await openField();
+        await page.keyboard.type("later");
+        await page.goBack();
+        await page.waitForSelector('[data-address="t1"]', { visible: true });
+        await choose("t1");
+        expect(await textIn(FIELD)).toBe("later");
+        await reconnectAfter(() => page.reload());
+        await accept("t1");
+        await press("入力欄");
+        expect(await textIn(FIELD)).toBe("");
+      });
+
+      test("切れている間は送れずに残り、つながったら送れる", async () => {
+        await openField();
+        await page.keyboard.type("long text");
+        await drop();
+        await send();
+        await page.keyboard.down("Meta");
+        await page.keyboard.press("Enter");
+        await page.keyboard.up("Meta");
+        expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["long text", true]);
+
+        const channel = await accept("t1");
+        await send();
+        await until(() => line.typed(channel) === "long text");
+      });
+
+      test("長く書くと、端末の大きさを変えずに、上に伸びる", async () => {
+        await openField();
+        const [stage, field] = [await rectOf(".stage"), await rectOf(FIELD)];
+        for (let i = 0; i < 12; i++) await page.keyboard.press("Enter");
+        const after = await rectOf(FIELD);
+        expect(after.height).toBeGreaterThan(field.height);
+        expect(after.y).toBeGreaterThan(stage.y);
+        expect(after.y + after.height).toBe(field.y + field.height);
+        expect(await rectOf(".stage")).toEqual(stage);
+      });
+    });
+
+    /** composition.ts の初めに書いた、iPhone の Safari の動き。知らせの順は、シミュレーターの Safari で見たとおり。 */
+    describe("変換中の欄から離れると、少しあとに文字を決めて、その欄にフォーカスを戻すブラウザで", () => {
+      const compose = (selector: string) =>
+        page.$eval(selector, (node) => {
+          const area = node as any;
+          const { CompositionEvent, InputEvent, setTimeout } = area.ownerDocument.defaultView;
+          area.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+          area.value += "にほ";
+          area.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+          const commit = () => {
+            // 欄が隠れていると、行き先からは離れたのに、欄には戻れず、決まらない。
+            area.ownerDocument.activeElement.blur();
+            area.focus();
+            if (area.ownerDocument.activeElement !== area) return;
+            area.dataset.committed = `[${area.value}]`;
+            area.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "にほ" }));
+          };
+          area.addEventListener("focusout", () => setTimeout(commit, 30), { once: true });
+        });
+      /** 決まったときに、欄にあった文字。 */
+      const committed = (selector: string) =>
+        until(() => page.$eval(selector, (node) => (node as unknown as { dataset: Record<string, string> }).dataset.committed));
+
+      test("「送る」は、決まるのを待って 1 度だけ送り、欄に戻る", async () => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await press("入力欄");
+        await compose(FIELD);
+        await tap(".write button");
+        // 決まる前に空にすると、次に打った文字が入らなくなる。
+        expect(await committed(FIELD)).toBe("[にほ]");
+        await until(async () => (await textIn(FIELD)) === "");
+        await pause(100);
+        expect([line.typed(channel), await isFocused(FIELD)]).toEqual(["にほ", true]);
+      });
+
+      test("入力欄を閉じると、端末に移る。書いた文は残る", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await press("入力欄");
+        await compose(FIELD);
+        await press("入力欄");
+        expect(await committed(FIELD)).toBe("[にほ]");
+        await until(async () => !(await isShown(FIELD)));
+        await pause(100);
+        expect([await textIn(FIELD), await isFocused(TERMINAL)]).toEqual(["にほ", true]);
+      });
+
+      test.each([
+        ["「キーボード」を押すと、しまう", FIELD, () => press("キーボード"), "body"],
+        ["端末を触ると、端末に移る", FIELD, () => tap(".xterm-screen"), TERMINAL],
+        ["端末で変換中に入力欄を開くと、入力欄に移る", TERMINAL, () => press("入力欄"), FIELD],
+      ])("%s", async (_, from, act, to) => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        if (from === FIELD) await press("入力欄");
+        else await tap(".xterm-screen");
+        await compose(from);
+        await act();
+        await committed(from);
+        await pause(100);
+        expect(await page.$eval(to, (node) => node === (node.ownerDocument as any).activeElement)).toBe(true);
+      });
+    });
+
+    describe("「貼り付け」", () => {
+      test("クリップボードを読めなければ、入力欄を開く。書きかけの文は残る", async () => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await holdClipboard();
+        await press("入力欄");
+        await page.keyboard.type("half ");
+        await press("入力欄");
+        await turnTo(2);
+        await press("貼り付け");
+        await page.evaluate("clipboard.reject()");
+        await page.waitForSelector(FIELD, { visible: true });
+        expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["half ", true]);
+        await page.keyboard.type("done");
+        await tap(".write button");
+        await until(() => line.typed(channel) === "half done");
+      });
+
+      test("読む間に切れたら、読んだ文字を、書きかけの文の続きに残す", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await holdClipboard();
+        await press("入力欄");
+        await page.keyboard.type("half ");
+        await turnTo(2);
+        await press("貼り付け");
+        await drop();
+        await page.evaluate('clipboard.resolve("long text")');
+        await until(async () => (await textIn(FIELD)) === "half long text");
+        const channel = await accept("t1");
+        await tap(".write button");
+        await until(() => line.typed(channel) === "half long text");
+      });
+
+      test.each([
+        ["読み終えても、そこには貼り付けない", 'clipboard.resolve("for t1")'],
+        ["断られても、そこでは入力欄を開かない", "clipboard.reject()"],
+      ])("読む間に別の端末に移ったら、%s", async (_, answer) => {
+        await openPage(DEVICES.ipad);
+        await choose("t1");
+        await holdClipboard();
+        await turnTo(2);
+        await press("貼り付け");
+        const channel = await choose("t2");
+        await page.evaluate(answer);
+        // 届いた順に並ぶので、次に押したものだけが届いていれば、貼り付けは送っていない。
+        await press("Ctrl+C");
+        expect(await until(() => line.typed(channel))).toBe("\x03");
+        expect(await isShown(FIELD)).toBe(false);
+      });
+    });
+
+    test("指で触れない PC では、帯も入力欄も出さない", async () => {
+      await openPage(DEVICES.desktop);
       await choose("t1");
-      await holdClipboard();
-      await page.locator(PASTE).click();
-      const channel = await choose("t2");
-      await page.evaluate('clipboard.resolve("for t1")');
-      // 届いた順に並ぶので、次に押したものだけが届いていれば、貼り付けは送っていない。
-      await page.locator('.keys [aria-label="Ctrl+C"]').click();
-      expect(await until(() => line.typed(channel))).toBe("\x03");
-      expect(await page.$(FIELD)).toBeNull();
+      expect([await isShown(".keys"), await isShown(FIELD)]).toEqual([false, false]);
     });
   });
 

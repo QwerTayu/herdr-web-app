@@ -112,7 +112,7 @@ h2 {
 
 .message button,
 .notice button,
-.paste-field button,
+.write button,
 .registration button {
   flex: none;
   min-height: 44px;
@@ -186,6 +186,8 @@ h2 {
   right: 0;
   height: var(--view-height, 100dvh);
   display: flex;
+  /* ソフトキーボードで低くなったことは、メディアクエリーではわからない。 */
+  container: workspace / size;
 }
 
 .workspace > * {
@@ -514,78 +516,325 @@ h2 {
 }
 
 .keys {
+  /* 右の 3 つの幅と、3 つを合わせた幅。 */
+  --key: clamp(34px, 10.6vw, 60px);
+  --fixed: calc(3 * var(--key) + 19px);
   flex: none;
-  display: grid;
-  grid-template-columns: repeat(8, 1fr) 1.5fr;
-  gap: 4px;
-  padding: 5px calc(5px + var(--right)) calc(5px + var(--bottom)) calc(5px + var(--left));
+  position: relative;
+  z-index: 20;
+  display: flex;
+  gap: 5px;
+  padding: 5px calc(5px + var(--right)) var(--bottom) calc(5px + var(--left));
   background: var(--panel);
   border-top: 1px solid var(--line);
+  /* 帯の上で指を動かしても、ページは動かない。めくるところだけ、横に動く。 */
+  touch-action: none;
 }
 
 .keys button {
-  min-height: 44px;
-  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  border-radius: 7px;
   background: var(--raise);
-  font-size: 13px;
+  font-size: 12.5px;
   white-space: nowrap;
   user-select: none;
   -webkit-user-select: none;
-}
-
-.keys .paste {
-  font-size: 11px;
+  -webkit-touch-callout: none;
 }
 
 .keys button:active {
   background: var(--line);
 }
 
-.keys button[aria-pressed="true"] {
+/* 出しているもの。 */
+.keys :is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px;
+}
+
+/* 次のキーに付く Ctrl と Alt。 */
+.page [aria-pressed="true"] {
   background: var(--accent);
   color: var(--bg);
+  box-shadow: none;
   font-weight: 600;
 }
 
 /* 押せないボタンは mousedown を出さない。下の帯で受けて keepFocus が働くようにし、ソフトキーボードを閉じない。 */
 .file button:disabled,
 .keys button:disabled,
-.paste-field button:disabled {
+.write button:disabled {
   opacity: 0.4;
   pointer-events: none;
 }
 
-.workspace[data-view="list"] .keys {
+.keys svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shift {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.shift svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.2;
+}
+
+.flip {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  container-type: inline-size;
+}
+
+.pages {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.pages::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pages {
+    scroll-behavior: smooth;
+  }
+}
+
+.page {
+  flex: 0 0 100%;
+  display: flex;
+  gap: 4px;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.page button {
+  flex: 1 1 auto;
+  min-width: 28px;
+}
+
+/* 幅が 320 ピクセルの iPhone。 */
+@container (max-width: 200px) {
+  .page {
+    gap: 3px;
+  }
+
+  .page button {
+    min-width: 26px;
+    font-size: 11.5px;
+  }
+}
+
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sub);
+  opacity: 0.45;
+}
+
+.dots [data-current="true"] {
+  background: var(--fg);
+  opacity: 1;
+}
+
+.dots [data-held="true"] {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.fixed {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding-left: 5px;
+  border-left: 1px solid var(--line);
+  margin-bottom: 13px;
+}
+
+.fixed button {
+  width: var(--key);
+}
+
+.fixed button:first-child {
+  color: var(--accent);
+}
+
+.pad {
+  /* 「矢印」のボタンの中央は、めくるところの右端から、1 ページの 12 分の 1 ほど入ったところ。 */
+  --button: calc(100cqw / 12);
+  /* 端末の左の文字を隠さないように、帯の右端まで寄せる。広い画面では、ボタンの上に来るところまで。 */
+  --beyond: min(var(--fixed), 178px - var(--button));
+  position: absolute;
+  right: calc(-1 * var(--beyond));
+  bottom: calc(100% + 13px);
+  display: grid;
+  grid-template: "up up up" 52px "left down right" 52px / 60px 60px 60px;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--raise);
+  box-shadow: 0 6px 24px #0008;
+}
+
+.pad::after {
+  content: "";
+  position: absolute;
+  right: calc(var(--beyond) + var(--button) - 8px);
+  bottom: -8px;
+  border: 8px solid transparent;
+  border-top-color: var(--raise);
+  border-bottom: 0;
+}
+
+/* 2 ページめには、指す先の「矢印」がない。 */
+.dots:has(:last-child[data-current="true"]) + .pad::after {
+  display: none;
+}
+
+.pad button {
+  height: auto;
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.pad .up {
+  grid-area: up;
+  width: 60px;
+  justify-self: center;
+}
+.pad .left {
+  grid-area: left;
+}
+.pad .down {
+  grid-area: down;
+}
+.pad .right {
+  grid-area: right;
+}
+
+.write {
+  flex: none;
+  position: relative;
+  z-index: 15;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 87px;
+  padding: 6px calc(6px + var(--right)) 0 calc(6px + var(--left));
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.write[hidden] {
+  display: none;
+}
+
+.write:not([hidden]) + .keys {
+  border-top-color: transparent;
+}
+
+/* 長い文は、端末に重ねて上に伸びる。端末を低くすると、行が増えるたびにプログラムが描き直す。 */
+.write textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 80px;
+  max-height: 45cqh;
+  field-sizing: content;
+  resize: none;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  /* 16px より小さいと、iPhone の Safari がフォーカスのときに画面を拡大する。 */
+  font: 16px/1.4 var(--sans);
+}
+
+.write textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* 小さな iPhone でソフトキーボードを出したときなど。入力欄は 1 行、矢印は 1 列にして、上が切れないようにする。 */
+@container workspace (max-height: 280px) {
+  .write {
+    height: 51px;
+  }
+
+  .write textarea {
+    min-height: 44px;
+  }
+
+  .main:has(> .write:not([hidden])) > .bar {
+    display: none;
+  }
+
+  .pad {
+    --beyond: min(var(--fixed), 212px - var(--button));
+    grid-template: "left down up right" 44px / 52px 52px 52px 52px;
+  }
+
+  .pad .up {
+    width: auto;
+    justify-self: stretch;
+  }
+}
+
+/* 横向きの iPhone の Safari でソフトキーボードを出すと、114 ピクセルしか残らない。 */
+@container workspace (max-height: 180px) {
+  .main > .bar {
+    display: none;
+  }
+
+  .pad {
+    bottom: calc(100% + 1px);
+    gap: 4px;
+    padding: 3px;
+  }
+
+  .pad::after {
+    display: none;
+  }
+}
+
+.workspace[data-view="list"] :is(.keys, .write) {
   visibility: hidden;
 }
 
 /* 指で触れない PC では、キーボードで足りる。 */
 @media not (any-pointer: coarse) {
-  .keys {
+  .keys,
+  .write {
     display: none;
   }
-}
-
-.paste-field {
-  flex: none;
-  display: flex;
-  gap: 6px;
-  padding: 6px calc(6px + var(--right)) calc(6px + var(--bottom)) calc(6px + var(--left));
-  background: var(--panel);
-  border-top: 1px solid var(--line);
-}
-
-.paste-field textarea {
-  flex: 1;
-  min-width: 0;
-  resize: none;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
-  /* 16px より小さいと、iPhone の Safari がフォーカスのときに画面を拡大する。 */
-  font: 16px/1.4 var(--sans);
 }
 
 /* iPad と PC。横向きの iPhone は高さが足りないので、一覧と端末を並べない。 */

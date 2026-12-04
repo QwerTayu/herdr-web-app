@@ -1,108 +1,165 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { NamedKey } from "../keys.ts";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { finishComposing } from "../composition.ts";
 import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
+import { ArrowPad } from "./ArrowPad.tsx";
+import { takeEdgeTouch } from "./edge-touch.ts";
 import { keepFocus } from "./focus.ts";
+import { Icon } from "./Icon.tsx";
+import { WriteField } from "./WriteField.tsx";
 
-const KEYS: readonly { readonly key: NamedKey; readonly face: string; readonly label: string }[] = [
-  { key: "left", face: "←", label: "左" },
-  { key: "down", face: "↓", label: "下" },
-  { key: "up", face: "↑", label: "上" },
-  { key: "right", face: "→", label: "右" },
-];
-
-/** ソフトキーボードにないキーと、「貼り付け」。貼り付ける欄の文字が別の端末に残らないように、端末ごとに作り直す。 */
+/** ソフトキーボードにないキーと、長い文を書く入力欄。端末ごとに作り直す。 */
 export function KeyBar({ pane }: { pane: Pane }) {
-  const { ctrl } = useStore(pane.keys.modifiers);
-  const connected = useStore(pane.state).kind === "open";
-  /** 貼り付ける欄に初めに入れておく文字。欄を出していなければ null。 */
-  const [draft, setDraft] = useState<string | null>(null);
+  const { keys, drafts } = pane;
+  const { ctrl, alt } = useStore(keys.modifiers);
+  const offline = useStore(pane.state).kind !== "open";
+  const writing = useStore(drafts.shown);
+  const typing = useTyping();
+  const [arrows, setArrows] = useState(false);
+  const [page, setPage] = useState(0);
+  const pages = useRef<HTMLDivElement>(null);
+  const write = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  const openField = () => {
+    // iPhone の Safari は、押したその場でフォーカスしないと、ソフトキーボードを出さない。描き直しを待たずに見せる。
+    if (write.current) write.current.hidden = false;
+    field.current?.focus();
+    drafts.shown.set(true);
+  };
+
+  const closeField = async () => {
+    // 先にフォーカスを移さないと、欄と一緒にソフトキーボードも消える。
+    if (document.activeElement === field.current) {
+      await finishComposing(field.current, () => pane.focus());
+      pane.focus();
+    }
+    drafts.shown.set(false);
+  };
+
+  const toggleKeyboard = () => {
+    if (isTyping()) (document.activeElement as HTMLElement).blur();
+    else if (writing) field.current?.focus();
+    else pane.focus();
+  };
 
   // iPhone の Safari は、押したその場で読み始めたときだけ、小さな「ペースト」の確認を出す。
   const paste = () => {
     const { target } = pane;
     const reading = navigator.clipboard?.readText() ?? Promise.reject(new Error("クリップボードを読めない"));
+    const putInField = (text: string) => {
+      if (!target || !field.current) return;
+      drafts.write(target, drafts.read(target) + text);
+      field.current.value = drafts.read(target);
+      openField();
+    };
+    // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
     reading.then(
-      (text) => {
-        // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
-        if (pane.target === target && !pane.paste(text)) setDraft(text);
-      },
-      () => setDraft(""),
+      (text) => pane.target === target && !pane.paste(text) && putInField(text),
+      () => pane.target === target && putInField(""),
     );
   };
 
-  if (draft !== null) return <PasteField pane={pane} connected={connected} draft={draft} close={() => setDraft(null)} />;
-  const common = { type: "button", tabIndex: -1, disabled: !connected } as const;
   return (
-    <div class="keys" role="toolbar" aria-label="特別なキー" onMouseDown={keepFocus}>
-      <button {...common} onClick={() => pane.keys.press("esc")}>
-        Esc
-      </button>
-      <button {...common} onClick={() => pane.keys.press("tab")}>
-        Tab
-      </button>
-      <button {...common} aria-pressed={ctrl} onClick={() => pane.keys.toggle("ctrl")}>
-        Ctrl
-      </button>
-      <button {...common} aria-label="Ctrl+C" onClick={() => pane.keys.pressControl("c")}>
-        ^C
-      </button>
-      {KEYS.map(({ key, face, label }) => (
-        <button {...common} key={key} aria-label={label} onClick={() => pane.keys.press(key)}>
-          {face}
-        </button>
-      ))}
-      <button {...common} class="paste" onClick={paste}>
-        貼り付け
-      </button>
-    </div>
+    <>
+      <div class="write" ref={write} hidden={!writing} onMouseDown={(event) => event.target !== field.current && keepFocus(event)}>
+        <WriteField pane={pane} field={field} offline={offline} onFocus={() => setArrows(false)} />
+      </div>
+      <div
+        class="keys"
+        role="toolbar"
+        aria-label="特別なキー"
+        onMouseDown={keepFocus}
+        onContextMenu={keepFocus}
+        onTouchStart={(event) => pages.current && takeEdgeTouch(event, pages.current)}
+      >
+        <div class="flip">
+          <div
+            class="pages"
+            ref={pages}
+            onScroll={({ currentTarget }) => setPage(Math.round(currentTarget.scrollLeft / currentTarget.clientWidth))}
+          >
+            <div class="page">
+              <Key label="Esc" disabled={offline} press={() => keys.press("esc")} />
+              <Key label="Ctrl" disabled={offline} aria-pressed={ctrl} press={() => keys.toggle("ctrl")} />
+              <Key label="Ctrl+C" face="^C" disabled={offline} press={() => keys.pressControl("c")} />
+              <Key label="Tab" disabled={offline} press={() => keys.press("tab")} />
+              <Key label="Shift+Tab" face={<ShiftTab />} disabled={offline} press={() => keys.press("backtab")} />
+              <Key label="矢印" face={<Icon name="arrows" />} aria-expanded={arrows} press={() => setArrows(!arrows)} />
+            </div>
+            <div class="page">
+              <Key label="Alt" disabled={offline} aria-pressed={alt} press={() => keys.toggle("alt")} />
+              <Key label="貼り付け" face="貼付" disabled={offline} press={paste} />
+              <Key label="Ctrl+D" face="^D" disabled={offline} press={() => keys.pressControl("d")} />
+              <Key label="Ctrl+R" face="^R" disabled={offline} press={() => keys.pressControl("r")} />
+              <Key label="PageUp" face="PgUp" disabled={offline} press={() => keys.press("pageUp")} />
+              <Key label="PageDown" face="PgDn" disabled={offline} press={() => keys.press("pageDown")} />
+            </div>
+          </div>
+          <div class="dots" aria-hidden="true">
+            {/* めくって見えなくなった Ctrl と Alt も、押してあることがわかるようにする。 */}
+            {[ctrl, alt].map((held, index) => (
+              <i key={index} data-current={index === page} data-held={held} />
+            ))}
+          </div>
+          {arrows && <ArrowPad keys={keys} disabled={offline} close={() => setArrows(false)} />}
+        </div>
+        <div class="fixed">
+          <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />
+          <Key
+            label="キーボード"
+            face={<Icon name={typing ? "hideKeyboard" : "keyboard"} />}
+            aria-pressed={typing}
+            press={toggleKeyboard}
+          />
+          <Key label="入力欄" face={<Icon name="write" />} aria-expanded={writing} press={writing ? closeField : openField} />
+        </div>
+      </div>
+    </>
   );
 }
 
-type PasteFieldProps = {
-  readonly pane: Pane;
-  readonly connected: boolean;
-  readonly draft: string;
-  readonly close: () => void;
+type KeyProps = {
+  /** 読み上げる名前。 */
+  readonly label: string;
+  /** ボタンに見えるもの。なければ名前と同じ。 */
+  readonly face?: ComponentChildren;
+  readonly press: () => void;
+  readonly disabled?: boolean;
+  readonly "aria-pressed"?: boolean;
+  readonly "aria-expanded"?: boolean;
 };
 
-/** クリップボードを読ませてもらえなかったときに、ここに貼り付けてもらう。送れなかった文字も、ここに残す。 */
-function PasteField({ pane, connected, draft, close }: PasteFieldProps) {
-  const field = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => field.current?.focus(), []);
-  const send = (text: string): boolean => {
-    if (!pane.paste(text)) return false;
-    close();
-    pane.focus();
-    return true;
-  };
+function Key({ label, face = label, press, ...state }: KeyProps) {
   return (
-    <form
-      class="paste-field"
-      onMouseDown={(event) => event.target !== field.current && keepFocus(event)}
-      onSubmit={(event) => {
-        event.preventDefault();
-        send(field.current?.value ?? "");
-      }}
-    >
-      <textarea
-        ref={field}
-        rows={2}
-        defaultValue={draft}
-        aria-label="端末に送る文字"
-        placeholder="ここに貼り付けてください"
-        onPaste={(event) => {
-          // 欄に文字が残っていれば、その続きに入れて、「送る」でまとめて送る。
-          const text = event.clipboardData?.getData("text/plain") ?? "";
-          if (field.current?.value === "" && send(text)) event.preventDefault();
-        }}
-      />
-      <button type="submit" disabled={!connected}>
-        送る
-      </button>
-      <button type="button" onClick={close}>
-        やめる
-      </button>
-    </form>
+    <button type="button" tabIndex={-1} aria-label={label} onClick={press} {...state}>
+      {face}
+    </button>
   );
+}
+
+/** 「⇧」の文字は、フォントによって細く、薄く見える。 */
+const ShiftTab = () => (
+  <span class="shift">
+    <Icon name="shift" />
+    Tab
+  </span>
+);
+
+const isTyping = () => document.activeElement instanceof HTMLTextAreaElement;
+
+/** 端末か入力欄に、フォーカスがあるか。指で使う端末では、その間、ソフトキーボードが出ている。 */
+function useTyping(): boolean {
+  const [typing, setTyping] = useState(isTyping);
+  useEffect(() => {
+    const update = () => setTyping(isTyping());
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", update);
+    return () => {
+      document.removeEventListener("focusin", update);
+      document.removeEventListener("focusout", update);
+    };
+  }, []);
+  return typing;
 }
