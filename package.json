@@ -17,7 +17,8 @@
     "test:slow": "HUB_SLOW_TESTS=1 vitest run src/hub/hub.e2e.test.ts",
     "check": "npm run typecheck && npm run test && npm run build",
     "dev:web": "node tools/dev-bridge/main.ts",
-    "test:browser": "vite build --logLevel warn && node tools/dev-bridge/page.live.ts"
+    "test:browser": "vite build --logLevel warn && node tools/dev-bridge/page.live.ts",
+    "test:gate": "vite build --logLevel warn && node tools/gate-browser/page.live.ts"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

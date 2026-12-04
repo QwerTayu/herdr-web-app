@@ -1,0 +1,302 @@
+// 登録の画面と、画面のファイルに付くヘッダーを、headless の Chrome で確かめる。`npm run test:gate` で動かす。
+// 本番の Worker・公開するものと同じ画面・本物の sshd を使う。Access（edge.ts）・番号・端末（fake-core.ts）は偽物で、
+// 手元の herdr-core にも、ほかのマシンにもつながない。
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import puppeteer, { type BrowserContext, type Page, type Viewport } from "puppeteer-core";
+import { Authenticator, FakeAccess } from "../../src/hub/testing/access.ts";
+import { startHub } from "../../src/hub/testing/local-hub.ts";
+import { Line, makeKey, startSshd } from "../../src/hub/testing/local-ssh.ts";
+import { Edge, EVIL, HUB } from "./edge.ts";
+
+const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const DEVICES: Readonly<Record<string, Viewport>> = {
+  iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+  desktop: { width: 1280, height: 800 },
+};
+const [shots] = process.argv.slice(2);
+if (shots) mkdirSync(shots, { recursive: true });
+
+const dir = mkdtempSync(join(tmpdir(), "herdr-gate-browser-"));
+const stops: (() => unknown)[] = [() => rmSync(dir, { recursive: true, force: true })];
+
+const access = new FakeAccess();
+const phone = new Authenticator();
+stops.push(access.install());
+const [hostKey, login] = [makeKey(dir, "host"), makeKey(dir, "login")];
+const command = [process.execPath, join(import.meta.dirname, "fake-core.ts")];
+const sshd = await startSshd({ dir, name: "sshd", hostKeys: [hostKey], login, command });
+stops.push(() => sshd.stop());
+const box = await Line.to(sshd.port);
+stops.push(() => box.stop());
+const hub = await startHub({
+  web: join(import.meta.dirname, "../../dist/web"),
+  vars: {
+    ACCESS_TEAM_DOMAIN: access.teamDomain,
+    ACCESS_AUD: access.audience,
+    TOTP_SECRET: phone.secret,
+    MACHINES: { box: { address: `127.0.0.1:${box.port}`, user: userInfo().username, hostKey: hostKey.publicKey } },
+    SSH_KEY: login.privateKey,
+  },
+});
+stops.push(() => hub.stop());
+const edge = new Edge(dir, access, hub);
+const port = await edge.listen();
+stops.push(() => edge.stop());
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: true,
+  acceptInsecureCerts: true,
+  args: [`--host-resolver-rules=MAP *.example.com 127.0.0.1:${port}, MAP ${access.teamDomain} 127.0.0.1:${port}`],
+});
+stops.push(() => browser.close());
+
+/** Content-Security-Policy が止めたものと、捕まえていない例外。 */
+const problems: string[] = [];
+let page: Page;
+
+async function until<T>(what: string, read: () => Promise<T> | T, done: (value: T) => boolean, limit = 10_000): Promise<T> {
+  const deadline = Date.now() + limit;
+  for (;;) {
+    const value = await read();
+    if (done(value)) return value;
+    if (Date.now() > deadline) throw new Error(`${what} にならない。最後の値:\n${JSON.stringify(value, null, 1)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+async function step(name: string, check: () => Promise<string | void>): Promise<void> {
+  const startedAt = performance.now();
+  const note = await check();
+  console.log(`ok ${name}（${Math.round(performance.now() - startedAt)} ms）${note ? `: ${note}` : ""}`);
+}
+
+async function shoot(name: string): Promise<void> {
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) as `${string}.png` });
+}
+
+async function open(context: BrowserContext, viewport: Viewport): Promise<Page> {
+  const page = await context.newPage();
+  await page.setViewport(viewport);
+  page.on("pageerror", (error) => problems.push(String(error)));
+  await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
+  await page.evaluateOnNewDocument(
+    'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI}`))',
+  );
+  return page;
+}
+
+/** ページを開き直している途中は、空とみなす。 */
+const textOf = (on: Page) => on.evaluate("document.body.innerText").then(String, () => "");
+
+const shown = (text: string, on = page, limit?: number) =>
+  until(`「${text}」が出る`, () => textOf(on), (all) => all.includes(text), limit);
+
+const button = (label: string, on = page) => on.locator(`::-p-aria([name="${label}"][role="button"])`);
+
+async function enter(text: string): Promise<void> {
+  await page.locator("#code").click();
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+}
+
+/** 番号を入れて、Hub の答えを待つ。 */
+async function register(code: string): Promise<number> {
+  const answer = page.waitForResponse((response) => response.url() === `${HUB}/api/register`);
+  await enter(code);
+  return (await answer).status();
+}
+
+async function signIn(): Promise<void> {
+  await page.waitForSelector("#enter");
+  await Promise.all([page.waitForNavigation(), page.click("#enter")]);
+}
+
+const registrationCookies = async (context: BrowserContext) =>
+  (await context.cookies()).filter(({ name }) => name === "__Host-registration");
+
+/** 使われた番号と、間違えた回数を忘れさせる。 */
+async function forgetCodes(): Promise<void> {
+  const storage = await hub.hub.getWorker().getDurableObjectStorage("GATE", { name: "gate" });
+  await storage.exec("UPDATE codes SET last_step = 0, failures = 0, locked_until = 0");
+}
+
+async function testDevice(name: string, viewport: Viewport): Promise<void> {
+  console.log(`\n# ${name} ${viewport.width}x${viewport.height}`);
+  edge.signedIn = false;
+  await forgetCodes();
+  const context = await browser.createBrowserContext();
+  page = await open(context, viewport);
+
+  await step("ログインすると、登録の画面が出る。SSH は始まらない", async () => {
+    const before = box.accepted;
+    await page.goto(HUB);
+    assert.equal(new URL(page.url()).hostname, access.teamDomain);
+    await signIn();
+    await shown("このブラウザを登録する");
+    await shoot(`${name}-1-register`);
+    assert.equal(box.accepted, before);
+  });
+
+  await step("番号の欄は、1Password と数字のキーボードが使え、フォーカスしても拡大されない", async () => {
+    const field = await page.$eval("#code", (node: any) => ({
+      autocomplete: node.autocomplete,
+      inputMode: node.inputMode,
+      focused: node === node.ownerDocument.activeElement,
+      fontSize: Number.parseFloat(node.ownerDocument.defaultView.getComputedStyle(node).fontSize),
+    }));
+    assert.deepEqual({ ...field, fontSize: field.fontSize >= 16 }, { autocomplete: "one-time-code", inputMode: "numeric", focused: true, fontSize: true });
+  });
+
+  await step("ソフトキーボードで低くなっても、欄・知らせ・ボタンが見えている", async () => {
+    await enter("12345");
+    await shown("6 桁の数字を入れてください。");
+    await page.evaluate('document.documentElement.style.setProperty("--view-height", "400px")');
+    const boxes = await page.$$eval(".registration > *", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+    assert.ok(boxes.every(({ top, bottom }) => top >= 0 && bottom <= 400), JSON.stringify(boxes));
+    await shoot(`${name}-2-keyboard`);
+    await page.reload();
+    await shown("このブラウザを登録する");
+  });
+
+  await step("番号を間違えると、そう出て、欄が空になる", async () => {
+    assert.equal(await register(phone.wrongCode()), 403);
+    await shown("番号が違うか、もう使われています。");
+    assert.equal(await page.$eval("#code", (node: any) => node.value), "");
+    await shoot(`${name}-3-wrong`);
+  });
+
+  await step("ログインが切れていれば、ログインを頼む。ページを開き直すと、Access の画面が出る", async () => {
+    edge.signedIn = false;
+    await enter(phone.code());
+    await shown("ログインが必要です。");
+    await button("ログインする").click();
+    await signIn();
+    await shown("このブラウザを登録する");
+  });
+
+  await step("5 回間違えると、いつまで待つかが出て、正しい番号も断られる", async () => {
+    for (let failures = 2; failures <= 4; failures++) assert.equal(await register(phone.wrongCode()), 403);
+    assert.equal(await register(phone.wrongCode()), 429);
+    const text = await shown("登録を止めています。");
+    assert.equal(await register(phone.code()), 429);
+    await shoot(`${name}-4-locked`);
+    await forgetCodes();
+    return /間違いが続いたので.*/.exec(text)?.[0];
+  });
+
+  await step("正しい番号で登録すると一覧が出て、端末に打てる。xterm の色も付く", async () => {
+    assert.equal(await register(phone.code()), 204);
+    await page.locator('[data-address="t1"]').click();
+    if (viewport.hasTouch) await page.locator(".xterm-screen").click();
+    await shown("fake>");
+    await page.keyboard.type("hello");
+    await page.keyboard.press("Enter");
+    await shown("you typed: hello");
+    const color = await page.$$eval(".xterm-rows span", (nodes: any[]) => {
+      const typed = nodes.find((node) => node.textContent.includes("you typed"));
+      return typed?.ownerDocument.defaultView.getComputedStyle(typed).color;
+    });
+    assert.equal(color, "rgb(255, 0, 128)");
+    await shoot(`${name}-5-terminal`);
+  });
+
+  await step("登録の Cookie は、30 日で切れ、JavaScript からは読めない", async () => {
+    const [cookie, ...rest] = await registrationCookies(context);
+    assert.ok(cookie && rest.length === 0);
+    assert.equal(cookie.domain, "hub.example.com");
+    assert.deepEqual([cookie.secure, cookie.httpOnly, cookie.sameSite, cookie.path], [true, true, "Strict", "/"]);
+    const days = (cookie.expires - Date.now() / 1000) / 86_400;
+    assert.ok(days > 29.9 && days <= 30, String(days));
+    assert.equal(await page.evaluate("document.cookie"), "");
+  });
+
+  await step("再読み込みしても登録は続き、同じ端末に戻る", async () => {
+    await page.reload();
+    await shown("fake>");
+  });
+
+  await step("ほかのサイトは、この画面を枠に入れることも、登録を外すことも、端末につなぐこともできない", async () => {
+    const before = box.accepted;
+    const evil = await context.newPage();
+    await evil.goto(EVIL);
+    const frame = await until("枠が読まれる", () => evil.frames()[1], (frame) => frame !== undefined && frame.url() !== "");
+    assert.notEqual(frame?.url(), `${HUB}/`);
+    const result = await evil.evaluate(`(async () => {
+      await fetch("${HUB}/api/unregister", { method: "POST", mode: "no-cors", credentials: "include" });
+      return new Promise((resolve) => {
+        const socket = new WebSocket("${HUB.replace("https", "wss")}/ws/box");
+        socket.onopen = () => resolve("open");
+        socket.onerror = () => resolve("refused");
+      });
+    })()`);
+    assert.equal(result, "refused");
+    assert.equal(box.accepted, before);
+    await evil.close();
+    await page.reload();
+    await shown("fake>");
+  });
+
+  await step("登録を外すと登録の画面に戻り、ほかのタブの接続も切れる", async () => {
+    const other = page;
+    page = await open(context, viewport);
+    await page.goto(HUB);
+    await button("このブラウザの登録を外す").click();
+    await shown("このブラウザの登録を外しますか。");
+    await shoot(`${name}-6-unregister`);
+    const heights = await page.$$eval(".unregister-ask button", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().height));
+    assert.ok(heights.length === 2 && heights.every((height) => height >= 44), String(heights));
+    await button("やめる").click();
+    await page.waitForSelector(".unregister");
+
+    edge.signedIn = false;
+    await button("このブラウザの登録を外す").click();
+    await button("外す").click();
+    await shown("まだ外せていません。");
+    assert.equal((await registrationCookies(context)).length, 1);
+    edge.signedIn = true;
+    await page.reload();
+
+    await button("このブラウザの登録を外す").click();
+    await button("外す").click();
+    await shown("このブラウザを登録する");
+    assert.deepEqual(await registrationCookies(context), []);
+    const startedAt = performance.now();
+    await other.bringToFront();
+    page = other;
+    await shown("このブラウザの登録が切れたか、外されました。", other, 30_000);
+    const elapsed = Math.round(performance.now() - startedAt);
+    await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
+    await shoot(`${name}-7-other-tab`);
+    await button("登録する").click();
+    await shown("このブラウザを登録する");
+    return `ほかのタブは ${elapsed} ms で切れた`;
+  });
+
+  await step("Content-Security-Policy は、この画面が使うものを 1 つも止めず、外のホストは止める", async () => {
+    assert.equal(problems.join("\n"), "");
+    const response = await page.goto(HUB);
+    const headers = response?.headers() ?? {};
+    assert.match(headers["content-security-policy"] ?? "", /frame-ancestors 'none'/);
+    assert.deepEqual([headers["x-content-type-options"], headers["referrer-policy"]], ["nosniff", "no-referrer"]);
+    await page.evaluate(`fetch("${EVIL}/").catch(() => {})`);
+    await until("止めたことがわかる", () => problems.splice(0), (found) => found.some((what) => what.startsWith("CSP: connect-src")));
+  });
+  await context.close();
+}
+
+try {
+  for (const [name, viewport] of Object.entries(DEVICES)) await testDevice(name, viewport);
+} catch (error) {
+  console.error(error);
+  console.error(`止められたもの: ${JSON.stringify(problems)}`);
+  if (page! && !page.isClosed()) {
+    console.error(`画面:\n${await textOf(page)}`);
+    await shoot("failed");
+  }
+  process.exitCode = 1;
+} finally {
+  for (const stop of stops.reverse()) await stop();
+}
