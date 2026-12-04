@@ -161,7 +161,7 @@ beforeAll(async () => {
     },
     SSH_KEY: loginKey.privateKey,
   };
-  ({ hub, origin } = await startHub(vars, "src/hub/dev.ts"));
+  ({ hub, origin } = await startHub(vars, "src/hub/testing/entry.ts"));
 }, 60_000);
 
 afterEach(async () => {
@@ -378,7 +378,7 @@ describe("終わり方", () => {
   });
 });
 
-// 時間切れと合図を待つので、1 分半かかる。`npm run test:slow` で動かす。
+// 時間切れと合図を待つので、3 分ほどかかる。`npm run test:slow` で動かす。
 describe.runIf(process.env.HUB_SLOW_TESTS)("時間切れと合図", () => {
   test("つながっても何も返さないマシンは、15 秒で 4003 にする", { timeout: 30_000 }, async () => {
     const start = Date.now();
@@ -399,6 +399,14 @@ describe.runIf(process.env.HUB_SLOW_TESTS)("時間切れと合図", () => {
     expect(await browser.closed(90_000)).toMatchObject({ code: 1011 });
     expect(Date.now() - start).toBeLessThan(70_000);
     box.cut();
+  });
+
+  test("使っていないだけの接続は、1 分を過ぎても切らない", { timeout: 100_000 }, async () => {
+    const browser = await openBox();
+    await new Promise((resolve) => setTimeout(resolve, 75_000));
+    browser.send("still here");
+    await waitFor("返事が届く", () => browser.text() === `${HELLO_REPLY}still here`);
+    browser.close();
   });
 });
 
