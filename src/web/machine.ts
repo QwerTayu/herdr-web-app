@@ -15,6 +15,7 @@ export type StopReason =
   | "hostKeyMismatch"
   | "loginRefused"
   | "signInNeeded"
+  | "registrationNeeded"
   /** マシンの herdr-core が、この画面の話し方を知らない。 */
   | "unsupportedCore";
 
@@ -148,16 +149,16 @@ export class Machine {
     this.#timers.push(setTimeout(() => this.#connect(), delay));
     const reason = line.closeCode === CLOSE.unreachable ? "unreachable" : "dropped";
     this.#state.set({ kind: "waiting", retryAt: Date.now() + delay, reason });
-    if (!line.hasOpened) void this.#askSignIn();
+    if (!line.hasOpened) void this.#askWhyRefused();
   }
 
   /** 断られた理由はブラウザの WebSocket からは見えないので、別に聞く。 */
-  async #askSignIn(): Promise<void> {
+  async #askWhyRefused(): Promise<void> {
     const reply = await fetchMachines().catch(() => null);
     const { kind } = this.#state.get();
-    if (reply?.kind !== "signInNeeded" || kind === "online" || kind === "stopped") return;
+    if (reply === null || reply.kind === "ok" || kind === "online" || kind === "stopped") return;
     this.#release();
-    this.#stop("signInNeeded");
+    this.#stop(reply.kind);
   }
 
   #stop(reason: StopReason): void {

@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import type { Terminal } from "../../protocol/index.ts";
 import type { Machine } from "../machine.ts";
@@ -10,11 +11,13 @@ type ListProps = {
   readonly machines: readonly Machine[];
   readonly selected: Target | null;
   readonly onSelect: (target: Target) => void;
+  /** 一覧の終わりに出すもの。 */
+  readonly children?: ComponentChildren;
 };
 
 const isBlocked = (terminal: Terminal) => statusOf(terminal)?.word === "blocked";
 
-export function TerminalList({ machines, selected, onSelect }: ListProps) {
+export function TerminalList({ machines, selected, onSelect, children }: ListProps) {
   useWatch(...machines.map((machine) => machine.terminals));
   const blocked = machines.flatMap((machine) => listed(machine.terminals.get()).filter(isBlocked)).length;
   const [blockedOnly, setBlockedOnly] = useState(false);
@@ -42,6 +45,7 @@ export function TerminalList({ machines, selected, onSelect }: ListProps) {
             onSelect={(address) => onSelect({ machine, address })}
           />
         ))}
+        {children}
       </div>
     </nav>
   );

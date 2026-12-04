@@ -1,24 +1,79 @@
 import { DisconnectedError, type Transport, type TransportReceiver } from "../protocol/index.ts";
 
-// Hub と画面の間の約束。`GET /api/machines` と `GET /ws/<マシン名>`。
+// Hub と画面の間の約束。`GET /api/machines`、`GET /ws/<マシン名>`、`POST /api/register`、`POST /api/unregister`。
 
 /** Hub が WebSocket を閉じるときの番号。ほかに 1000（向こうが終わった）、1011 と 1006（そのほか）がある。 */
 export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4003 } as const;
 
+/** Access にログインする必要がある。ページを開き直すと、ログインの画面が出る。 */
+type SignInNeeded = { readonly kind: "signInNeeded" };
+
 export type MachinesReply =
   | { readonly kind: "ok"; readonly machines: readonly string[] }
-  /** ログインか、このブラウザの登録が要る。 */
-  | { readonly kind: "signInNeeded" };
+  | SignInNeeded
+  /** ログインはできているが、このブラウザの登録が要る。 */
+  | { readonly kind: "registrationNeeded" };
 
-/** Hub に届かないときと、ほかの答えのときは reject する。 */
+export type RegisterReply =
+  | { readonly kind: "ok" }
+  | SignInNeeded
+  /** 番号が違うか、もう使われている。 */
+  | { readonly kind: "wrongCode" }
+  /** 間違いが続いたので、この秒数の間は、正しい番号も断られる。 */
+  | { readonly kind: "locked"; readonly seconds: number };
+
+export type UnregisterReply = { readonly kind: "ok" } | SignInNeeded;
+
+// 次の 3 つは、Hub に届かないときと、ほかの答えのときは reject する。
+
 export async function fetchMachines(): Promise<MachinesReply> {
-  // ログインが切れると、別のドメインのログインの画面へ転送される。追いかけずに、ここで見分ける。
-  const response = await fetch("/api/machines", { redirect: "manual", signal: AbortSignal.timeout(10_000) });
-  if (response.type === "opaqueredirect" || response.status === 401 || response.status === 403) {
-    return { kind: "signInNeeded" };
+  const response = await ask("/api/machines");
+  if (needsSignIn(response)) return { kind: "signInNeeded" };
+  if (response.status === 403) {
+    const { reason } = await readRefusal(response);
+    return { kind: reason === "register" ? "registrationNeeded" : "signInNeeded" };
   }
   if (!response.ok) throw new Error(`/api/machines が ${response.status} を返した`);
   return { kind: "ok", machines: readMachines(await response.json()) };
+}
+
+export async function registerBrowser(code: string): Promise<RegisterReply> {
+  const response = await ask("/api/register", { method: "POST", body: JSON.stringify({ code }) });
+  if (response.ok) return { kind: "ok" };
+  if (needsSignIn(response)) return { kind: "signInNeeded" };
+  const { reason, retryAfterSeconds } = await readRefusal(response);
+  if (reason === "wrongCode") return { kind: "wrongCode" };
+  if (reason === "locked" && typeof retryAfterSeconds === "number") return { kind: "locked", seconds: retryAfterSeconds };
+  throw new Error(`/api/register が ${response.status} を返した`);
+}
+
+export async function unregisterBrowser(): Promise<UnregisterReply> {
+  const response = await ask("/api/unregister", { method: "POST" });
+  if (response.ok) return { kind: "ok" };
+  if (needsSignIn(response)) return { kind: "signInNeeded" };
+  throw new Error(`/api/unregister が ${response.status} を返した`);
+}
+
+/**
+ * ログインが切れると、別のドメインのログインの画面へ転送される。追いかけずに、`needsSignIn` で見分ける。
+ * `mode` は初めのままにする。"same-origin" にすると、このページの Referrer-Policy では POST の Origin が "null" になり、Hub が断る。
+ */
+function ask(path: string, options: RequestInit = {}): Promise<Response> {
+  return fetch(path, { ...options, redirect: "manual", signal: AbortSignal.timeout(10_000) });
+}
+
+function needsSignIn({ type, status }: Response): boolean {
+  return type === "opaqueredirect" || status === 401;
+}
+
+/** 断った答えの本文。読めなければ、わけはわからないままにする。 */
+async function readRefusal(response: Response): Promise<{ readonly reason?: unknown; readonly retryAfterSeconds?: unknown }> {
+  try {
+    const body: unknown = await response.json();
+    return typeof body === "object" && body !== null ? body : {};
+  } catch {
+    return {};
+  }
 }
 
 function readMachines(body: unknown): string[] {

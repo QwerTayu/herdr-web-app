@@ -104,6 +104,104 @@ describe("マシンの一覧", () => {
   });
 });
 
+describe("登録", () => {
+  const refusal = (status: number, body: object) => async () => ({ ok: false, status, json: async () => body });
+  const signInPage = async () => ({ ok: false, status: 0, type: "opaqueredirect" as const });
+
+  async function startUnregistered() {
+    const { machines } = hub;
+    hub.machines = refusal(403, { reason: "register" });
+    const app = await start();
+    expect(app.state.get()).toEqual({ kind: "registrationNeeded", attempt: { kind: "none" } });
+    expect(hub.sockets).toEqual([]);
+    return { app, letIn: () => (hub.machines = machines) };
+  }
+
+  const attempt = (app: App) => {
+    const state = app.state.get();
+    return state.kind === "registrationNeeded" ? state.attempt : state;
+  };
+
+  test("番号が通れば、マシンにつなぐ", async () => {
+    const { app, letIn } = await startUnregistered();
+    letIn();
+    await app.register("123456");
+    expect(hub.posts).toEqual([["/api/register", { code: "123456" }]]);
+    expect(app.state.get().kind).toBe("ready");
+    expect(hub.sockets).toHaveLength(2);
+  });
+
+  test.each(["123 456", " 123456\n", "１２３４５６"])("%j は 123456 として送る", async (text) => {
+    const { app } = await startUnregistered();
+    await app.register(text);
+    expect(hub.posts).toEqual([["/api/register", { code: "123456" }]]);
+  });
+
+  test.each(["", "12345", "1234567", "12345a", "-12345"])("%j は番号でないので、送らない", async (text) => {
+    const { app } = await startUnregistered();
+    await app.register(text);
+    expect(attempt(app)).toEqual({ kind: "notACode" });
+    expect(hub.posts).toEqual([]);
+  });
+
+  test.each([
+    ["番号が違う", refusal(403, { reason: "wrongCode" }), { kind: "wrongCode" }],
+    ["Hub が失敗した", refusal(503, { reason: "unavailable" }), { kind: "failed" }],
+    ["Hub に届かない", async () => Promise.reject(new TypeError("Failed to fetch")), { kind: "failed" }],
+  ])("%sなら、そう伝えて、もう一度試せる", async (_, posted, expected) => {
+    const { app, letIn } = await startUnregistered();
+    hub.posted = posted;
+    await app.register("123456");
+    expect(attempt(app)).toEqual(expected);
+    hub.posted = async () => ({ ok: true, status: 204 });
+    letIn();
+    await app.register("654321");
+    expect(app.state.get().kind).toBe("ready");
+  });
+
+  test("止められていれば、いつまでかを伝える", async () => {
+    const { app } = await startUnregistered();
+    hub.posted = refusal(429, { reason: "locked", retryAfterSeconds: 900 });
+    await app.register("123456");
+    expect(attempt(app)).toEqual({ kind: "locked", until: Date.now() + 15 * 60_000 });
+  });
+
+  test.each([
+    ["401", refusal(401, { reason: "signIn" })],
+    ["ログインの画面への転送", signInPage],
+  ])("番号を送ったときにログインが切れていたら（%s）、ログインを頼む", async (_, posted) => {
+    const { app } = await startUnregistered();
+    hub.posted = posted;
+    await app.register("123456");
+    expect(app.state.get()).toEqual({ kind: "signInNeeded" });
+  });
+
+  test("答えを待つ間にもう一度押しても、番号を 2 度送らない", async () => {
+    const { app } = await startUnregistered();
+    const first = app.register("123456");
+    expect(attempt(app)).toEqual({ kind: "sending" });
+    await Promise.all([first, app.register("123456")]);
+    expect(hub.posts).toHaveLength(1);
+  });
+
+  test("外せたら、ページを開き直す", async () => {
+    const { app } = await startReady();
+    expect(await app.unregister()).toBe("ok");
+    expect(hub.posts).toEqual([["/api/unregister", null]]);
+    expect(hub.reloads).toBe(1);
+  });
+
+  test.each([
+    ["ログインが切れていて", signInPage, "signInNeeded"],
+    ["Hub が失敗して", refusal(503, { reason: "unavailable" }), "failed"],
+  ])("%s外せなければ、外せたことにしない", async (_, posted, expected) => {
+    const { app } = await startReady();
+    hub.posted = posted;
+    expect(await app.unregister()).toBe(expected);
+    expect(hub.reloads).toBe(0);
+  });
+});
+
 describe("待っている途中で", () => {
   /** 何度も失敗して、次まで長く待っているところ。 */
   async function waiting() {

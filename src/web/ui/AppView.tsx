@@ -4,7 +4,8 @@ import type { Target } from "../pane.ts";
 import { useStore } from "../store.ts";
 import { nameOf, statusOf } from "../terminals.ts";
 import { KeyBar } from "./KeyBar.tsx";
-import { endLabel, PaneNotice, SignInButton } from "./messages.tsx";
+import { endLabel, PaneNotice, ReopenButton } from "./messages.tsx";
+import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { TerminalList } from "./TerminalList.tsx";
 
 /** 指で使う端末では、開いただけでソフトキーボードが出ないように、端末を押すまでフォーカスしない。 */
@@ -21,9 +22,11 @@ export function AppView({ app }: { app: App }) {
       return (
         <p class="message">
           ログインが必要です。
-          <SignInButton />
+          <ReopenButton label="ログインする" />
         </p>
       );
+    case "registrationNeeded":
+      return <RegistrationForm app={app} attempt={state.attempt} />;
     case "ready":
       return <Workspace app={app} machines={state.machines} />;
   }
@@ -42,7 +45,9 @@ function Workspace({ app, machines }: WorkspaceProps) {
   };
   return (
     <div class="workspace" data-view={target ? "terminal" : "list"}>
-      <TerminalList machines={machines} selected={target} onSelect={select} />
+      <TerminalList machines={machines} selected={target} onSelect={select}>
+        <Unregister app={app} />
+      </TerminalList>
       <main class="main" aria-label="端末">
         {/* 選ぶ前から場所を取っておく。選んでから広さが変わると、端末の大きさが 2 度変わる。 */}
         <header class="bar">

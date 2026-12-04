@@ -163,11 +163,21 @@ export class FakeHub {
   refuseHello: string | null = null;
   /** `GET /api/machines` の答え。 */
   machines: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 200, json: async () => ({ machines: [] }) });
+  /** POST の答え。 */
+  posted: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 204 });
+  /** 届いた POST の、経路と本文。 */
+  readonly posts: (readonly [path: string, body: unknown])[] = [];
+  /** ページを開き直した回数。 */
+  reloads = 0;
 
   constructor() {
     const hub = this;
-    vi.stubGlobal("location", { href: "https://hub.example.com/" });
-    vi.stubGlobal("fetch", () => hub.machines());
+    vi.stubGlobal("location", { href: "https://hub.example.com/", reload: () => hub.reloads++ });
+    vi.stubGlobal("fetch", (path: string, { method, body }: RequestInit) => {
+      if (method !== "POST") return hub.machines();
+      hub.posts.push([path, typeof body === "string" ? JSON.parse(body) : null]);
+      return hub.posted();
+    });
     vi.stubGlobal(
       "WebSocket",
       class extends FakeSocket {

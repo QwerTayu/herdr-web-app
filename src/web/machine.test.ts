@@ -198,15 +198,17 @@ describe("つなぎ直さない失敗", () => {
   });
 
   test.each([
-    ["401", { ok: false, status: 401 }],
-    ["403", { ok: false, status: 403 }],
-    ["ログインの画面への転送", { ok: false, status: 0, type: "opaqueredirect" as const }],
-  ])("開く前に断られ、/api/machines が %s なら、ログインが要る", async (_, response) => {
+    ["401", { ok: false, status: 401 }, "signInNeeded"],
+    ["403", { ok: false, status: 403 }, "signInNeeded"],
+    ["ログインの画面への転送", { ok: false, status: 0, type: "opaqueredirect" as const }, "signInNeeded"],
+    ["登録がないときの 403", { ok: false, status: 403, json: async () => ({ reason: "register" }) }, "registrationNeeded"],
+    ["ほかのわけの 403", { ok: false, status: 403, json: async () => ({ reason: "foreignPage" }) }, "signInNeeded"],
+  ])("開く前に断られ、/api/machines が %s なら、つなぎ直さずに、ログインか登録を頼む", async (_, response, reason) => {
     hub.machines = async () => response;
     const machine = start();
     hub.latest.drop();
     await settle();
-    expect(machine.state.get()).toEqual({ kind: "stopped", reason: "signInNeeded" });
+    expect(machine.state.get()).toEqual({ kind: "stopped", reason });
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(hub.sockets).toHaveLength(1);
   });
