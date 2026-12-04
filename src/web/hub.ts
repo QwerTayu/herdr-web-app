@@ -54,10 +54,7 @@ export async function unregisterBrowser(): Promise<UnregisterReply> {
   throw new Error(`/api/unregister が ${response.status} を返した`);
 }
 
-/**
- * ログインが切れると、別のドメインのログインの画面へ転送される。追いかけずに、`needsSignIn` で見分ける。
- * `mode` は初めのままにする。"same-origin" にすると、このページの Referrer-Policy では POST の Origin が "null" になり、Hub が断る。
- */
+/** ログインが切れると、別のドメインのログインの画面へ転送される。追いかけずに、`needsSignIn` で見分ける。 */
 function ask(path: string, options: RequestInit = {}): Promise<Response> {
   return fetch(path, { ...options, redirect: "manual", signal: AbortSignal.timeout(10_000) });
 }
