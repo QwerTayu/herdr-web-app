@@ -254,6 +254,8 @@ export class FakeHub {
   posted: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 204 });
   /** 届いた POST の、経路と本文。 */
   readonly posts: (readonly [path: string, body: unknown])[] = [];
+  /** アプリとして開いていて、ブラウザの帯がない。 */
+  standalone = false;
   /** ページが移った先。 */
   readonly visits: string[] = [];
   /** 同じブラウザで開いているタブ。 */
@@ -261,7 +263,9 @@ export class FakeHub {
 
   constructor() {
     const hub = this;
-    vi.stubGlobal("location", { href: "https://hub.example.com/", replace: (path: string) => hub.visits.push(path) });
+    const origin = "https://hub.example.com";
+    vi.stubGlobal("location", { origin, href: `${origin}/`, replace: (path: string) => hub.visits.push(path) });
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(display-mode: standalone)" && hub.standalone }));
     vi.stubGlobal(
       "BroadcastChannel",
       class {

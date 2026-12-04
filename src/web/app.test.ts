@@ -244,6 +244,13 @@ describe("登録", () => {
     expect(hub.visits).toEqual(["/cdn-cgi/access/logout"]);
   });
 
+  test("アプリとして開いていれば、ログアウトのあとに、このアプリに戻してもらう", async () => {
+    const { app } = await startReady();
+    hub.standalone = true;
+    await app.unregister("this");
+    expect(hub.visits).toEqual(["/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fhub.example.com"]);
+  });
+
   test.each(["this", "all"] as const)("外そうとしたときにログインが切れていたら、まだ外せていないと伝えて、ログインを頼む（%s）", async (browsers) => {
     const { app } = await startReady();
     hub.posted = signInPage;

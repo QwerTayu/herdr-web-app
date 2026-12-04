@@ -69,9 +69,14 @@ export async function unregisterBrowsers(browsers: Browsers): Promise<Unregister
   throw new Error(`${path} が ${response.status} を返した`);
 }
 
-/** Access からログアウトする。Cloudflare が、Hub の手前で答える。 */
+/**
+ * Access からログアウトする。Cloudflare が、Hub の手前で答える。
+ * アプリとして開いていると、そのあとの画面から戻る方法がないので、このアプリに戻してもらう。ログインの画面に着く。
+ * タブでは戻さない。Access の設定によっては、残っている Google などのログインで、すぐにまたログインしてしまう。
+ */
 export function signOut(): void {
-  location.replace("/cdn-cgi/access/logout");
+  const asApp = matchMedia("(display-mode: standalone)").matches;
+  location.replace(`/cdn-cgi/access/logout${asApp ? `?returnTo=${encodeURIComponent(location.origin)}` : ""}`);
 }
 
 /** ログインが切れると、別のドメインのログインの画面へ転送される。追いかけずに、`needsSignIn` で見分ける。 */
