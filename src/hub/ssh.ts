@@ -99,6 +99,8 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
         if (!valid) throw new Error("ホスト鍵を断った");
       },
       algorithms: {
+        // ssh2 は、相手が決めて送ってくる素数を確かめない。
+        kex: { remove: "diffie-hellman-group-exchange-sha256", append: [], prepend: [] },
         serverHostKey: ["ssh-ed25519"],
         // chacha20-poly1305 は、Workers が断る「その場で作る WebAssembly」を使う。
         cipher: ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com"],

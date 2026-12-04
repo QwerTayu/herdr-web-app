@@ -318,17 +318,33 @@ describe("中継", () => {
 });
 
 describe("SSH の方式", () => {
+  /** つないでいる間に、sshd のログに増えたもの。 */
+  const connecting = async () => {
+    const before = sshd.log().length;
+    const browser = await openBox();
+    browser.close();
+    return sshd.log().slice(before);
+  };
+  /** そのうち、Hub が差し出したもの。 */
+  const offered = async (kind: string) => {
+    const proposal = (await connecting()).split("peer client KEXINIT proposal")[1];
+    return new RegExp(`${kind}: (\\S*)`).exec(proposal ?? "")?.[1];
+  };
+
   test.each([
     ["ciphers ctos", "aes128-gcm@openssh.com,aes256-gcm@openssh.com"],
     ["ciphers stoc", "aes128-gcm@openssh.com,aes256-gcm@openssh.com"],
     ["MACs ctos", "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com"],
     ["MACs stoc", "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com"],
   ])("%s に %s だけを差し出す", async (kind, algorithms) => {
-    const before = sshd.log().length;
-    const browser = await openBox();
-    browser.close();
-    const proposal = sshd.log().slice(before).split("peer client KEXINIT proposal")[1];
-    expect(new RegExp(`${kind}: (\\S*)`).exec(proposal ?? "")?.[1]).toBe(algorithms);
+    expect(await offered(kind)).toBe(algorithms);
+  });
+
+  test("鍵交換には curve25519 を使い、素数を相手が決める方式は差し出さない", async () => {
+    expect(await connecting()).toMatch(/kex: algorithm: curve25519-sha256/);
+    const kex = (await offered("KEX algorithms"))?.split(",");
+    expect(kex).toContain("curve25519-sha256");
+    expect(kex?.filter((name) => name.includes("group-exchange"))).toEqual([]);
   });
 });
 
