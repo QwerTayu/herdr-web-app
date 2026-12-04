@@ -30,6 +30,7 @@ let browser: ScreenInput;
 
 beforeEach(async () => {
   vi.useFakeTimers();
+  vi.stubGlobal("document", { visibilityState: "visible" });
   hub = new FakeHub();
   hub.terminals = [terminal("t1"), terminal("t2"), terminal("t3")];
   machine = new Machine("box");
@@ -274,6 +275,49 @@ describe("切れたとき", () => {
     expect(socket.attaches).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(socket.attaches).toMatchObject([{ resumed: false }, { terminal: "t1", resumed: true }]);
+  });
+});
+
+describe("選んでから、つながるまで", () => {
+  beforeEach(() => browser.fitted(PHONE));
+
+  /** 切れている間に選び、`ms` のあとにマシンがつながった。 */
+  async function openAfter(ms: number): Promise<FakeSocket> {
+    hub.latest.drop(4003);
+    await settle();
+    pane.open({ machine, address: "t1" });
+    await vi.advanceTimersByTimeAsync(ms);
+    hub.latest.open();
+    await settle();
+    return hub.latest;
+  }
+
+  test("すぐにつながれば、選んだことを人の操作として伝える", async () => {
+    expect((await openAfter(1_000)).attaches).toMatchObject([{ terminal: "t1", resumed: false }]);
+  });
+
+  // ここから下は、つながったときには同じ端末をほかの画面で使っているかもしれない。
+  test("眠っていたマシンがあとで起きても、人の操作に数えない", async () => {
+    expect((await openAfter(10_000)).attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+  });
+
+  test("つながる前にページを見るのをやめたら、人の操作に数えない", async () => {
+    vi.stubGlobal("document", { visibilityState: "hidden" });
+    expect((await openAfter(1_000)).attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+  });
+
+  test("返事が来る前に切れたら、すぐにつなぎ直しても、人の操作に数えない", async () => {
+    pane.open({ machine, address: "t1" });
+    expect(hub.latest.attaches).toMatchObject([{ resumed: false }]);
+    expect((await reconnect()).attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+  });
+
+  test("断られたら、すぐに端末が戻ってきても、人の操作に数えない", async () => {
+    pane.open({ machine, address: "t1" });
+    attachTo(hub.latest, "t1").refuse("unavailable");
+    await settle();
+    hub.latest.event("restarted", "t1", terminal("t1"));
+    expect(hub.latest.attaches).toMatchObject([{ resumed: false }, { terminal: "t1", resumed: true }]);
   });
 });
 

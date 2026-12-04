@@ -30,8 +30,8 @@ type Choice = {
   readonly target: Target;
   readonly stopWatching: () => void;
   attaching: boolean;
-  /** 1 度でもつながったら、次からはつなぎ直し。人が操作するまで端末の大きさを変えない。 */
-  resumed: boolean;
+  /** この時刻までの 1 度目だけ、人の操作としてつなぐ。あとは resumed で、人が操作するまで端末の大きさを変えない。 */
+  actsUntil: number;
   link: Link | null;
 };
 
@@ -43,6 +43,8 @@ type Link = {
   actual: Size;
 };
 
+/** 選んでからこれだけ経つと、同じ端末をほかの画面で使い始めているかもしれない。 */
+const ACTS_MS = 5_000;
 const REATTACH_MS = 1_000;
 
 const encoder = new TextEncoder();
@@ -107,7 +109,7 @@ export class Pane {
         unwatchEvents();
       },
       attaching: false,
-      resumed,
+      actsUntil: resumed ? 0 : Date.now() + ACTS_MS,
       link: null,
     };
     this.#choice = choice;
@@ -199,19 +201,21 @@ export class Pane {
     if (kind !== "opening" && kind !== "reconnecting") return;
     if (machine.kind !== "online" || !size || choice.attaching || choice.link) return;
 
+    const resumed = Date.now() >= choice.actsUntil || document.visibilityState === "hidden";
+    choice.actsUntil = 0;
     choice.attaching = true;
     machine.connection
       .attach({
         terminal: choice.target.address,
         ...size,
         history: HISTORY_LINES,
-        resumed: choice.resumed,
+        resumed,
         display: DISPLAY,
       })
       .then(
         (stream) => {
           choice.attaching = false;
-          if (choice === this.#choice) this.#attached(choice, stream, size);
+          if (choice === this.#choice) this.#attached(choice, stream, size, resumed);
           else stream.close();
         },
         (error: Error) => {
@@ -221,15 +225,14 @@ export class Pane {
       );
   }
 
-  #attached(choice: Choice, stream: AttachStream, told: Size): void {
+  #attached(choice: Choice, stream: AttachStream, told: Size, resumed: boolean): void {
     const link: Link = { stream, told, actual: stream.terminal };
     choice.link = link;
     this.#screen.show(stream);
     stream.onClose((end) => {
       if (choice === this.#choice) this.#closed(choice, end);
     });
-    if (!choice.resumed && this.#focused) stream.focus(true);
-    choice.resumed = true;
+    if (!resumed && this.#focused) stream.focus(true);
     this.#settleSize(choice, link);
   }
 
