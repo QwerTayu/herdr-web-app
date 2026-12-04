@@ -49,10 +49,23 @@ const unregister: Route = async (request, env) => {
   return new Response(null, { status: 204, headers: { "Set-Cookie": EXPIRED_COOKIE } });
 };
 
-/** まだ登録していないブラウザも使う経路。どちらも状態を変えるので、POST だけを受ける。 */
+/**
+ * ログインしている人のすべてのブラウザの登録を、一度に外す。つながっている接続は、Relay が気づいて切る。
+ * 共用の PC に残った Access のログインだけで、ほかのブラウザを締め出せないように、登録したブラウザからだけ受ける。
+ */
+const unregisterAll: Route = async (request, env) => {
+  const visitor = await identify(request, env);
+  if (visitor.kind !== "signedIn") return visitor.response;
+  const registration = readTokenHash(request);
+  if (registration === null || !(await gateOf(env).unregisterAll(registration, visitor.subject))) return refuse("register");
+  return new Response(null, { status: 204, headers: { "Set-Cookie": EXPIRED_COOKIE } });
+};
+
+/** 登録を変える経路。POST だけを受ける。初めの 2 つは、まだ登録していないブラウザも使う。 */
 export const registrationRoutes: ReadonlyMap<string, Route> = new Map([
   ["/api/register", register],
   ["/api/unregister", unregister],
+  ["/api/unregister-all", unregisterAll],
 ]);
 
 type Visitor =

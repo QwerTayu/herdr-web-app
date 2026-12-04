@@ -77,6 +77,13 @@ export class Gate extends DurableObject<Env> {
   unregister(tokenHash: string, subject: string): void {
     this.#sql.exec("DELETE FROM registrations WHERE token_hash = ? AND subject = ?", tokenHash, subject);
   }
+
+  /** その人の登録を、頼んだブラウザのものも含めて、すべてなくす。`tokenHash` がその人の登録でなければ、何もせずに false。 */
+  unregisterAll(tokenHash: string, subject: string): boolean {
+    if (this.ownerOf(tokenHash) !== subject) return false;
+    this.#sql.exec("DELETE FROM registrations WHERE subject = ?", subject);
+    return true;
+  }
 }
 
 export function gateOf(env: Env): DurableObjectStub<Gate> {

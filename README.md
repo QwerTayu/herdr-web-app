@@ -221,6 +221,7 @@ SSH_KEY="$(cat <鍵のファイル>)" npm run dev
 | `GET /ws/<名前>` | Origin・JWT・登録 | WebSocket。メッセージの中身は、両方向とも `hc connect` の標準入出力のバイト列 |
 | `POST /api/register` | Origin・JWT | 本文の `{"code":"123456"}` が正しければ、204 と登録の Cookie |
 | `POST /api/unregister` | Origin・JWT | 204。このブラウザの登録をなくし、Cookie を消す。登録がなくても、ほかの利用者の登録でも 204 で、Cookie だけを消す |
+| `POST /api/unregister-all` | Origin・JWT・登録 | 204。この利用者のすべてのブラウザの登録をなくし、このブラウザの Cookie を消す。ほかの利用者の登録と、登録を止めている状態は変えない |
 
 門番が断るときは、わけを `{"reason":"signIn"}` の形で返す。
 

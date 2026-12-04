@@ -566,6 +566,85 @@ describe("登録を外す", () => {
   });
 });
 
+describe("すべてのブラウザの登録を、一度に外す", () => {
+  const PATH = "/api/unregister-all";
+  const tokenOf = (sub: string) => access.token({ claims: { sub } });
+
+  test("押したブラウザも、ほかのブラウザも、接続が終わり、登録し直すまで入れない。ほかの人の登録と接続は続く", { timeout: 60_000 }, async () => {
+    const token = await tokenOf("leaving");
+    const [pressed, forgotten] = [await newBrowser({ token }), await newBrowser({ token })];
+    const ending = [await open(pressed, token), await open(forgotten, token)];
+    const staying = await open(mine);
+    expect(box.open).toBe(3);
+
+    const response = await post(PATH, { cookie: pressed, token });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Set-Cookie")).toBe(
+      "__Host-registration=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict",
+    );
+    for (const cookie of [pressed, forgotten]) await expectRefused({ cookie, token }, 403, "register");
+    await waitFor("2 本が閉じる", () => ending.every(({ closeCode }) => closeCode() !== null), 20_000);
+    expect(ending.map(({ closeCode }) => closeCode())).toEqual([1011, 1011]);
+    await waitFor("その SSH も切れる", () => box.open === 1);
+
+    // 残る 1 本も、同じころに確かめられている。
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await staying.echoes("still here");
+    staying.close();
+
+    for (const old of [pressed, forgotten]) {
+      const cookie = await newBrowser({ token, cookie: old });
+      expect((await send("/api/machines", { cookie, token })).status).toBe(200);
+    }
+  });
+
+  test("間違いが続いて登録を止めている間も外せる。止めた状態は変わらない", async () => {
+    const token = await tokenOf("locked");
+    const cookie = await newBrowser({ token });
+    for (let i = 0; i < 5; i++) await register(phone.wrongCode());
+    const locked = await sql("SELECT * FROM codes");
+    expect((await post(PATH, { cookie, token })).status).toBe(204);
+    expect(await sql("SELECT * FROM codes")).toEqual(locked);
+    expect(await register(phone.code(), { token })).toMatchObject({ status: 429, set: null });
+  });
+
+  describe("断ったときは、どの登録も残す", () => {
+    const unknown = `${COOKIE}=${randomBytes(32).toString("base64url")}`;
+    const plain = "http://hub.example.com";
+    const refusal = (reason: string) => JSON.stringify({ reason });
+    /** 2 人が登録した、3 つのブラウザ。 */
+    let registered: Sent[];
+
+    beforeAll(async () => {
+      const token = await tokenOf("someone-else");
+      registered = [{ cookie: mine }, { cookie: await newBrowser() }, { cookie: await newBrowser({ token }), token }];
+    });
+
+    async function expiredBrowser(): Promise<string> {
+      const cookie = await newBrowser();
+      const hash = createHash("sha256").update(cookie.split("=")[1] ?? "").digest("base64url");
+      await sql("UPDATE registrations SET expires_at = ? WHERE token_hash = ?", Date.now() - 1, hash);
+      return cookie;
+    }
+
+    test.each<[string, number, string, () => ReturnType<typeof send>]>([
+      ["登録がない", 403, refusal("register"), () => post(PATH)],
+      ["Hub にない登録", 403, refusal("register"), () => post(PATH, { cookie: unknown })],
+      ["30 日たった登録", 403, refusal("register"), async () => post(PATH, { cookie: await expiredBrowser() })],
+      ["ほかの人の登録", 403, refusal("register"), async () => post(PATH, { cookie: mine, token: await tokenOf("someone-else") })],
+      ["ログインしていない", 401, refusal("signIn"), () => post(PATH, { cookie: mine, token: null })],
+      ["ほかのサイトから", 403, refusal("foreignPage"), () => post(PATH, { cookie: mine, headers: { Origin: EVIL } })],
+      ["Origin がない", 403, refusal("foreignPage"), () => send(PATH, { method: "POST", cookie: mine })],
+      ["https でない", 403, refusal("foreignPage"), () => post(PATH, { origin: plain, cookie: mine, headers: { Origin: plain } })],
+      ["GET", 405, "Method Not Allowed", () => send(PATH, { cookie: mine, headers: { Origin: ORIGIN } })],
+    ])("%s", async (_, status, body, ask) => {
+      const response = await ask();
+      expect([response.status, await response.text(), response.headers.get("Set-Cookie")]).toEqual([status, body, null]);
+      for (const browser of registered) expect((await send("/api/machines", browser)).status).toBe(200);
+    });
+  });
+});
+
 describe("設定が足りないか間違っていれば、登録したブラウザも断る", () => {
   test.each<[string, Vars, string]>([
     ["ACCESS_TEAM_DOMAIN がない", { ACCESS_TEAM_DOMAIN: "" }, "ACCESS_TEAM_DOMAIN"],
