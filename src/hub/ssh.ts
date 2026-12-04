@@ -38,18 +38,27 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
     const client = new Client();
     /** 動いている `hc connect`。 */
     let running: ClientChannel | null = null;
+    /** ホスト鍵を確かめ終えてから、ログインが通るまでの間だけ true。 */
+    let loggingIn = false;
     const lost = (detail: string) => ended(socket.readableDidRead ? "failed" : "unreachable", detail);
 
     const deadline = setTimeout(() => lost("時間切れ"), CONNECT_TIMEOUT_MS);
     socket.on("end", () => socket.destroy());
     socket.on("close", () => lost("ソケットが閉じた"));
 
+    // 鍵を取り替えるたびに起きるので、最初の 1 度だけを見る。
+    client.once("handshake", () => {
+      loggingIn = true;
+    });
     client.on("error", (error) => {
-      if (error.level === "client-authentication") ended("loginRefused", error.message);
+      // code が数なのは、相手が送ってきた DISCONNECT だけ。sshd は、試した回数が上限に届くと、断る返事の代わりに送る。
+      const disconnected = "code" in error && typeof error.code === "number";
+      if (error.level === "client-authentication" || (loggingIn && disconnected)) ended("loginRefused", error.message);
       else if (HOST_NOT_PROVEN.has(error.message)) ended("hostKeyMismatch", error.message);
       else lost(error.message);
     });
     client.on("ready", () => {
+      loggingIn = false;
       // マシンの authorized_keys でも、この鍵で動くコマンドを `hc connect` に固定しておく。
       client.exec("hc connect", (error, stream) => {
         if (error) return lost(error.message);

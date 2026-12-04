@@ -53,8 +53,10 @@ export async function startSshd(options: {
   readonly hostKeys: readonly KeyPair[];
   readonly login: KeyPair;
   readonly command: readonly string[];
+  /** sshd_config に足す行。 */
+  readonly config?: readonly string[];
 }): Promise<Sshd> {
-  const { dir, name, hostKeys, login, command } = options;
+  const { dir, name, hostKeys, login, command, config: extra = [] } = options;
   const port = await unusedPort();
   const authorizedKeys = join(dir, `${name}.authorized_keys`);
   const config = join(dir, `${name}.sshd_config`);
@@ -71,6 +73,7 @@ export async function startSshd(options: {
       "PasswordAuthentication no",
       "KbdInteractiveAuthentication no",
       "LogLevel DEBUG1",
+      ...extra,
     ].join("\n"),
   );
   let log = "";

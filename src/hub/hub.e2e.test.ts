@@ -19,6 +19,8 @@ const LOGIN_ATTEMPT = /userauth-request/;
 const UPGRADE = { Upgrade: "websocket" };
 /** 開いたページから同じ origin への GET に、ブラウザが付けるもの。 */
 const SAME_ORIGIN = { "Sec-Fetch-Site": "same-origin" };
+/** 暗号を使う前の SSH の DISCONNECT。理由は 2（PROTOCOL_ERROR）で、説明は空。 */
+const DISCONNECT = Buffer.from("00000014" + "06" + "01" + "00000002" + "00000000" + "00000000" + "000000000000", "hex");
 
 const dir = mkdtempSync(join(tmpdir(), "herdr-hub-"));
 const hcLog = join(dir, "hc.log");
@@ -44,6 +46,7 @@ const connected = () => lines.reduce((sum, line) => sum + line.open, 0);
 
 let sshd: Sshd;
 let ecdsaSshd: Sshd;
+let oneTrySshd: Sshd;
 /** `sshd` への回線。 */
 let box: Line;
 let vars: Vars;
@@ -68,6 +71,17 @@ function impostor(): Promise<Line> {
     });
   });
   return Line.serve((socket) => server.injectSocket(socket));
+}
+
+/** 設定のホスト鍵を持っていて、ログインの途中で回線ごと消えるサーバー。 */
+function vanishing(): Promise<Line> {
+  return Line.serve((socket) => {
+    const server = new ssh2.Server({ hostKeys: [hostKey.privateKey] }, (client) => {
+      client.on("error", () => {});
+      client.on("authentication", () => socket.destroy());
+    });
+    server.injectSocket(socket);
+  });
 }
 
 /** ブラウザの代わり。画面と同じように、開いたらすぐに hello をバイナリで送る。 */
@@ -123,10 +137,17 @@ beforeAll(async () => {
   const command = [process.execPath, join(import.meta.dirname, "testing/fake-hc.mjs"), hcLog];
   sshd = keep(await startSshd({ dir, name: "sshd", hostKeys: [ecdsaHostKey, hostKey], login: loginKey, command }));
   ecdsaSshd = keep(await startSshd({ dir, name: "ecdsa", hostKeys: [ecdsaHostKey], login: loginKey, command }));
+  const strict = { dir, name: "one-try", hostKeys: [hostKey], login: otherKey, command, config: ["MaxAuthTries 1"] };
+  oneTrySshd = keep(await startSshd(strict));
   box = await keepLine(Line.to(sshd.port));
   const ecdsaOnly = await keepLine(Line.to(ecdsaSshd.port));
+  const oneTry = await keepLine(Line.to(oneTrySshd.port));
   const fake = await keepLine(impostor());
+  const vanish = await keepLine(vanishing());
   const silent = await keepLine(Line.serve((socket) => void socket.resume()));
+  const refuse = await keepLine(
+    Line.serve((socket) => void socket.resume().write(Buffer.concat([Buffer.from("SSH-2.0-refuse\r\n"), DISCONNECT]))),
+  );
   const stuck = await keepLine(Line.serve((socket) => void socket.resume().write("SSH-2.0-stuck\r\n")));
 
   const machine = { user: userInfo().username, hostKey: hostKey.publicKey };
@@ -137,6 +158,9 @@ beforeAll(async () => {
       "ecdsa-only": { ...machine, address: `127.0.0.1:${ecdsaOnly.port}` },
       impostor: { ...machine, address: `127.0.0.1:${fake.port}` },
       "other-user": { ...machine, address: `127.0.0.1:${box.port}`, user: "no-such-user" },
+      "one-try": { ...machine, address: `127.0.0.1:${oneTry.port}` },
+      vanishing: { ...machine, address: `127.0.0.1:${vanish.port}` },
+      "refuses-handshake": { ...machine, address: `127.0.0.1:${refuse.port}` },
       closed: { ...machine, address: `127.0.0.1:${await unusedPort()}` },
       silent: { ...machine, address: `127.0.0.1:${silent.port}` },
       stuck: { ...machine, address: `127.0.0.1:${stuck.port}` },
@@ -203,7 +227,7 @@ describe("手元の入口", () => {
 describe("経路", () => {
   test("/api/machines は、設定の順に名前だけを返す", async () => {
     expect(await (await hub.fetch("/api/machines", { headers: SAME_ORIGIN })).json()).toEqual({
-      machines: ["box", "changed-key", "ecdsa-only", "impostor", "other-user", "closed", "silent", "stuck"],
+      machines: Object.keys(vars.MACHINES ?? {}),
     });
   });
 
@@ -308,6 +332,22 @@ describe("終わり方", () => {
     const browser = await open("other-user");
     expect(await browser.closed()).toEqual({ code: 4002, reason: "SSH のログインを断られた" });
     expect(sshd.log().slice(before)).toMatch(LOGIN_ATTEMPT);
+  });
+
+  test("sshd が、ログインを断る返事の代わりに SSH を切っても、4002 で閉じる", async () => {
+    const browser = await open("one-try");
+    expect(await browser.closed()).toEqual({ code: 4002, reason: "SSH のログインを断られた" });
+    await waitFor("sshd のログに出る", () => oneTrySshd.log().includes("Too many authentication failures"));
+  });
+
+  test("ホスト鍵を確かめる前に相手が SSH を切ったら、4002 ではなく 1011 で閉じる", async () => {
+    const browser = await open("refuses-handshake");
+    expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
+  });
+
+  test("ログインの途中で回線が切れただけなら、4002 ではなく 1011 で閉じる", async () => {
+    const browser = await open("vanishing");
+    expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
   });
 
   test("マシンに届かなければ 4003 で閉じる", async () => {
