@@ -32,6 +32,8 @@ export class Workspace {
   readonly #state: Store<WorkspaceState>;
   readonly #stops: readonly (() => void)[];
   #selection: Selection | null = null;
+  /** 開き直してから、初めて見せるまで。 */
+  #resuming = false;
   /** 全面にした端末の住所。このブラウザの中だけのこと。 */
   #zoomed: string | null = null;
   /** space で最後に見ていたタブ。 */
@@ -101,6 +103,7 @@ export class Workspace {
     // 設定から消えたマシン。
     if (selection && !isKnown) forgetSelection();
     this.#zoomed = null;
+    this.#resuming = resumed;
     this.#selection = isKnown ? selection : null;
     this.#update();
     if (!resumed) this.#chooseOnly();
@@ -156,6 +159,15 @@ export class Workspace {
       this.panes.show(new Map(), null);
       return { kind: "waiting", machine };
     }
+    const isOver = view.active !== null && view.active.terminal?.state !== "live";
+    if (this.#resuming && isOver) {
+      // 見せる最後の画面がないので、同じタブのほかの端末か、一覧から始める。
+      this.#resuming = false;
+      this.#selection = view.place && { machine: view.place.machine, tab: view.place.tab.id, address: null };
+      if (!this.#selection) forgetSelection();
+      return this.#open(sources);
+    }
+    this.#resuming = false;
     // 打つ先が決まっていなくても、狭い画面では、初めの端末を見せる。並びが変わっても、打つ先が替わらないように、決めておく。
     if (selection.address === null && view.active) this.#selection = { ...selection, address: view.active.address };
     this.#remember(view);

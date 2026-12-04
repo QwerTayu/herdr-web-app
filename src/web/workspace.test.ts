@@ -255,6 +255,30 @@ test("画面の広さが変わると、見えなくなった端末から離れ�
   expect([shown(), workspace.panes.active, attaches()]).toEqual([["t1", "t2"], typing, ["t1", "t2 chosen", "t1"]]);
 });
 
+describe("開き直したら、前に見ていた端末が終わっていたとき", () => {
+  beforeEach(() => wide.set(false));
+
+  test("同じタブの端末を見せる。大きさは変えない", async () => {
+    workspace.follow({ machine: "box", tab: "dev", address: "gone" }, true);
+    await mount();
+    expect([active(), attaches()]).toEqual(["t1", ["t1"]]);
+  });
+
+  test("タブもなければ、一覧から始まる", () => {
+    workspace.follow({ machine: "box", tab: "gone", address: "gone" }, true);
+    expect([opened(), history.state]).toEqual([null, "list"]);
+  });
+
+  test("見ている間に終わったのなら、最後の画面を見せておく", async () => {
+    openTerminal("t1");
+    await mount();
+    socket.end(socket.attaches[0]?.channel ?? 0, { reason: "exited", exitCode: 0, signal: null });
+    socket.event("removed", "t1", {});
+    await rewrite({ spaces: [{ id: "web", tabs: [tab("dev", "t2")] }] });
+    expect([active(), workspace.panes.active?.state.get().kind]).toEqual(["t1", "ended"]);
+  });
+});
+
 test("画面が隠れて休んでいる間は、どの端末にもつながず、見えたら、見えていたすべてに resumed で戻る", async () => {
   openTerminal("t2");
   await mount();
