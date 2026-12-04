@@ -443,6 +443,11 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.sending .lost {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}
+
 .sending .notice:has(.text) {
   flex-wrap: wrap;
 }

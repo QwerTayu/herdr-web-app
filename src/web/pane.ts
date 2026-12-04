@@ -3,6 +3,7 @@ import {
   type ChannelEnd,
   type CloseReason,
   DisconnectedError,
+  type HcConnection,
   HcError,
   type TerminalEvent,
 } from "../protocol/index.ts";
@@ -51,6 +52,7 @@ type Choice = {
 };
 
 type Link = {
+  readonly connection: HcConnection;
   readonly stream: AttachStream;
   /** core に伝えた、この画面に入る大きさ。 */
   told: Size;
@@ -58,6 +60,8 @@ type Link = {
   actual: Size;
   /** この画面にフォーカスがあると、core に伝えてある。 */
   toldFocus: boolean;
+  /** 接続が切れたか、core が中継をやめたか、プログラムが終わった。こちらから離れただけなら false。 */
+  cut: boolean;
 };
 
 /** 選んでからこれだけ経つと、同じ端末をほかの画面で使い始めているかもしれない。 */
@@ -169,9 +173,13 @@ export class Pane {
   /** 入力欄に書いた、今の端末の文を貼り付ける。送れなければ、残して false を返す。 */
   sendDraft(): boolean {
     const { target } = this;
+    if (!target) return false;
     // 終わりの改行は送らない。貼り付けの印を頼まないシェルでは、書きかけの文が動く。
-    if (!target || !this.paste(this.drafts.read(target).replace(/\n\s*$/, ""))) return false;
-    this.drafts.write(target, "");
+    const text = this.drafts.read(target).replace(/\n\s*$/, "");
+    if (!this.paste(text)) return false;
+    const link = this.#choice?.link;
+    if (text !== "" && link) void this.drafts.sent(target, text, arrival(link));
+    else this.drafts.write(target, "");
     return true;
   }
 
@@ -256,7 +264,7 @@ export class Pane {
       .then(
         (stream) => {
           choice.attaching = false;
-          if (choice === this.#choice) this.#attached(choice, stream, size, resumed);
+          if (choice === this.#choice) this.#attached(choice, machine.connection, stream, size, resumed);
           else stream.close();
         },
         (error: Error) => {
@@ -266,8 +274,9 @@ export class Pane {
       );
   }
 
-  #attached(choice: Choice, stream: AttachStream, told: Size, resumed: boolean): void {
-    const link: Link = { stream, told, actual: choice.announced ?? stream.terminal, toldFocus: false };
+  #attached(choice: Choice, connection: HcConnection, stream: AttachStream, told: Size, resumed: boolean): void {
+    const actual = choice.announced ?? stream.terminal;
+    const link: Link = { connection, stream, told, actual, toldFocus: false, cut: false };
     choice.link = link;
     choice.refusals = 0;
     this.#screen.show(stream);
@@ -276,7 +285,9 @@ export class Pane {
     this.#settleSize(choice, link);
     // 返事と同じかたまりで終わりも届いていると、渡したその場で呼ばれるので、最後に渡す。
     stream.onClose((end) => {
-      if (choice === this.#choice) this.#closed(choice, end);
+      if (choice !== this.#choice) return;
+      link.cut = true;
+      this.#closed(choice, end);
     });
   }
 
@@ -341,6 +352,20 @@ export class Pane {
     choice?.link?.stream.close();
     this.#screen.clear();
   }
+}
+
+/**
+ * 今までに書いたものが、core に届いたか。切れた回線に書いても、すぐにはわからない。
+ * core は届いた順に読むので、あとに送った呼び出しに答えが来れば、届いている。
+ */
+async function arrival(link: Link): Promise<boolean> {
+  try {
+    await link.connection.call("server.status");
+  } catch {
+    return false;
+  }
+  // core が先に中継をやめていれば、届いても捨てられている。
+  return !link.cut;
 }
 
 function sizeIn(event: TerminalEvent, address: string): Size | null {

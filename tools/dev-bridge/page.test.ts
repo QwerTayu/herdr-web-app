@@ -830,6 +830,55 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(() => line.typed(channel) === "long text");
       });
 
+      describe("黙って切れた回線に入れて、切れたとわかったら", () => {
+        const notice = () => page.$eval(".notices > :last-child", (node) => node.textContent);
+
+        afterEach(() => {
+          core.silent = false;
+        });
+
+        /** 画面から送ったものが、core に届かなくなる。 */
+        async function openFieldThenGoSilent(): Promise<void> {
+          await openField();
+          core.silent = true;
+        }
+
+        async function dropThenAccept(): Promise<number> {
+          core.silent = false;
+          await drop();
+          return accept("t1");
+        }
+
+        test("文を欄に戻して、そう出す。次に押すと、Enter ではなく、その文を入れる", async () => {
+          await openFieldThenGoSilent();
+          await page.keyboard.type("long text");
+          await send();
+          await page.waitForSelector(`${SEND}[aria-label=Enter]`);
+          const channel = await dropThenAccept();
+          expect([await textIn(FIELD), await isFocused(FIELD), line.typed(channel)]).toEqual(["long text", true, ""]);
+          expect(await notice()).toBe("入れた文が、届いたかどうかわかりません。入力欄に戻したので、端末になければ、もう一度入れてください。閉じる");
+          await page.waitForSelector(`${SEND}[aria-label="端末に入れる"]`);
+          await send();
+          await until(() => line.typed(channel) === "long text");
+          expect([await textIn(FIELD), await notice()]).toEqual(["", ""]);
+        });
+
+        test("次の文を書き始めていれば、それを変えずに、入れた文を出す。「閉じる」を押しても、ソフトキーボードは閉じない", async () => {
+          await openFieldThenGoSilent();
+          await page.keyboard.type("long text");
+          await send();
+          await page.keyboard.type("next");
+          await dropThenAccept();
+          expect([await textIn(FIELD), await notice()]).toEqual([
+            "next",
+            "次の文が、届いたかどうかわかりません。端末になければ、もう一度書いてください。long text閉じる",
+          ]);
+          await tap(".notices .actions button");
+          await until(async () => (await notice()) === "");
+          expect([await textIn(FIELD), await isFocused(FIELD)]).toEqual(["next", true]);
+        });
+      });
+
       test("長く書くと、端末の大きさを変えずに、上に伸びる", async () => {
         await openField();
         const [stage, field] = [await rectOf(".stage"), await rectOf(FIELD)];

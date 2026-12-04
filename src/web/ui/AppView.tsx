@@ -8,7 +8,7 @@ import { nameOf, statusOf } from "../terminals.ts";
 import { SendingNotice, sendFiles } from "./Files.tsx";
 import { focusesTerminal } from "./focus.ts";
 import { KeyBar } from "./KeyBar.tsx";
-import { endLabel, PaneNotice } from "./messages.tsx";
+import { DraftNotice, endLabel, PaneNotice } from "./messages.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { Reload } from "./Reload.tsx";
 import { TerminalList } from "./TerminalList.tsx";
@@ -100,6 +100,7 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
           <div class="notices">
             <PaneNotice state={state} takeSize={() => pane.takeSize()} />
             <SendingNotice pane={pane} />
+            <DraftNotice pane={pane} />
           </div>
         </div>
         <KeyBar pane={pane} />

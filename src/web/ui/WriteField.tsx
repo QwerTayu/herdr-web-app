@@ -1,6 +1,8 @@
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useState } from "preact/hooks";
 import { pastedFiles } from "../clipboard.ts";
+import { keyOf } from "../drafts.ts";
 import type { Pane } from "../pane.ts";
+import { useStore } from "../store.ts";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 
@@ -21,6 +23,14 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave }
   const [target] = useState(pane.target);
   const [draft] = useState(target ? pane.drafts.read(target) : "");
   const [empty, setEmpty] = useState(draft === "");
+  const all = useStore(pane.drafts.uncertain);
+  const uncertain = target && all.get(keyOf(target));
+  // 届いたかどうかわからない文が、空いていた欄に戻った。欄を作り直すと、ソフトキーボードが閉じる。
+  useLayoutEffect(() => {
+    if (!target || !uncertain?.returned || !field.current) return;
+    field.current.value = pane.drafts.read(target);
+    setEmpty(field.current.value === "");
+  }, [uncertain]);
   return (
     <div class="card" role="group" aria-label="入力欄" onMouseDown={(event) => event.target !== field.current && keepFocus(event)}>
       <textarea

@@ -1,8 +1,10 @@
 import { useEffect, useReducer } from "preact/hooks";
 import { type CloseReason, HcError } from "../../protocol/index.ts";
+import { keyOf } from "../drafts.ts";
 import type { Machine, MachineState, StopReason } from "../machine.ts";
-import type { PaneState } from "../pane.ts";
+import type { Pane, PaneState } from "../pane.ts";
 import { useStore } from "../store.ts";
+import { keepFocus } from "./focus.ts";
 
 const STOPPED: Record<StopReason, string> = {
   hostKeyMismatch: "ホスト鍵が登録した値と違うので、つなぐのをやめました。",
@@ -97,6 +99,34 @@ export function PaneNotice({ state, takeSize }: { state: PaneState; takeSize: ()
     case "refused":
       return <p class="notice problem">{refusal(state.error)}</p>;
   }
+}
+
+/** 入力欄から入れた文が、届いたかどうかわからないとき。戻せなかった文は、ここに出す。 */
+export function DraftNotice({ pane }: { pane: Pane }) {
+  const { target, drafts } = pane;
+  const all = useStore(drafts.uncertain);
+  const uncertain = target && all.get(keyOf(target));
+  return (
+    <div class="sending" role="status" onMouseDown={keepFocus}>
+      {uncertain && (
+        <div class="notice">
+          <div class="text">
+            <p>
+              {uncertain.returned
+                ? "入れた文が、届いたかどうかわかりません。入力欄に戻したので、端末になければ、もう一度入れてください。"
+                : "次の文が、届いたかどうかわかりません。端末になければ、もう一度書いてください。"}
+            </p>
+            {!uncertain.returned && <p class="lost">{uncertain.text}</p>}
+          </div>
+          <div class="actions">
+            <button type="button" onClick={() => drafts.dismiss(target)}>
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Waiting({ machine, online }: { machine: Machine; online: string }) {

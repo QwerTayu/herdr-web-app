@@ -777,6 +777,98 @@ describe("打つ", () => {
     expect(await typedAfter("", send)).toBe("one\r  two ");
   });
 
+  describe("入力欄の文を入れて、届いたとわかる前に", () => {
+    const t1 = () => ({ machine, address: "t1" });
+    const uncertain = () => [...pane.drafts.uncertain.get().values()];
+    const send = (text: string) => {
+      pane.drafts.write(t1(), text);
+      expect(pane.sendDraft()).toBe(true);
+    };
+
+    test("黙って切れていたら、空いている欄に戻して、そう伝える。つながっても、自分では送り直さない", async () => {
+      await openT1();
+      hub.silent = true;
+      send("long text\n");
+      await settle();
+      expect([pane.drafts.read(t1()), uncertain()]).toEqual(["", []]);
+      hub.silent = false;
+      const next = await reconnect();
+      expect([pane.drafts.read(t1()), uncertain()]).toEqual(["long text", [{ text: "long text", returned: true }]]);
+      const again = attachTo(next, "t1");
+      again.accept();
+      await settle();
+      expect(next.typed(again.channel)).toBe("");
+
+      // もう 1 度入れれば、済んだこと。
+      expect(pane.sendDraft()).toBe(true);
+      await settle();
+      expect([next.typed(again.channel), pane.drafts.read(t1()), uncertain()]).toEqual(["long text", "", []]);
+    });
+
+    test("続けて入れた文も届いていなければ、どれも戻す", async () => {
+      await openT1();
+      hub.silent = true;
+      for (const text of ["one", "two", "three"]) send(text);
+      hub.latest.drop();
+      await settle();
+      expect([pane.drafts.read(t1()), uncertain()]).toEqual(["one\ntwo\nthree", [{ text: "one\ntwo\nthree", returned: true }]]);
+    });
+
+    test("次の文を書き始めていたら、それを変えずに、入れた文を伝える。人が閉じるまで残る", async () => {
+      await openT1();
+      hub.silent = true;
+      for (const text of ["one", "two"]) send(text);
+      pane.drafts.write(t1(), "next");
+      hub.latest.drop();
+      await settle();
+      expect([pane.drafts.read(t1()), uncertain()]).toEqual(["next", [{ text: "one\ntwo", returned: false }]]);
+      pane.drafts.dismiss(t1());
+      expect(uncertain()).toEqual([]);
+    });
+
+    test("別の端末に移ってから切れても、入れた端末の欄に戻す", async () => {
+      await openT1();
+      hub.silent = true;
+      send("for t1");
+      pane.open({ machine, address: "t2" });
+      hub.latest.drop();
+      await settle();
+      expect([pane.drafts.read(t1()), pane.drafts.read({ machine, address: "t2" })]).toEqual(["for t1", ""]);
+    });
+
+    test("接続はそのままで core が中継だけをやめていたら、戻す", async () => {
+      const { socket, channel } = await openT1();
+      send("long text");
+      socket.end(channel, null);
+      await settle();
+      expect([pane.drafts.read(t1()), uncertain()]).toEqual(["long text", [{ text: "long text", returned: true }]]);
+    });
+
+    test("画面ごと捨てたら、戻さない", async () => {
+      await openT1();
+      hub.silent = true;
+      send("secret");
+      pane.dispose();
+      hub.latest.drop();
+      await settle();
+      expect([pane.drafts.read(t1()), uncertain()]).toEqual(["", []]);
+    });
+  });
+
+  test.each([
+    ["そのまま", () => {}],
+    ["別の端末に移って", () => pane.open({ machine, address: "t2" })],
+  ])("入力欄の文が届いたとわかったら、%sあとで切れても、戻さない", async (_, act) => {
+    const { socket } = await openT1();
+    pane.drafts.write({ machine, address: "t1" }, "long text");
+    pane.sendDraft();
+    act();
+    await settle();
+    socket.drop();
+    await settle();
+    expect([pane.drafts.read({ machine, address: "t1" }), pane.drafts.uncertain.get().size]).toEqual(["", 0]);
+  });
+
   test("フォーカスは、プログラムの頼みにかかわらず FOCUS で伝える", async () => {
     const { socket, channel } = await openT1();
     browser.focused(true);
