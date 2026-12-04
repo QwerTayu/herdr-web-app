@@ -3,7 +3,7 @@ import { ProtocolError } from "./errors.ts";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function encodeJson(value: unknown): Uint8Array<ArrayBuffer> {
+export function encodeJson(value: unknown): Uint8Array {
   return encoder.encode(JSON.stringify(value));
 }
 

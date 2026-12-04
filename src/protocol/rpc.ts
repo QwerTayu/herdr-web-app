@@ -6,7 +6,7 @@ export type Reply = { readonly id: number } & (
   | { readonly ok: false; readonly error: HcError }
 );
 
-export function encodeRequest(id: number, method: string, params: object): Uint8Array<ArrayBuffer> {
+export function encodeRequest(id: number, method: string, params: object): Uint8Array {
   return encodeJson({ jsonrpc: "2.0", id, method, params });
 }
 
