@@ -1,6 +1,6 @@
 // 本番の入口を workerd で動かし、通してはいけないリクエストが、マシンに届く前に断られることを確かめる。
 // 本物と違うのは、Access の公開鍵を testing/access.ts が答えることと、vars・secret・MESH だけ。
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -376,6 +376,33 @@ describe("登録の Cookie。ログインしていても、正しくなければ
     expect(await sql("SELECT * FROM registrations WHERE token_hash = ?", hash)).toEqual([]);
     expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
   });
+});
+
+test("門番を通らずに Relay を呼んでも、登録とログインを確かめるまで、マシンのことを何も言わず、つながない", async () => {
+  const { RELAY } = await main.hub.getWorker<{ RELAY: DurableObjectNamespace }>().getEnv();
+  const ask = (path: string, headers: Record<string, string>) =>
+    RELAY.get(RELAY.newUniqueId()).fetch(`${ORIGIN}${path}`, { headers: { Upgrade: "websocket", ...headers } });
+  const registration = createHash("sha256").update(mine.split("=")[1] ?? "").digest("base64url");
+  const [past, later] = [String(Date.now() - 1), String(Date.now() + 60_000)];
+  const refused = [
+    {},
+    { "X-Registration": registration },
+    { "X-Registration": registration, "X-Signed-In-Until": past },
+    { "X-Registration": registration, "X-Signed-In-Until": "soon" },
+    { "X-Registration": "x", "X-Signed-In-Until": later },
+    { "X-Signed-In-Until": later },
+  ];
+  await withoutSsh(async () => {
+    for (const headers of refused) {
+      for (const path of ["/ws/box", "/ws/unknown"]) expect((await ask(path, headers)).status).toBe(403);
+    }
+  });
+  const admitted = { "X-Registration": registration, "X-Signed-In-Until": later };
+  expect((await ask("/ws/unknown", admitted)).status).toBe(404);
+  const { status, webSocket } = await ask("/ws/box", admitted);
+  expect(status).toBe(101);
+  webSocket?.accept();
+  webSocket?.close();
 });
 
 describe("登録", () => {
