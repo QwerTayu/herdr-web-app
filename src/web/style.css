@@ -1212,6 +1212,15 @@ small {
     display: none;
   }
 
+  /* 狭い画面と一覧では、見出しが空ける。 */
+  .top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .top:has(.tabs) {
+    background: var(--panel);
+  }
+
   /* 外側も、端末の間も、8px 空ける。 */
   .slots {
     inset: 4px;

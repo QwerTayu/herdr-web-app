@@ -516,6 +516,22 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect([...acts("t2"), ...acts("t3")]).toEqual([]);
     });
 
+    test("アプリとして開いて、上の端に時計が重なっても、タブの段と端末の見出しは、その下に出る", async () => {
+      await openPage(DEVICES.ipad);
+      const before = await rectOf(".list h1");
+      const cdp = await page.createCDPSession();
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 32 } });
+      await page.locator('[data-space="web"]').click();
+      await untilShown("直す");
+      expect((await rectOf(".list h1")).y).toBeGreaterThan(before.y);
+      expect((await rectOf(".top .tabs")).y).toBe(32);
+      expect((await rectOf(`${slotOf("test")} .head`)).y).toBeGreaterThan(32 + 44);
+      // 段のない端末。
+      await page.locator('.machine [data-address="loose"]').click();
+      await untilShown("どこにもない");
+      expect((await rectOf(".slot .head")).y).toBeGreaterThan(32);
+    });
+
     test.each([
       { name: "縦", width: 820, height: 1180 },
       { name: "横", width: 1180, height: 820 },
