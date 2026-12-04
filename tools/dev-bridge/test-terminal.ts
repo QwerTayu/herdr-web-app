@@ -53,7 +53,7 @@ export function guarded(address: string, onViolation: (what: string) => void): C
       for (const frame of decoder.push(bytes)) {
         if (frame.channel !== 0 || frame.kind !== "data") continue;
         const { method, params } = JSON.parse(new TextDecoder().decode(frame.data));
-        if (method === "server.status" || method === "events.subscribe") continue;
+        if (["server.status", "events.subscribe", "doc.get", "machine.list"].includes(method)) continue;
         if (method === "terminal.attach" && params.terminal === address) continue;
         if (method === "terminal.put_begin" && params.terminal === address) transfers.add(params.transfer);
         if (/^terminal\.put_(begin|chunk|finish|abort)$/.test(method) && transfers.has(params.transfer)) continue;
