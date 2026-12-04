@@ -10,13 +10,19 @@ Node.js 24、26 以降、または 22.18 以降の 22 を使う。
 npm ci
 npm run check                                # 型・テスト・ビルドを確かめる
 
+npm run dev:web                              # 画面を、このマシンの herdr-core につないで動かす
+
 cp wrangler.example.jsonc wrangler.jsonc     # 自分の環境の値を書く。git に入らない
 npm run dev                                  # 画面と Worker を手元で動かす
 ```
 
+`npm run dev:web` は、Hub の代わりの小さなサーバー（`tools/dev-bridge`）を `http://127.0.0.1:5180/` で動かす。マシンは、このマシンの `local` と、いつも届かない `asleep` の 2 台。つながるのは本物の端末で、画面で選ぶと大きさがブラウザに合わせて変わる。herdr-core が動いていなければ、起動せずに止まる。
+
 `npm run check` に `wrangler.jsonc` は要らない。`npm run build` は `wrangler.example.jsonc` で組み立てるだけで、公開しない。
 
 `npm run test:live` は、手元で動いている herdr-core に `hc connect` でつなぎ、版と端末の数を出す。呼ぶのは読むだけの `hello` と `terminal.list` だけ。
+
+`npm run test:browser` は、公開するものと同じ画面を組み立て、headless の Google Chrome で開いて、iPhone・iPad・PC の大きさで操作する。`hc run` で使い捨ての端末を 1 つ始めて、最後に消す。ほかの端末につなぐ呼び出しは、core に届く前に止める。`npm run test:browser -- <フォルダ>` で画面の写しを残せるが、ほかの端末の題が写るので git に入れない。
 
 ## フォルダ
 
@@ -25,8 +31,16 @@ npm run dev                                  # 画面と Worker を手元で動�
 | `src/protocol` | framed mode の読み書き。画面とテストが使う | ES の標準と `TextEncoder`・`TextDecoder` だけ |
 | `src/hub` | Cloudflare の Worker | Workers と、`nodejs_compat` で使える Node.js の API |
 | `src/web` | Preact の画面 | ブラウザ |
+| `tools/dev-bridge` | 手元で画面を動かす、Hub の代わりのサーバーと確かめ。公開するものには入らない | Node.js |
 
-フォルダごとに `tsconfig.json` があり、ほかの環境の API を使うと `npm run typecheck` で落ちる。
+`src` のフォルダごとに `tsconfig.json` があり、ほかの環境の API を使うと `npm run typecheck` で落ちる。
+
+`src/web` は、動きと見た目を分けている。
+
+- `app.ts`・`machine.ts`・`pane.ts` は動き。マシンごとの接続とつなぎ直し、選んだ端末、打鍵と貼り付けを受け持ち、状態を `Readable` で伝える。
+- `ui/` は見た目。状態を読んで描き、人の操作を `App` と `Pane` に渡す。つなぎ直しや大きさの決まりは持たない。
+- `hub.ts` は Hub との約束（`/api/machines`、`/ws/<マシン名>`、WebSocket を閉じる番号）。
+- `screen.ts` は xterm。ほかのファイルは xterm に触らない。
 
 ## Hub
 
