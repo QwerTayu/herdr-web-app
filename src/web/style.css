@@ -205,7 +205,8 @@ h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
+  /* 44px のボタンと下の線の高さ。ボタンのない間も同じにしないと、端末を選んだときに、端末の大きさが 2 度変わる。 */
+  min-height: calc(45px + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) calc(12px + var(--right)) 0 calc(12px + var(--left));
   background: var(--panel);
   border-bottom: 1px solid var(--line);

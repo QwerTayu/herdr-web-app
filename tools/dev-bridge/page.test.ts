@@ -110,6 +110,14 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel) === "ls");
   });
 
+  test.each([DEVICES.ipad, DEVICES.desktop])("端末を選んでも、写す場所の大きさは変わらない（幅 $width）", async (viewport) => {
+    await openPage(viewport);
+    await page.waitForSelector('[data-address="t1"]');
+    const before = await rectOf(".stage");
+    await choose("t1");
+    expect(await rectOf(".stage")).toEqual(before);
+  });
+
   test.each([
     ["このブラウザの登録を外す", "外す"],
     ["すべてのブラウザの登録を外す", "すべて外す"],
