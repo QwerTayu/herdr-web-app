@@ -53,6 +53,8 @@ type Link = {
   told: Size;
   /** 端末の今の大きさ。core が決める。 */
   actual: Size;
+  /** この画面にフォーカスがあると、core に伝えてある。 */
+  toldFocus: boolean;
 };
 
 /** 選んでからこれだけ経つと、同じ端末をほかの画面で使い始めているかもしれない。 */
@@ -188,6 +190,7 @@ export class Pane {
     const link = this.#choice?.link;
     if (!link) return;
     this.#tellSize(link);
+    this.#tellFocus(link);
     send(link.stream);
   }
 
@@ -195,10 +198,24 @@ export class Pane {
     if (this.#fit && !sameSize(link.told, this.#fit)) this.takeSize();
   }
 
+  /** つなぎ直したら、人が次に操作したときに伝え直す。フォーカスも人の操作に数えられ、端末の大きさを変えるため。 */
+  #tellFocus(link: Link): void {
+    if (!this.#focused || link.toldFocus) return;
+    link.toldFocus = true;
+    link.stream.focus(true);
+  }
+
   #setFocused(focused: boolean): void {
     this.#focused = focused;
-    if (focused) this.#act((stream) => stream.focus(true));
-    else this.#choice?.link?.stream.focus(false);
+    const link = this.#choice?.link;
+    if (!link) return;
+    if (focused) {
+      this.#tellSize(link);
+      this.#tellFocus(link);
+    } else {
+      link.toldFocus = false;
+      link.stream.focus(false);
+    }
   }
 
   #setFit(size: Size | null): void {
@@ -243,12 +260,12 @@ export class Pane {
   }
 
   #attached(choice: Choice, stream: AttachStream, told: Size, resumed: boolean): void {
-    const link: Link = { stream, told, actual: choice.announced ?? stream.terminal };
+    const link: Link = { stream, told, actual: choice.announced ?? stream.terminal, toldFocus: false };
     choice.link = link;
     choice.refusals = 0;
     this.#screen.show(stream);
     this.#screen.resize(link.actual);
-    if (!resumed && this.#focused) stream.focus(true);
+    if (!resumed) this.#tellFocus(link);
     this.#settleSize(choice, link);
     // 返事と同じかたまりで終わりも届いていると、渡したその場で呼ばれるので、最後に渡す。
     stream.onClose((end) => {

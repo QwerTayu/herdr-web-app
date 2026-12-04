@@ -345,6 +345,31 @@ describe("切れたとき", () => {
     expect(next.frames.filter((frame) => frame.channel === again.channel && frame.kind !== "credit")).toEqual([]);
   });
 
+  test.each([
+    ["切れている間に端末を押したら", false],
+    ["切れる前から端末にフォーカスがあったら", true],
+  ])("%s、つながって最初に打ったときに、フォーカスを先に伝える", async (_, before) => {
+    const { socket } = await openT1();
+    if (before) browser.focused(true);
+    socket.drop();
+    await settle();
+    if (!before) browser.focused(true);
+    const next = await reconnect();
+    const { accept, channel } = attachTo(next, "t1");
+    accept();
+    await settle();
+    const sent = () => next.frames.filter((frame) => frame.channel === channel && frame.kind !== "credit");
+    expect(sent()).toEqual([]);
+
+    browser.typed("l");
+    browser.typed("s");
+    expect(sent()).toEqual([
+      { channel, kind: "focus", focused: true },
+      { channel, kind: "data", data: new TextEncoder().encode("l") },
+      { channel, kind: "data", data: new TextEncoder().encode("s") },
+    ]);
+  });
+
   test("切れている間に打ったものを、つながってから送らない", async () => {
     const { socket } = await openT1();
     socket.drop();
