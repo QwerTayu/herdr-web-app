@@ -12,12 +12,16 @@ const KEEPALIVE_MS = 30_000;
 /** 切るときに、送りかけのものを送り終えるのを待つ上限。 */
 const FLUSH_TIMEOUT_MS = 1_000;
 
-/** ssh2 1.16.0 のエラーのうち、相手が設定のホスト鍵の持ち主だと示せなかったもの。 */
-const HOST_NOT_PROVEN = new Set([
+/** ssh2 1.16.0 のエラーのうち、相手が設定のホスト鍵の持ち主だと示せなかったものの、文の始まり。 */
+const HOST_NOT_PROVEN = [
   "Host denied (verification failed)",
   "Handshake failed: no matching host key format",
   "Handshake failed: signature verification failed",
-]);
+  "Host key does not match negotiated type",
+  "Received malformed host public key",
+  "Malformed packet while reading signature",
+  "Wrong signature type: ",
+];
 
 export interface Login {
   readonly machine: Machine;
@@ -54,7 +58,7 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
       // code が数なのは、相手が送ってきた DISCONNECT だけ。sshd は、試した回数が上限に届くと、断る返事の代わりに送る。
       const disconnected = "code" in error && typeof error.code === "number";
       if (error.level === "client-authentication" || (loggingIn && disconnected)) ended("loginRefused", error.message);
-      else if (HOST_NOT_PROVEN.has(error.message)) {
+      else if (HOST_NOT_PROVEN.some((start) => error.message.startsWith(start))) {
         // 相手が誰かわからないので、送りかけのものを待たない。
         socket.destroy();
         ended("hostKeyMismatch", error.message);

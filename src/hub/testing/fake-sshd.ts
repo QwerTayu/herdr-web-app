@@ -2,7 +2,11 @@
 import ssh2, { type Connection, type ParsedKey, type ServerConfig } from "ssh2";
 import { type KeyPair, Line } from "./local-ssh.ts";
 
+/** ホスト鍵と署名を運ぶメッセージの番号。暗号を使う前は、長さ 4 バイトと詰め物の長さ 1 バイトのあとに来る。 */
+const KEXDH_REPLY = 31;
+
 interface Protocol {
+  readonly _cipher: { encrypt(packet: Buffer): void };
   readonly _kex: { finish(): void };
   readonly _hostKeys: Record<string, ParsedKey>;
   readonly _authsQueue: string[];
@@ -41,6 +45,22 @@ export function rushing(hostKey: KeyPair, login: KeyPair): Promise<Line> {
           socket.uncork();
         });
         return sign(data, algorithm);
+      };
+    });
+    server.injectSocket(socket);
+  });
+}
+
+/** 正しいホスト鍵を持っているが、ホスト鍵と署名を運ぶメッセージを `tamper` で書き換えて送る。 */
+export function tampering(hostKey: KeyPair, tamper: (reply: Buffer) => void): Promise<Line> {
+  return Line.serve((socket) => {
+    const server = new ssh2.Server({ hostKeys: [hostKey.privateKey] }, (client) => {
+      client.on("error", () => {});
+      const { _cipher: cipher } = protocolOf(client);
+      const encrypt = cipher.encrypt.bind(cipher);
+      cipher.encrypt = (packet) => {
+        if (packet[5] === KEXDH_REPLY) tamper(packet);
+        encrypt(packet);
       };
     });
     server.injectSocket(socket);

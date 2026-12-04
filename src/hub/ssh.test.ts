@@ -8,7 +8,7 @@ import ssh2, { type ParsedKey } from "ssh2";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { pipe } from "./pipe.ts";
 import { type Login, prepareHcConnect } from "./ssh.ts";
-import { readKey, rushing, swapping } from "./testing/fake-sshd.ts";
+import { readKey, rushing, swapping, tampering } from "./testing/fake-sshd.ts";
 import { type Line, makeKey, waitFor } from "./testing/local-ssh.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "herdr-ssh-"));
@@ -60,6 +60,23 @@ afterEach(() => {
 });
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("ホスト鍵の持ち主だと示せなかったとき", () => {
+  // 種類の名前は、ホスト鍵と署名のそれぞれの先頭にあり、その前の 4 バイトは名前の長さ。
+  const type = "ssh-ed25519";
+  test.each<[string, (reply: Buffer) => void]>([
+    ["ホスト鍵の種類が、取り決めと違う", (reply) => reply.write("x", reply.indexOf(type))],
+    ["ホスト鍵の種類が読めない", (reply) => reply.writeUInt32BE(1000, reply.indexOf(type) - 4)],
+    ["署名の種類が、取り決めと違う", (reply) => reply.write("x", reply.lastIndexOf(type))],
+    ["署名の種類が読めない", (reply) => reply.writeUInt32BE(1000, reply.lastIndexOf(type) - 4)],
+    ["署名の中身が読めない", (reply) => reply.writeUInt32BE(1000, reply.lastIndexOf(type) + type.length)],
+    ["署名が空", (reply) => reply.writeUInt32BE(0, reply.lastIndexOf(type) + type.length)],
+    ["署名が違う", (reply) => reply.writeUInt32BE(0, reply.lastIndexOf(type) + type.length + 4)],
+  ])("%sなら、4001 で閉じる", async (_, tamper) => {
+    const line = await keep(tampering(hostKey, tamper));
+    expect(await closeCode(meshTo(line).mesh)).toBe(4001);
+  });
+});
 
 describe("ホスト鍵を断ったあと", () => {
   /** ログインの秘密鍵で署名した数と、コマンドを頼んだ数。 */
