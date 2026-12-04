@@ -67,7 +67,7 @@ iPad と iPhone につないだキーボードは、Mac と同じ。
 
 本番の入口（`src/hub/index.ts`）は、次の 3 つが揃ったリクエストだけを通す。1 つでも欠けるか、確かめられなければ、マシンにつなぐ前に断る。
 
-1. **この画面から送られたこと。** WebSocket と POST は、`Origin` がこのアプリと同じでなければ断る。GET は、違う `Origin` か、ほかのサイトからだと示す `Sec-Fetch-Site` が付いていれば断る。
+1. **この画面から送られたこと。** https でなければ断る。WebSocket と POST は、`Origin` がこのアプリと同じでなければ断る。GET は、違う `Origin` か、ほかのサイトからだと示す `Sec-Fetch-Site` が付いていれば断る。
 2. **Cloudflare Access にログインしていること。** `Cf-Access-Jwt-Assertion` の JWT を、設定した team の公開鍵で確かめる。RS256 だけを認め、発行元・AUD・期限・利用者を見る。
 3. **登録したブラウザであること。** ログインしたあとで、1Password に出る 6 桁の番号を 1 度入れると、そのブラウザに Cookie が入る。
 
@@ -119,7 +119,9 @@ iPad と iPhone につないだキーボードは、Mac と同じ。
 
    値が違うと、Access にログインしても「ログインが必要です」が続く。`npx wrangler tail` のログに、JWT を断ったわけが出る。
 
-6. 登録に使う番号の種を作り、Worker の secret と 1Password に入れる。種を知っている人は番号を作れるので、コマンドの引数に書かず、画面にも出さない。
+6. Cloudflare のドメインの設定（SSL/TLS > Edge Certificates）で「Always Use HTTPS」を有効にする。http で開いても https に移り、番号や画面が平文で流れない。Hub も http を断り、画面のファイルは HSTS のヘッダーで、次からは https で開くようにブラウザに頼む。「Always Use HTTPS」はドメイン全体に効くので、http が要るほかのサブドメインがあれば、代わりに Redirect Rules で、このアプリのホスト名だけを https に移す。
+
+7. 登録に使う番号の種を作り、Worker の secret と 1Password に入れる。種を知っている人は番号を作れるので、コマンドの引数に書かず、画面にも出さない。
 
    ```sh
    seed="$(mktemp)"        # 自分だけが読めるファイル
@@ -163,7 +165,7 @@ SSH_KEY="$(cat <鍵のファイル>)" npm run dev
 |---|---|---|
 | 401 | `signIn` | Access の JWT がないか、正しくない。ページを開き直すとログインできる |
 | 403 | `register` | このブラウザの登録がないか、切れている |
-| 403 | `foreignPage` | ほかのページから来た |
+| 403 | `foreignPage` | ほかのページから来たか、https でない |
 | 403 | `wrongCode` | 番号が違うか、もう使われている |
 | 429 | `locked` | 間違いが続いたので、登録を止めている。`retryAfterSeconds` に、あと何秒かが入る |
 | 400 | `badRequest` | 登録の本文に 6 桁の番号がない。間違いには数えない |

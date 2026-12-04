@@ -66,9 +66,13 @@ async function identify(request: Request, env: Env): Promise<Visitor> {
   return subject === null ? { kind: "refused", response: refuse("signIn") } : { kind: "signedIn", subject };
 }
 
-/** ブラウザは、WebSocket と POST には必ず Origin を付け、同じ origin への GET には付けない。 */
+/**
+ * ブラウザは、WebSocket と POST には必ず Origin を付け、同じ origin への GET には付けない。
+ * https でなければ、途中で番号を読んだり、ページを書き換えたりできるので、この画面とはみなさない。
+ */
 function isFromOurPage(request: Request): boolean {
-  const own = new URL(request.url).origin;
+  const { protocol, origin: own } = new URL(request.url);
+  if (protocol !== "https:") return false;
   const from = request.headers.get("Origin");
   const reads = ["GET", "HEAD"].includes(request.method) && !request.headers.has("Upgrade");
   if (!reads) return from === own;

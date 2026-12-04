@@ -27,6 +27,8 @@ export async function startHub(options: {
           ...config,
           ...(options.main === undefined ? {} : { main: options.main }),
           vars: options.vars,
+          // 本番の入口には、Cloudflare を通ったときと同じ https で届いたことにする。
+          ...(options.main === undefined ? { dev: { upstream_protocol: "https" as const } } : {}),
           services: options.mesh === false ? [] : [{ binding: "MESH", service: "mesh" }],
           assets: { ...config.assets, directory: options.web },
         },

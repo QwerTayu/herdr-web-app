@@ -281,6 +281,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     const headers = response?.headers() ?? {};
     assert.match(headers["content-security-policy"] ?? "", /frame-ancestors 'none'/);
     assert.deepEqual([headers["x-content-type-options"], headers["referrer-policy"]], ["nosniff", "no-referrer"]);
+    assert.equal(headers["strict-transport-security"], "max-age=31536000");
     await page.evaluate(`fetch("${EVIL}/").catch(() => {})`);
     await until("止めたことがわかる", () => problems.splice(0), (found) => found.some((what) => what.startsWith("CSP: connect-src")));
   });

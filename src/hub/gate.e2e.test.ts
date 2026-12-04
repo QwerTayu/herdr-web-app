@@ -42,6 +42,7 @@ interface Sent {
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: unknown;
   readonly hub?: TestHarness;
+  readonly origin?: string;
 }
 
 /** 送ったもののうち、ログに出てはいけないもの。 */
@@ -49,11 +50,11 @@ const secrets = new Set<string>();
 
 async function send(path: string, sent: Sent = {}) {
   const token = sent.token === undefined ? await access.token() : sent.token;
-  const { method = "GET", cookie = null, headers = {}, body, hub = main.hub } = sent;
+  const { method = "GET", cookie = null, headers = {}, body, hub = main.hub, origin = ORIGIN } = sent;
   if (token) secrets.add(token);
   for (const [value] of cookie?.matchAll(/(?<==)[^;]+/g) ?? []) secrets.add(value);
   // `hub.fetch` は、手元で動かすための中継が、URL の https と Origin を書き換える。Worker に直に渡す。
-  const response = await hub.getWorker().fetch(`${ORIGIN}${path}`, {
+  const response = await hub.getWorker().fetch(`${origin}${path}`, {
     method,
     headers: {
       ...(token === null ? {} : { "Cf-Access-Jwt-Assertion": token }),
@@ -319,6 +320,23 @@ describe("Origin。ログインと登録が揃っていても、ほかのペー�
       expect((await send("/api/machines", { cookie: mine, headers })).status).toBe(200);
     },
   );
+});
+
+test("https でなければ、ログインと登録が揃っていても、番号を調べる前に 403 で断る", async () => {
+  await forgetCodes();
+  const origin = "http://hub.example.com";
+  const plain = { origin, cookie: mine, headers: { Origin: origin } };
+  const code = phone.code();
+  await withoutSsh(async () => {
+    await expectRefusal(await send("/api/machines", { origin, cookie: mine }), 403, "foreignPage");
+    await expectRefusal(await upgrade("/ws/box", plain), 403, "foreignPage");
+    await expectRefusal(await post("/api/unregister", plain), 403, "foreignPage");
+  });
+  expect(await register(code, plain)).toMatchObject({ status: 403, body: { reason: "foreignPage" }, set: null });
+  expect(await register(phone.wrongCode(), plain)).toMatchObject({ body: { reason: "foreignPage" } });
+  expect(await sql("SELECT last_step, failures FROM codes")).toEqual([{ last_step: 0, failures: 0 }]);
+  // 番号は使われていないので、https なら通る。
+  expect(await register(code)).toMatchObject({ status: 204 });
 });
 
 describe("登録の Cookie。ログインしていても、正しくなければ 403 で断る", () => {
