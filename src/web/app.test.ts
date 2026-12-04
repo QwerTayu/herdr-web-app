@@ -432,7 +432,7 @@ describe("登録を外すように頼んだ答えが、届かないとき", () =
 });
 
 describe("Hub に入れてもらえなくなったら", () => {
-  /** 端末を開き、中身が写っているタブ。 */
+  /** 端末を開き、中身が写っていて、入力欄にも書きかけの文があるタブ。 */
   async function openTab() {
     const tab = await startReady();
     tab.app.open({ machine: tab.box, address: "t1" });
@@ -446,14 +446,16 @@ describe("Hub に入れてもらえなくなったら", () => {
     /** 遡れる行も含めた、xterm の中身。 */
     const kept = () => Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true)).join("");
     expect(kept()).toMatch(/^(history){100}secret$/);
+    tab.pane.drafts.write({ machine: tab.box, address: "t1" }, "half-written secret");
     return { ...tab, channel: attach.channel, kept };
   }
 
-  /** 端末の中身も、接続も、つなぎ直しも残っていない。 */
-  async function expectDropped({ pane, kept }: Awaited<ReturnType<typeof openTab>>): Promise<void> {
+  /** 端末の中身も、書きかけの文も、接続も、つなぎ直しも残っていない。 */
+  async function expectDropped({ pane, box, kept }: Awaited<ReturnType<typeof openTab>>): Promise<void> {
     // タイマーの中で頼まれた xterm の書き込みは、1 ミリ秒あとになる。
     await vi.advanceTimersByTimeAsync(1);
     expect(kept()).toBe("");
+    expect(pane.drafts.read({ machine: box, address: "t1" })).toBe("");
     expect(pane.state.get()).toEqual({ kind: "empty" });
     expect(hub.sockets.every(({ closedByPage, readyState }) => closedByPage || readyState === 3)).toBe(true);
     const before = hub.sockets.length;

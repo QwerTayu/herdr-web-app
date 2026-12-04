@@ -747,6 +747,36 @@ describe("打つ", () => {
     expect(typed).toBe("\x1b[200~a[201~rm -rf /\r\x1b[201~\x1b[200~c\x1b[201~");
   });
 
+  test("入力欄の文は、書いた端末にだけ、1 度だけ貼り付ける。送れなければ残る", async () => {
+    const { socket, channel } = await openT1();
+    const [t1, t2] = [
+      { machine, address: "t1" },
+      { machine, address: "t2" },
+    ];
+    pane.drafts.write(t1, "for t1");
+    pane.open(t2);
+    const second = attachTo(socket, "t2");
+    expect([pane.drafts.read(t2), pane.sendDraft()]).toEqual(["", true]);
+    pane.drafts.write(t2, "for t2");
+    // まだつながっていない。
+    expect([pane.sendDraft(), pane.drafts.read(t2)]).toEqual([false, "for t2"]);
+    second.accept();
+    await settle();
+    expect([pane.sendDraft(), pane.sendDraft()]).toEqual([true, true]);
+    expect([socket.typed(channel), socket.typed(second.channel)]).toEqual(["", "for t2"]);
+    expect([pane.drafts.read(t1), pane.drafts.read(t2)]).toEqual(["for t1", ""]);
+  });
+
+  test("入力欄の文は、貼り付けと同じ形で送る。終わりの改行は送らない", async () => {
+    const send = () => {
+      pane.drafts.write({ machine, address: "t1" }, "one\n  two \n\n  ");
+      pane.sendDraft();
+    };
+    expect(await typedAfter(BRACKETED_PASTE, send)).toBe("\x1b[200~one\r  two \x1b[201~");
+    pane.close();
+    expect(await typedAfter("", send)).toBe("one\r  two ");
+  });
+
   test("フォーカスは、プログラムの頼みにかかわらず FOCUS で伝える", async () => {
     const { socket, channel } = await openT1();
     browser.focused(true);

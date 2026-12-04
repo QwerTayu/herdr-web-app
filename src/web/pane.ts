@@ -7,6 +7,7 @@ import {
   type TerminalEvent,
 } from "../protocol/index.ts";
 import { BarKeys } from "./bar-keys.ts";
+import { Drafts } from "./drafts.ts";
 import { encodePaste } from "./keys.ts";
 import { type Machine, retryDelay } from "./machine.ts";
 import { DISPLAY, HISTORY_LINES, Screen, type ScreenInput, type Size } from "./screen.ts";
@@ -74,6 +75,7 @@ export class Pane {
   /** 開いている端末に、ファイルを送る。 */
   readonly files = new FileSender(this);
   readonly keys: BarKeys;
+  readonly drafts = new Drafts();
   #choice: Choice | null = null;
   #fit: Size | null = null;
   #focused = false;
@@ -155,12 +157,22 @@ export class Pane {
   /** 見るのをやめて、画面ごと捨てる。 */
   dispose(): void {
     this.close();
+    this.drafts.clear();
     this.#screen.dispose();
   }
 
   /** つながっていなければ、送らずに false を返す。つながってからも送らない。`before` は、貼り付ける前に打つ文字。 */
   paste(text: string, before = ""): boolean {
     return text === "" || this.#write(before + encodePaste(text, this.#screen.modes.bracketedPaste));
+  }
+
+  /** 入力欄に書いた、今の端末の文を貼り付ける。送れなければ、残して false を返す。 */
+  sendDraft(): boolean {
+    const { target } = this;
+    // 終わりの改行は送らない。貼り付けの印を頼まないシェルでは、書きかけの文が動く。
+    if (!target || !this.paste(this.drafts.read(target).replace(/\n\s*$/, ""))) return false;
+    this.drafts.write(target, "");
+    return true;
   }
 
   /** ほかの画面の大きさで写っている端末を、この画面の大きさにする。 */
