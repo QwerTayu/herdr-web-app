@@ -1158,6 +1158,41 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
           expect(await page.$(HINT)).toBeNull();
         });
 
+        test.each([1, 14])("入力欄に %d 行書いていても、その文に重ねずに出す", async (lines) => {
+          await openPage({ ...DEVICES.iphone, height: 500 });
+          await choose("t1");
+          await page.evaluate("navigator.clipboard.read = async () => []");
+          await press("入力欄");
+          for (let i = 1; i < lines; i++) await page.keyboard.press("Enter");
+          await page.keyboard.type("half");
+          for (const button of [".card .paste", key("貼り付け")]) {
+            if (button !== ".card .paste") await turnTo(2);
+            await tap(button);
+            await page.waitForSelector(HINT);
+            const [hint, card] = [await rectOf(HINT), await rectOf(".card")];
+            expect(hint.y + hint.height, button).toBeLessThanOrEqual(card.y);
+            expect(hint.y, button).toBeGreaterThanOrEqual(0);
+          }
+        });
+
+        test("入力欄の上に場所がないほど低い画面では、欄に重ねて出し、打つと消える", async () => {
+          await openPage({ ...DEVICES.iphone, width: 667, height: 114 });
+          await choose("t1");
+          await page.evaluate("navigator.clipboard.read = async () => []");
+          await press("入力欄");
+          await tap(".card .paste");
+          await page.waitForSelector(HINT);
+          const [hint, bar] = [await rectOf(HINT), await rectOf(".keys")];
+          expect(hint.y).toBeGreaterThanOrEqual(0);
+          expect(hint.y + hint.height).toBeLessThanOrEqual(bar.y);
+          // 出してから、打ったことを見始めるまでに、少し間がある。
+          await pause(200);
+          await page.keyboard.type("a");
+          // 打たなくても、8 秒で消える。
+          await vi.waitUntil(async () => (await page.$(HINT)) === null, { timeout: 3_000 });
+          expect(await textIn(FIELD)).toBe("a");
+        });
+
         test("画像を読めないブラウザでも、文字は貼り付ける", async () => {
           await openPage(DEVICES.iphone);
           const channel = await choose("t1");

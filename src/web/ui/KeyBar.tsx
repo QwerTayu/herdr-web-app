@@ -98,15 +98,15 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     return () => document.removeEventListener("click", touched);
   }, [writing]);
 
-  // 次にどこかを触るまで見せる。
+  // 次にどこかを触るか、打つまで見せる。
   useEffect(() => {
     if (!hint) return;
     const clear = () => setHint(null);
     const timer = setTimeout(clear, HINT_MS);
-    document.addEventListener("pointerdown", clear, { capture: true });
+    for (const event of ["pointerdown", "input"]) document.addEventListener(event, clear, { capture: true });
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("pointerdown", clear, { capture: true });
+      for (const event of ["pointerdown", "input"]) document.removeEventListener(event, clear, { capture: true });
     };
   }, [hint]);
 
@@ -128,6 +128,12 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
 
   const pasteToTerminal = () => paste((text) => pane.paste(text) || setHint(NOT_PASTED));
 
+  const notice = (
+    <div class="hint" role="status">
+      {hint && <p>{hint}</p>}
+    </div>
+  );
+
   return (
     <>
       <div class="write" ref={write} hidden={!writing}>
@@ -139,7 +145,9 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
           send={send}
           paste={() => paste(insert)}
           leave={closeField}
-        />
+        >
+          {writing && notice}
+        </WriteField>
       </div>
       <div
         class="keys"
@@ -185,9 +193,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
           </div>
           {arrows && <ArrowPad keys={keys} disabled={offline} close={() => setArrows(false)} />}
         </div>
-        <div class="hint" role="status">
-          {hint && <p>{hint}</p>}
-        </div>
+        {!writing && notice}
         <div class="fixed">
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
           <Key

@@ -686,6 +686,11 @@ h2 {
   pointer-events: none;
 }
 
+/* 入力欄を出していれば、書きかけの文に重ならないように、その上に出す。 */
+.card .hint {
+  inset: auto 2px calc(100% + 8px);
+}
+
 .hint p {
   padding: 8px 12px;
   border: 1px solid var(--line);
@@ -879,6 +884,10 @@ h2 {
 
   .card textarea {
     max-height: 44px;
+  }
+
+  .card .hint {
+    bottom: 2px;
   }
 
   .pad {

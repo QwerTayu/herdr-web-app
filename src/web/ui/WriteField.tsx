@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { pastedFiles } from "../clipboard.ts";
 import { keyOf } from "../drafts.ts";
@@ -15,10 +16,12 @@ type Props = {
   readonly paste: () => void;
   /** 端末に打つほうに戻る。 */
   readonly leave: () => void;
+  /** 伸びた欄の、すぐ上に重ねるもの。 */
+  readonly children: ComponentChildren;
 };
 
 /** 長い文を、ほかのアプリと同じように書いてから、端末に入れるところ。端末ごとに作り直す。 */
-export function WriteField({ pane, field, offline, onFocus, send, paste, leave }: Props) {
+export function WriteField({ pane, field, offline, onFocus, send, paste, leave, children }: Props) {
   // 初めの端末を覚えておく。端末を移る途中で届いた文字を、移った先のものにしない。
   const [target] = useState(pane.target);
   const [draft] = useState(target ? pane.drafts.read(target) : "");
@@ -72,6 +75,7 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave }
       <button type="button" class="enter" aria-label={empty ? "Enter" : "端末に入れる"} disabled={offline} onClick={send}>
         <Icon name="enter" />
       </button>
+      {children}
     </div>
   );
 }
