@@ -11,9 +11,9 @@ export type Prepared =
   | { readonly kind: "ready"; readonly name: string; readonly bytes: Uint8Array }
   | { readonly kind: "refused"; readonly why: Refusal };
 
-/** これより小さい PNG と GIF は、画質を落とさずに送る。1 Mbps の回線で 11 秒ほど。 */
+/** ここまでの PNG と GIF は、画質を落とさずに送る。1 Mbps の回線で 15 秒ほどかかる。 */
 const SMALL_BYTES = 1024 * 1024;
-/** 縮めた画像の長い辺。文字の読める画面の写しになる。Claude Code も、これより大きい画像を縮める。 */
+/** 縮めた画像の長い辺。5K の画面の写しでも、13px の文字が読める。 */
 const MAX_SIDE_PX = 2000;
 
 /** 貼り付けたか、落としたもののうち、ファイル。イベントを受けたその場で呼ぶ。あとでは読めない。 */
@@ -33,17 +33,16 @@ export async function prepare({ file, isFolder }: Picked, now: Date): Promise<Pr
     // HEIC などを開けないブラウザもある。開けなければ、ほかのファイルと同じに送る。
     const image = type && (await remake(file, type).catch(() => null));
     if ((image ?? file).size > MAX_PUT_BYTES) return { kind: "refused", why: "tooBig" };
-    return {
-      kind: "ready",
-      // 写真の名前は、撮った機種や順番のほかに何も伝えないので使わない。
-      name: image ? `image-${stampOf(now)}.${image.type === "image/jpeg" ? "jpg" : image.type.replace("image/", "")}` : safeName(file.name, now),
-      bytes: new Uint8Array(await (image ?? file).arrayBuffer()),
-    };
+    const bytes = new Uint8Array(await (image ?? file).arrayBuffer());
+    const name = image ? `image-${stampOf(now)}${EXTENSION[image.type]}` : safeName(file.name, now);
+    return { kind: "ready", name, bytes };
   } catch {
     // 選んだあとで消えたか、読む権限がない。
     return { kind: "refused", why: "unreadable" };
   }
 }
+
+const EXTENSION: Readonly<Record<string, string>> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif" };
 
 type ImageType = "png" | "jpeg" | "gif" | "webp" | "heic";
 
