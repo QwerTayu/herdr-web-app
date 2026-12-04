@@ -11,7 +11,9 @@
   "scripts": {
     "dev": "wrangler dev",
     "build": "wrangler deploy --dry-run --outdir dist/hub --config wrangler.example.jsonc",
-    "typecheck": "tsc --build"
+    "typecheck": "tsc --build",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
     "preact": "^11.2.0"

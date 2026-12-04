@@ -1,0 +1,54 @@
+import { ProtocolError } from "./errors.ts";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function encodeJson(value: unknown): Uint8Array<ArrayBuffer> {
+  return encoder.encode(JSON.stringify(value));
+}
+
+export function parseJson(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(decoder.decode(bytes));
+  } catch {
+    throw new ProtocolError("JSON として読めない");
+  }
+}
+
+/** 外から来た値を確かめて型に直す。合わなければ、`path` を添えた ProtocolError を出す。 */
+export type Reader<T> = (value: unknown, path: string) => T;
+
+function mismatch(path: string, expected: string): never {
+  throw new ProtocolError(`${path} が${expected}ではない`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export const readRecord: Reader<Record<string, unknown>> = (value, path) =>
+  isRecord(value) ? value : mismatch(path, "オブジェクト");
+
+export const readString: Reader<string> = (value, path) =>
+  typeof value === "string" ? value : mismatch(path, "文字列");
+
+export const readInteger: Reader<number> = (value, path) =>
+  typeof value === "number" && Number.isSafeInteger(value) ? value : mismatch(path, "整数");
+
+export const listOf =
+  <T>(read: Reader<T>): Reader<T[]> =>
+  (value, path) =>
+    Array.isArray(value) ? value.map((item, i) => read(item, `${path}[${i}]`)) : mismatch(path, "配列");
+
+export const mapOf =
+  <T>(read: Reader<T>): Reader<Record<string, T>> =>
+  (value, path) =>
+    Object.fromEntries(
+      Object.entries(readRecord(value, path)).map(([key, item]) => [key, read(item, `${path}.${key}`)]),
+    );
+
+/** ない項目も null にする。 */
+export const orNull =
+  <T>(read: Reader<T>): Reader<T | null> =>
+  (value, path) =>
+    value === null || value === undefined ? null : read(value, path);

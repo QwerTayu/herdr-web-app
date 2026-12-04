@@ -1,10 +1,10 @@
 {
-  // Node で動くもの: 設定ファイル
+  // Node で動くもの: 設定ファイルとテスト
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2023"],
+    "lib": ["ES2024"],
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo"
   },
-  "include": ["*.config.ts"]
+  "include": ["*.config.ts", "src/protocol/**/*.test.ts"]
 }

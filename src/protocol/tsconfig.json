@@ -1,0 +1,10 @@
+{
+  // ブラウザでも Worker でも Node でも動くように、ES の標準だけで型を確かめる
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/protocol.tsbuildinfo"
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["**/*.test.ts"]
+}

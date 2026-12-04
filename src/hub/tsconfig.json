@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2023"],
+    "lib": ["ES2024"],
     "types": ["@cloudflare/workers-types"],
     "tsBuildInfoFile": "../../node_modules/.cache/tsc/hub.tsbuildinfo"
   },
