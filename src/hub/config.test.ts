@@ -48,6 +48,8 @@ describe("readConfig", () => {
     ["hostKey が途中で切れている", { box: { ...BOX, hostKey: BOX.hostKey.slice(0, -4) } }, "MACHINES.box.hostKey"],
     ["hostKey の種類と中身が違う", { box: { ...BOX, hostKey: `ssh-ed25519 ${RSA}` } }, "MACHINES.box.hostKey"],
     ["hostKey が ed25519 でない", { box: { ...BOX, hostKey: `ssh-rsa ${RSA}` } }, "MACHINES.box.hostKey"],
+    ["hostKey に 2 行ある", { box: { ...BOX, hostKey: `${BOX.hostKey} root@box\n${BOX.hostKey}` } }, "MACHINES.box.hostKey"],
+    ["hostKey が種類のあとで改行している", { box: { ...BOX, hostKey: `ssh-ed25519\r\n${ED25519}` } }, "MACHINES.box.hostKey"],
     ["2 台目だけが間違っている", { box: BOX, bad: { ...BOX, user: 1 } }, "MACHINES.bad.user"],
   ])("%s なら、その場所を書いた ConfigError になる", (_, machines, path) => {
     expect(() => read(machines)).toThrow(ConfigError);

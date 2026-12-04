@@ -40,6 +40,9 @@ const AUDIENCE = /^[0-9a-f]{64}$/;
 const MIN_SEED_BYTES = 20;
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+/** `.pub` のファイルの 1 行。コメントはあってもなくてもよい。 */
+const PUBLIC_KEY_LINE = /^ssh-ed25519[ \t]+(\S+)([ \t].*)?$/;
+
 /** 公開鍵の先頭。種類の長さ、種類、鍵の長さが並ぶ。 */
 const ED25519_HEADER = Uint8Array.of(0, 0, 0, 11, ...new TextEncoder().encode("ssh-ed25519"), 0, 0, 0, 32);
 
@@ -91,10 +94,10 @@ function isAddress(value: string): boolean {
   return port >= 1 && port <= 65535;
 }
 
-/** マシンの `ssh_host_ed25519_key.pub` の 1 行を読む。後ろのコメントは捨てる。 */
+/** マシンの `ssh_host_ed25519_key.pub` の 1 行を読む。後ろのコメントと改行は捨て、2 行以上あれば断る。 */
 function readHostKey(value: unknown, path: string): Uint8Array {
-  const [type, base64] = typeof value === "string" ? value.trim().split(/\s+/) : [];
-  const key = type === "ssh-ed25519" && base64 !== undefined ? decodeBase64(base64) : null;
+  const base64 = typeof value === "string" ? PUBLIC_KEY_LINE.exec(value.trim())?.[1] : undefined;
+  const key = base64 === undefined ? null : decodeBase64(base64);
   if (key?.length !== ED25519_HEADER.length + 32 || ED25519_HEADER.some((byte, i) => key[i] !== byte)) {
     throw new ConfigError(`${path} を「ssh-ed25519 AAAA...」の形で書く`);
   }
