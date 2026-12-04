@@ -41,7 +41,7 @@ export async function unusedPort(): Promise<number> {
 
 export interface Sshd {
   readonly port: number;
-  /** sshd が書いたログ。DEBUG1 なので、ログインの試みが 1 回ごとに出る。 */
+  /** sshd が書いたログ。DEBUG2 なので、相手が差し出した方式と、ログインの試みが 1 回ごとに出る。 */
   log(): string;
   stop(): void;
 }
@@ -72,7 +72,7 @@ export async function startSshd(options: {
       "StrictModes no",
       "PasswordAuthentication no",
       "KbdInteractiveAuthentication no",
-      "LogLevel DEBUG1",
+      "LogLevel DEBUG2",
       ...extra,
     ].join("\n"),
   );

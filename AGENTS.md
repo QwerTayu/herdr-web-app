@@ -51,7 +51,7 @@
 1. `sshcrypto.node` と `cpu-features` は、wrangler の `alias` で、読み込みに失敗する代わりのファイルに差し替える。
 2. `define` で `__dirname` に仮の値を与える。
 3. ssh2 はリクエストの中で `await import("ssh2")` する。グローバルスコープでは乱数を使えない。
-4. `./crypto/poly1305.js` を空の代わりに差し替え、暗号を AES（`aes*-gcm`・`aes*-ctr`）に限る。Workers ではその場で WebAssembly を作れない。
+4. `./crypto/poly1305.js` を空の代わりに差し替え、暗号を `aes128-gcm@openssh.com` と `aes256-gcm@openssh.com` に限る。Workers ではその場で WebAssembly を作れない。
 
 そのほか:
 

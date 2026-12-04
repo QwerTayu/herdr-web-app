@@ -48,6 +48,7 @@ const connected = () => lines.reduce((sum, line) => sum + line.open, 0);
 let sshd: Sshd;
 let ecdsaSshd: Sshd;
 let oneTrySshd: Sshd;
+let rekeyingSshd: Sshd;
 /** `sshd` への回線。 */
 let box: Line;
 let vars: Vars;
@@ -140,9 +141,12 @@ beforeAll(async () => {
   ecdsaSshd = keep(await startSshd({ dir, name: "ecdsa", hostKeys: [ecdsaHostKey], login: loginKey, command }));
   const strict = { dir, name: "one-try", hostKeys: [hostKey], login: otherKey, command, config: ["MaxAuthTries 1"] };
   oneTrySshd = keep(await startSshd(strict));
+  const rekeying = { dir, name: "rekeying", hostKeys: [hostKey], login: loginKey, command, config: ["RekeyLimit 1M"] };
+  rekeyingSshd = keep(await startSshd(rekeying));
   box = await keepLine(Line.to(sshd.port));
   const ecdsaOnly = await keepLine(Line.to(ecdsaSshd.port));
   const oneTry = await keepLine(Line.to(oneTrySshd.port));
+  const rekey = await keepLine(Line.to(rekeyingSshd.port));
   const fake = await keepLine(impostor());
   const rush = await keepLine(rushing(otherKey, loginKey));
   const vanish = await keepLine(vanishing());
@@ -163,6 +167,7 @@ beforeAll(async () => {
       "other-user": { ...machine, address: `127.0.0.1:${box.port}`, user: "no-such-user" },
       "one-try": { ...machine, address: `127.0.0.1:${oneTry.port}` },
       vanishing: { ...machine, address: `127.0.0.1:${vanish.port}` },
+      rekeying: { ...machine, address: `127.0.0.1:${rekey.port}` },
       "refuses-handshake": { ...machine, address: `127.0.0.1:${refuse.port}` },
       closed: { ...machine, address: `127.0.0.1:${await unusedPort()}` },
       silent: { ...machine, address: `127.0.0.1:${silent.port}` },
@@ -287,13 +292,20 @@ describe("中継", () => {
     browser.close();
   });
 
-  test("5 MiB のバイナリが、両方向とも変わらずに通る", async () => {
-    const browser = await openBox();
+  const roundTrip = async (machine: string) => {
+    const browser = await open(machine);
     const bytes = randomBytes(5 * 1024 * 1024);
     for (let at = 0; at < bytes.length; at += 70_001) browser.send(bytes.subarray(at, at + 70_001));
     await waitFor("すべて返る", () => browser.received().length >= HELLO_REPLY.length + bytes.length);
     expect(browser.received().subarray(HELLO_REPLY.length).equals(bytes)).toBe(true);
     browser.close();
+  };
+
+  test("5 MiB のバイナリが、両方向とも変わらずに通る", () => roundTrip("box"));
+
+  test("途中で sshd が鍵を何度も取り替えても、変わらずに通る", async () => {
+    await roundTrip("rekeying");
+    expect(rekeyingSshd.log().match(/SSH2_MSG_KEXINIT received/g)?.length).toBeGreaterThan(5);
   });
 
   test("何本もの接続を同時に使っても、混ざらない", async () => {
@@ -302,6 +314,21 @@ describe("中継", () => {
     await waitFor("すべて返る", () => browsers.every(({ text }) => text().length > HELLO_REPLY.length));
     expect(browsers.map(({ text }) => text())).toEqual(names.map((name) => HELLO_REPLY + name));
     for (const { close } of browsers) close();
+  });
+});
+
+describe("SSH の方式", () => {
+  test.each([
+    ["ciphers ctos", "aes128-gcm@openssh.com,aes256-gcm@openssh.com"],
+    ["ciphers stoc", "aes128-gcm@openssh.com,aes256-gcm@openssh.com"],
+    ["MACs ctos", "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com"],
+    ["MACs stoc", "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com"],
+  ])("%s に %s だけを差し出す", async (kind, algorithms) => {
+    const before = sshd.log().length;
+    const browser = await openBox();
+    browser.close();
+    const proposal = sshd.log().slice(before).split("peer client KEXINIT proposal")[1];
+    expect(new RegExp(`${kind}: (\\S*)`).exec(proposal ?? "")?.[1]).toBe(algorithms);
   });
 });
 

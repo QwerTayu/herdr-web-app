@@ -101,7 +101,9 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
       algorithms: {
         serverHostKey: ["ssh-ed25519"],
         // chacha20-poly1305 は、Workers が断る「その場で作る WebAssembly」を使う。
-        cipher: ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "aes128-ctr", "aes256-ctr"],
+        cipher: ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com"],
+        // GCM では使わない。書かなければ、ssh2 は SHA-1 のものも差し出す。
+        hmac: ["hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com"],
       },
       readyTimeout: 0,
       keepaliveInterval: KEEPALIVE_MS,
