@@ -6,10 +6,17 @@ import { encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 import { parseJson, readInteger, readRecord } from "./json.ts";
 import { LineBuffer } from "./line.ts";
 import { type Hello, readHello, readTerminal, readTerminals, type Terminal } from "./model.ts";
+import { type PutOptions, putInPieces, putWhole } from "./put.ts";
 import { encodeRequest, readReply } from "./rpc.ts";
 
 const GENERATION = 1;
 const HELLO_ID = 0;
+
+/**
+ * 通り道に 1 度に渡す大きさ。大きなフレームを遅い回線で送る間も、少しずつ相手に届くようにする。
+ * Hub は、3 分の間に 1 つも届かないと、ブラウザがいなくなったとみなす。
+ */
+const SEND_BYTES = 64 * 1024;
 
 /** `hc connect` とつながったバイト列の通り道。送れる状態になってから `HcConnection.open` に渡す。 */
 export interface Transport {
@@ -41,7 +48,7 @@ export class HcConnection {
   readonly closed: Promise<Error>;
 
   readonly #transport: Transport;
-  readonly #send = (frame: Frame): void => this.#transport.send(encodeFrame(frame));
+  readonly #send = (frame: Frame): void => this.#write(encodeFrame(frame));
   readonly #fail: (error: Error) => void;
   /** 受け手の例外で切る。もう切れていれば `closed` では伝わらないので、待つ人のいない reject にして実行環境に報告させる。 */
   readonly #crash = (thrown: unknown): void => {
@@ -51,6 +58,7 @@ export class HcConnection {
   readonly #resolveClosed: (error: Error) => void;
   #closedBy: Error | null = null;
   #nextId = HELLO_ID + 1;
+  #wholePuts = 0;
   readonly #calls = new Map<number, Call>();
   readonly #channels = new Map<number, Channel>();
   /**
@@ -157,6 +165,28 @@ export class HcConnection {
     });
   }
 
+  /**
+   * 端末のそばに、端末と一緒に消えるファイルを置く。何も打たない。
+   * 置いた場所（端末のあるマシンでのパス）を返す。途中でやめたら null。
+   */
+  async put(options: PutOptions): Promise<string | null> {
+    const call = (method: string, params: object) => this.call(method, params);
+    // かたまりに分けて送れるのは、つないだ core の端末だけ。その先のマシンの端末には、1 度に送るしかない。
+    const inPieces = this.hello.features.includes("put_chunks") && !options.terminal.includes("/");
+    if (inPieces) return putInPieces(call, options);
+    this.#wholePuts++;
+    try {
+      return await putWhole(call, options);
+    } finally {
+      this.#wholePuts--;
+    }
+  }
+
+  /** 大きなフレームを送っていて、そのあとに呼んだものの返事が、しばらく来ないことがある。 */
+  get isClogged(): boolean {
+    return this.#wholePuts > 0;
+  }
+
   close(): void {
     this.#fail(new DisconnectedError("こちらから閉じた"));
   }
@@ -181,8 +211,12 @@ export class HcConnection {
         },
         reject,
       });
-      this.#transport.send(request);
+      this.#write(request);
     });
+  }
+
+  #write(bytes: Uint8Array<ArrayBuffer>): void {
+    for (let at = 0; at < bytes.length; at += SEND_BYTES) this.#transport.send(bytes.subarray(at, at + SEND_BYTES));
   }
 
   #open(number: number, channel: Channel): void {

@@ -5,3 +5,4 @@ export { DisconnectedError, HcError, ProtocolError } from "./errors.ts";
 export type { TerminalEvent } from "./events.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 export type { Hello, Terminal } from "./model.ts";
+export { MAX_PUT_BYTES, type PutOptions } from "./put.ts";
