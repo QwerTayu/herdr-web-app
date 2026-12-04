@@ -203,6 +203,14 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("、👨‍👩‍👧音声で入れた文");
     });
 
+    test("入った改行は、Enter として 1 度だけ送り、前の行を変換し直しても、打ち直さない", async () => {
+      await commit("ls\n記者\r\n");
+      await commit("が");
+      await page.evaluate("document.activeElement.setSelectionRange(3, 5)");
+      await commit("貴社");
+      expect(await typedSoFar()).toBe("ls\r記者\rが貴社");
+    });
+
     test("日本語入力を使わずに、大文字と、Windows のアクセントのキーを打つ", async () => {
       await page.keyboard.type("Ab");
       await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Dead", code: "Quote", windowsVirtualKeyCode: 222 });

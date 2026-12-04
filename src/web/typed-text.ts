@@ -55,9 +55,11 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
     const text = (retypes ? DELETE.repeat(back) : "") + typed;
     if (!text) return;
     // この中で選択が外れ、shared は空になる。
-    xterm.input(text);
+    xterm.input(text.replaceAll("\n", "\r"));
     if (retypes) shared = known.slice(0, known.length - back).join("") + typed;
     else shared = tail.length > 0 ? "" : typed;
+    // Enter の前は、もう打ち直せない。
+    shared = shared.slice(shared.lastIndexOf("\n") + 1);
   };
   // 端末の文字を選ぶと、xterm は、それを入力欄に置いて選ぶことがある。Cmd+A では、入力欄の中身もすべて選ばれる。
   xterm.onSelectionChange(() => {
