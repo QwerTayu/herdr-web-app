@@ -55,12 +55,13 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(problems).toEqual([]);
   });
 
-  async function openPage(viewport: Viewport): Promise<void> {
+  async function openPage(viewport: Viewport, platform = "MacIntel"): Promise<void> {
     page = await (await browser.createBrowserContext()).newPage();
     page.setDefaultTimeout(10_000);
     problems = [];
     page.on("pageerror", (error) => problems.push(String(error)));
     await page.setViewport(viewport);
+    await page.setUserAgent({ platform });
     await page.goto(bridge.url);
   }
 
@@ -104,5 +105,60 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
 
     await page.mouse.move(600, 250);
     await until(() => line.typed(channel).includes(move));
+  });
+
+  describe("PC の Ctrl+C と Ctrl+V", () => {
+    /** headless の Chrome のクリップボードは、動かしているマシンのものとは別。 */
+    const clipboard = {
+      read: () => page.evaluate("navigator.clipboard.readText()"),
+      write: (text: string) => page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`),
+    };
+
+    /** `command` は、ページが止めなければ、その OS のブラウザがすること。動かしている OS にかかわらず、させる。 */
+    async function press(key: string, command: string, { shift = false, times = 1 } = {}): Promise<void> {
+      await page.keyboard.down("Control");
+      if (shift) await page.keyboard.down("Shift");
+      for (let i = 0; i < times; i++) await page.keyboard.down(key as "c", { commands: [command] });
+      await page.keyboard.up(key as "c");
+      if (shift) await page.keyboard.up("Shift");
+      await page.keyboard.up("Control");
+    }
+
+    /** 端末に "$ hello world" と出ていて、hello を選んである。 */
+    async function openSelected(platform: string): Promise<number> {
+      await openPage(DEVICES.desktop, platform);
+      await page.browserContext().overridePermissions(new URL(bridge.url).origin, ["clipboard-read", "clipboard-sanitized-write"]);
+      const channel = await choose("t1");
+      line.data(channel, "hello world");
+      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("world")');
+      const { x, y } = (await page.$eval(".xterm-screen", (node) => node.getBoundingClientRect().toJSON())) as { x: number; y: number };
+      await page.mouse.click(x + 30, y + 8, { count: 2 });
+      await page.waitForSelector(".xterm-selection div");
+      return channel;
+    }
+
+    test.each(["Win32", "Linux x86_64"])("%s では、ブラウザと同じように写して貼り付ける", async (platform) => {
+      const channel = await openSelected(platform);
+      await press("c", "Copy", { times: 3 });
+      await page.waitForFunction('!document.querySelector(".xterm-selection div")');
+      expect(await clipboard.read()).toBe("hello");
+      await press("c", "Copy");
+      await until(() => line.typed(channel) === "\x03");
+
+      await clipboard.write("pasted");
+      await press("v", "Paste");
+      await until(() => line.typed(channel) === "\x03pasted");
+      await press("v", "PasteAndMatchStyle", { shift: true });
+      await until(() => line.typed(channel) === "\x03pasted\x16");
+    });
+
+    test("macOS では、どちらも端末に送る", async () => {
+      const channel = await openSelected("MacIntel");
+      await clipboard.write("pasted");
+      await press("c", "Copy");
+      await press("v", "Paste");
+      await until(() => line.typed(channel) === "\x03\x16");
+      expect(await clipboard.read()).toBe("pasted");
+    });
   });
 });

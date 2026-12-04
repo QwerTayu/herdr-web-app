@@ -28,6 +28,17 @@ npm run dev                                  # 画面と Worker を手元で動�
 
 `npm run test:gate` は、ログインからブラウザの登録と、登録を外すまでを、headless の Google Chrome で iPhone・PC の大きさで操作する。本番の Worker を workerd で動かし、Access・1Password・端末は偽物を使うので、herdr-core は要らない。
 
+## PC のキー
+
+| したいこと | Mac | Windows・Linux |
+|---|---|---|
+| 選んだ文字を写す | Cmd+C | Ctrl+C。写すと選択が消える |
+| 貼り付ける | Cmd+V | Ctrl+V |
+| `^C` を送る | Ctrl+C | 文字を選ばずに Ctrl+C |
+| `^V` を送る | Ctrl+V | Ctrl+Shift+V |
+
+iPad と iPhone につないだキーボードは、Mac と同じ。
+
 ## フォルダ
 
 | フォルダ | 中身 | 使える API |

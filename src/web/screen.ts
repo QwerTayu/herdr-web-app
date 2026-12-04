@@ -163,7 +163,30 @@ export class Screen {
       this.#input.pasted(event.clipboardData?.getData("text/plain") ?? "");
     };
     element.addEventListener("paste", paste, { capture: true });
+    // Mac・iPad・iPhone では、コピーと貼り付けは Cmd で、Ctrl は端末のもの。
+    if (!/^(Mac|iP)/.test(navigator.platform)) this.#useCtrlForClipboard(element);
     this.#scrollByTouch(element);
+  }
+
+  /** Ctrl+V と、選んだ文字があるときの Ctrl+C を、打鍵にせずにブラウザに任せる。`^V` は Ctrl+Shift+V で送る。 */
+  #useCtrlForClipboard(element: HTMLElement): void {
+    let copying = false;
+    // false を返すと、xterm は何もせず、ブラウザがいつもの動きをする。
+    this.#xterm.attachCustomKeyEventHandler((event) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey) return true;
+      const key = String.fromCharCode(event.keyCode);
+      if (key === "V" && event.shiftKey) {
+        if (event.type === "keydown") this.#xterm.input("\x16");
+        event.preventDefault();
+        return false;
+      }
+      if (key === "V") return false;
+      if (key !== "C" || event.shiftKey) return true;
+      // 写すと選択が消える。押し続けたときの繰り返しで、続けて ^C を送らない。
+      if (event.type === "keydown" && !event.repeat) copying = this.#xterm.hasSelection();
+      return !copying;
+    });
+    element.addEventListener("copy", () => this.#xterm.clearSelection());
   }
 
   /** xterm 6 は、指でのスクロールを扱わない。 */
