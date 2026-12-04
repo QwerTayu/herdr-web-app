@@ -21,12 +21,29 @@ export interface ScreenInput {
   fitted(size: Size | null): void;
 }
 
+/** Herdr アプリのテーマ dark-modern と同じ。 */
 const THEME = {
-  background: "#101a1c",
-  foreground: "#d9e6e3",
-  cursor: "#63d2b8",
-  cursorAccent: "#101a1c",
-  selectionBackground: "#2e454a",
+  background: "#181818",
+  foreground: "#cccccc",
+  cursor: "#aeafad",
+  cursorAccent: "#181818",
+  selectionBackground: "#264f78",
+  black: "#000000",
+  red: "#cd3131",
+  green: "#0dbc79",
+  yellow: "#e5e510",
+  blue: "#2472c8",
+  magenta: "#bc3fbc",
+  cyan: "#11a8cd",
+  white: "#e5e5e5",
+  brightBlack: "#666666",
+  brightRed: "#f14c4c",
+  brightGreen: "#23d18b",
+  brightYellow: "#f5f543",
+  brightBlue: "#3b8eea",
+  brightMagenta: "#d670d6",
+  brightCyan: "#29b8db",
+  brightWhite: "#e5e5e5",
 };
 
 /** プログラムの色の問い合わせに、core がこの色で答える。 */

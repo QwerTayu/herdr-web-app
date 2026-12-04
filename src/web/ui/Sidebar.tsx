@@ -1,11 +1,11 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import type { Space } from "../../protocol/index.ts";
-import { spaceName, tabName, worstStatus } from "../layout.ts";
+import { spaceName, worstStatus } from "../layout.ts";
 import type { Machine } from "../machine.ts";
 import { type Agent, type AgentGroup, agentGroups, type Helper, type ListedTerminal, type Source, unplacedTerminals } from "../overview.ts";
 import { useStore } from "../store.ts";
-import { folderOf, nameOf } from "../terminals.ts";
+import { folderOf, nameOf, shortNameOf } from "../terminals.ts";
 import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
 import { keepFocus } from "./focus.ts";
@@ -183,7 +183,8 @@ function AgentRow({ agent, sources, selected, open }: Omit<AgentsProps, "groups"
   );
   return (
     <>
-      {place && source && row(agent, spaceName(place.space, source.terminals), tabName(place.space, place.tab, source.terminals), 0)}
+      {/* タブに名前がなければ、アプリと同じに、そのエージェントの題を出す。 */}
+      {place && source && row(agent, spaceName(place.space, source.terminals), place.tab.name || shortNameOf(agent.terminal), 0)}
       {helpers.map((helper) => (
         <div key={helper.key}>{row(helper, nameOf(helper.terminal), "", helper.depth)}</div>
       ))}

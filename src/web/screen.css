@@ -9,6 +9,11 @@
   touch-action: none;
 }
 
+/* 初めは黒で、端末の地より暗い。倍率によっては、端の 1 ピクセルに見える。 */
+.xterm .xterm-viewport {
+  background-color: transparent;
+}
+
 /* 16px より小さいと、iPhone の Safari がフォーカスのときに画面を拡大する。 */
 .xterm .xterm-helper-textarea {
   font-size: 16px;
