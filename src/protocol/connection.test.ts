@@ -259,13 +259,14 @@ describe("listTerminals", () => {
     ]);
   });
 
-  test("型の合わない返事は ProtocolError にして、どの項目かを伝える", async () => {
+  test("型の合わない返事は ProtocolError にして、どの項目かを伝え、接続はそのまま使える", async () => {
     const { core, connection } = await openConnection();
     const listing = connection.listTerminals();
     core.deliver(reply(core.takeRequest(), { terminals: [T7, { ...T7, cols: "80" }] }));
     const thrown = await listing.catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(ProtocolError);
     expect(String(thrown)).toContain("terminals[1].cols");
+    expect(core.closed).toBe(false);
   });
 });
 
@@ -278,6 +279,16 @@ describe("attach", () => {
     expect(request).toMatchObject({ method: "terminal.attach", params: options });
     core.deliver(reply(request, { channel: 1, terminal: T7 }));
     expect((await attaching).terminal).toEqual(T7_READ);
+  });
+
+  test("返事を読めなければ、core に見る人を残さないように接続を閉じる", async () => {
+    const { core, connection } = await openConnection();
+    const attaching = connection.attach({ terminal: "t7", cols: 80, rows: 24 });
+    core.deliver(reply(core.takeRequest(), { channel: 1, terminal: { ...T7, cwd: null } }));
+    const thrown = await attaching.catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(true);
+    expect(await connection.closed).toBe(thrown);
   });
 
   test("返事と同じかたまりで届いたデータと終わりを、あとから受け手を渡しても順に受け取る", async () => {
@@ -437,6 +448,27 @@ describe("subscribe", () => {
       { kind: "update", address: "t7", fields: { title: "a" } },
       { kind: "update", address: "t7", fields: { title: "b" } },
     ]);
+  });
+
+  test("購読の返事より先に届いたイベントを読めなければ、一覧が古いままにならないように接続を閉じる", async () => {
+    const { core, connection, subscribing, request } = await subscribe();
+    core.deliver(data(1, event(11, "title", "t7", { title: 1 })), reply(request, { channel: 1, seq: 10, terminals: [T7] }));
+    const thrown = await subscribing.catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(true);
+    expect(await connection.closed).toBe(thrown);
+  });
+
+  test("最初の snapshot で受け手が例外を出したら、購読を断り、接続を閉じる", async () => {
+    const { core, connection } = await openConnection();
+    const error = new Error("一覧を描けない");
+    const subscribing = connection.subscribe(() => {
+      throw error;
+    });
+    core.deliver(reply(core.takeRequest(), { channel: 1, seq: 10, terminals: [T7] }));
+    await expect(subscribing).rejects.toBe(error);
+    expect(core.closed).toBe(true);
+    expect(await connection.closed).toBe(error);
   });
 
   test("1 行がフレームをまたいで、文字の途中で割れても読み、読んだ分の CREDIT を返す", async () => {

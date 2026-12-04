@@ -113,7 +113,7 @@ export class HcConnection {
   }
 
   listTerminals(): Promise<Terminal[]> {
-    return this.#call("terminal.list", {}, (result) =>
+    return this.call("terminal.list").then((result) =>
       readTerminals(readRecord(result, "terminal.list").terminals, "terminal.list.terminals"),
     );
   }
@@ -148,7 +148,10 @@ export class HcConnection {
     this.#fail(new DisconnectedError("こちらから閉じた"));
   }
 
-  /** `read` は、返事のフレームを読んだその場で呼ばれる。同じかたまりの次のフレームより先に channel を用意できる。 */
+  /**
+   * `read` は、返事のフレームを読んだその場で呼ばれる。同じかたまりの次のフレームより先に channel を用意できる。
+   * `read` が例外を出すと、core に開いたままの channel が残るので、呼び出しを断るだけでなく接続も閉じる。
+   */
   #call<T>(method: string, params: object, read: (result: unknown) => T): Promise<T> {
     return new Promise((resolve, reject) => {
       if (this.#closedBy) throw this.#closedBy;
@@ -160,6 +163,7 @@ export class HcConnection {
             resolve(read(result));
           } catch (error) {
             reject(error);
+            throw error;
           }
         },
         reject,
