@@ -1,0 +1,117 @@
+import type { LayoutNode, LayoutPane, Space, Tab, Terminal } from "../protocol/index.ts";
+import { nameOf } from "./terminals.ts";
+
+// 並びの 1 つのタブや space について、画面が知りたいこと。`terminals` は、その並びと同じマシンの一覧を渡す。
+
+/** タブの中の場所を、左から右、上から下の順に。重ねた裏のものと、隠したものも入る。 */
+export function panesOf(tab: Tab): readonly LayoutPane[] {
+  const walk = (node: LayoutNode): readonly LayoutPane[] => (node.kind === "pane" ? [node] : node.children.flatMap(walk));
+  return walk(tab.root);
+}
+
+/** タブの中の端末の住所を、`panesOf` の順に。同じ端末が 2 か所にあれば、先のほうだけ。もう終わった端末のこともある。 */
+export function terminalsOf(tab: Tab): readonly string[] {
+  return [...new Set(panesOf(tab).flatMap(({ content }) => (content.kind === "terminal" ? [content.address] : [])))];
+}
+
+/** タブの大きさの `share` 倍に `px` を足した長さ。CSS では `calc(100% * share + px)`。 */
+export type Length = { readonly share: number; readonly px: number };
+
+export type Rect = { readonly left: Length; readonly top: Length; readonly width: Length; readonly height: Length };
+
+export type PlacedPane = { readonly pane: LayoutPane; readonly rect: Rect };
+
+/**
+ * いま見えている場所の、タブの左上から測った位置と大きさ。画面の大きさを測らずに決まる。
+ * すき間と、いちばん小さい大きさは含まない。px の場所が画面より大きいと、残りの場所の長さが 0 より小さくなる。
+ */
+export function placePanes(tab: Tab): readonly PlacedPane[] {
+  const whole = { share: 1, px: 0 };
+  const start = { share: 0, px: 0 };
+  return place(tab.root, { left: start, top: start, width: whole, height: whole });
+}
+
+function place(node: LayoutNode, rect: Rect): readonly PlacedPane[] {
+  if (node.hidden) return [];
+  switch (node.kind) {
+    case "pane":
+      return [{ pane: node, rect }];
+    case "stack":
+      return node.children.filter(({ id }) => id === node.active).flatMap((child) => place(child, rect));
+    case "row":
+    case "column": {
+      const [from, along] = node.kind === "row" ? (["left", "width"] as const) : (["top", "height"] as const);
+      const children = node.children.filter(({ hidden }) => !hidden);
+      let at = rect[from];
+      return splitLength(rect[along], children).flatMap(([child, length]) => {
+        const placed = place(child, { ...rect, [from]: at, [along]: length });
+        at = add(at, length);
+        return placed;
+      });
+    }
+  }
+}
+
+/** px の子が先に取り、残りを比で分ける。 */
+function splitLength(whole: Length, children: readonly LayoutNode[]): (readonly [LayoutNode, Length])[] {
+  let fixed = 0;
+  let weights = 0;
+  for (const { size } of children) {
+    if ("px" in size) fixed += size.px;
+    else weights += size.weight;
+  }
+  return children.map((child) => {
+    if ("px" in child.size) return [child, { share: 0, px: child.size.px }];
+    const part = child.size.weight / weights;
+    return [child, { share: whole.share * part, px: (whole.px - fixed) * part }];
+  });
+}
+
+const add = (a: Length, b: Length): Length => ({ share: a.share + b.share, px: a.px + b.px });
+
+/** 急いで見るものから。 */
+export const AGENT_STATUSES = ["blocked", "done", "working", "idle"] as const;
+
+export type AgentStatus = (typeof AGENT_STATUSES)[number];
+
+/**
+ * Herdr アプリの Agents の一覧に出る状態。状態を伝えない端末は null で、エージェントではない。
+ * 作業を終えたことを、まだ誰も見ていなければ「完了」、見ていれば「待機」。見た回は、アプリがラベル `herdr.seen` に書く
+ * （herdr-app の docs/labels.md）。ラベルがなければ、プログラムの言葉のまま。
+ */
+export function agentStatus({ status, turn, labels }: Terminal): AgentStatus | null {
+  if (!status) return null;
+  if (status.state === "blocked" || status.state === "error") return "blocked";
+  if (status.state === "working") return "working";
+  const seen = labels["herdr.seen"] ?? "";
+  const isNew = /^\d+$/.test(seen) ? turn > Number(seen) : status.state === "done";
+  return isNew ? "done" : "idle";
+}
+
+/** いちばん急いで見るもの。 */
+export function worstStatus(statuses: readonly (AgentStatus | null)[]): AgentStatus | null {
+  return AGENT_STATUSES.find((status) => statuses.includes(status)) ?? null;
+}
+
+export function tabStatus(tab: Tab, terminals: readonly Terminal[]): AgentStatus | null {
+  return worstStatus(terminalsIn(tab, terminals).map(agentStatus));
+}
+
+/** 人が付けた名前。なければ、エージェントか、最初の端末の名前。端末もなければ、何番目のタブか。 */
+export function tabName(space: Space, tab: Tab, terminals: readonly Terminal[]): string {
+  const found = terminalsIn(tab, terminals);
+  const lead = found.find(agentStatus) ?? found[0];
+  return tab.name || (lead ? nameOf(lead) : String(space.tabs.indexOf(tab) + 1));
+}
+
+/** 人が付けた名前。なければ、最初の端末が今いるフォルダの名前。端末もなければ、space のフォルダの名前。 */
+export function spaceName(space: Space, terminals: readonly Terminal[]): string {
+  if (space.name) return space.name;
+  const first = space.tabs.flatMap((tab) => terminalsIn(tab, terminals))[0];
+  const folder = first ? first.foreground?.cwd || first.cwd : space.folder;
+  return folder.replace(/^\/(Users|home)\/[^/]+\/*$/, "~").match(/[^/]+(?=\/*$)/)?.[0] ?? (folder || "~");
+}
+
+function terminalsIn(tab: Tab, terminals: readonly Terminal[]): Terminal[] {
+  return terminalsOf(tab).flatMap((address) => terminals.find((terminal) => terminal.address === address) ?? []);
+}
