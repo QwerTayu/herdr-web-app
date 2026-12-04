@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { encodeFrame } from "../protocol/index.ts";
 import { type Browser, ENDINGS, type Ending, MAX_UNSENT_BYTES, pipe, type RemoteEvents } from "./pipe.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
@@ -125,6 +126,16 @@ describe("溜めておく量の上限", () => {
     receive(buffer("x"));
     await settle();
     expect(log.slice(-2)).toEqual(["remote hung up", "browser closed 1011"]);
+  });
+
+  test("いちばん大きいフレームは、前に送ったものが残っていても 1 つ入る", async () => {
+    const { log, opened, receive } = start({ reading: false });
+    opened();
+    receive(buffer("1"));
+    const frame = encodeFrame({ channel: 1, kind: "data", data: new Uint8Array(16 * 1024 * 1024) });
+    receive(frame.buffer);
+    await settle();
+    expect(log).toEqual(["remote< 1", `remote< ${frame.length} bytes`]);
   });
 
   test("送り終えた分は数えない", async () => {

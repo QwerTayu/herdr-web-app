@@ -14,8 +14,11 @@ export const ENDINGS = {
 
 export type Ending = keyof typeof ENDINGS;
 
-/** ブラウザから届き、まだマシンに送っていないデータの上限。 */
-export const MAX_UNSENT_BYTES = 16 * 1024 * 1024;
+/**
+ * ブラウザから届き、まだマシンに送っていないデータの上限。
+ * framed mode のフレームは、payload の 16 MiB にヘッダーが付く。その 1 つと、前に送ったものの残りが入るようにする。
+ */
+export const MAX_UNSENT_BYTES = 24 * 1024 * 1024;
 
 /** ブラウザとつながった WebSocket。 */
 export type Browser = Pick<WebSocket, "addEventListener" | "send" | "close">;
