@@ -120,12 +120,53 @@ describe("つなぐ", () => {
   test("core が断ったら、そのわけを伝える。端末が戻ってきたら開く", async () => {
     browser.fitted(PHONE);
     pane.open({ machine, address: "t1" });
-    attachTo(hub.latest, "t1").refuse("unavailable");
+    attachTo(hub.latest, "t1").refuse("finished");
     await settle();
-    expect(pane.state.get()).toMatchObject({ kind: "refused", error: { kind: "unavailable" } });
+    expect(pane.state.get()).toMatchObject({ kind: "refused", error: { kind: "finished" } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hub.latest.attaches).toHaveLength(1);
 
     hub.latest.event("restarted", "t1", terminal("t1"));
     expect(hub.latest.attaches).toHaveLength(2);
+  });
+
+  describe("core が、今はつなげないと断ったら", () => {
+    beforeEach(async () => {
+      browser.fitted(PHONE);
+      pane.open({ machine, address: "t1" });
+      attachTo(hub.latest, "t1").refuse("unavailable");
+      await settle();
+    });
+
+    // core の先のマシンに届くようになっても、端末が前のままなら、core は何も知らせてこない。
+    test("間を延ばしながら、つながるまで試し続ける", async () => {
+      const socket = hub.latest;
+      const times: number[] = [Date.now()];
+      for (let second = 0; second < 600; second++) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        socket.heartbeat();
+        if (socket.attaches.length === times.length) continue;
+        times.push(Date.now());
+        expect(pane.state.get()).toMatchObject({ kind: "unavailable", target: { address: "t1" } });
+        attachTo(socket, "t1").refuse("unavailable");
+      }
+      const waits = times.slice(1).map((time, i) => time - (times[i] ?? 0));
+      expect(waits[0]).toBeLessThanOrEqual(2_000);
+      expect(waits.at(-1)).toBeGreaterThanOrEqual(15_000);
+      expect(waits.at(-1)).toBeLessThanOrEqual(31_000);
+      expect(socket.attaches.slice(1).every(({ resumed }) => resumed)).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      attachTo(socket, "t1").accept(SOMEONE_ELSES);
+      await settle();
+      expect(pane.state.get()).toMatchObject({ kind: "open", fitted: false });
+    });
+
+    test("別の端末を選んだら、もう試さない", async () => {
+      pane.open({ machine, address: "t2" });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(hub.latest.attaches.map((attach) => attach.terminal)).toEqual(["t1", "t2"]);
+    });
   });
 
   test("プログラムが終わったら、最後の画面を残して、わけを伝える", async () => {

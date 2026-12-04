@@ -95,6 +95,8 @@ export function PaneNotice({ state, takeSize }: { state: PaneState; takeSize: ()
       return <Waiting machine={state.target.machine} online="開いています。" />;
     case "reconnecting":
       return <Waiting machine={state.target.machine} online="つなぎ直しています。" />;
+    case "unavailable":
+      return <Waiting machine={state.target.machine} online="今はこの端末につなげません。つながるまで試し続けます。" />;
     case "open":
       if (state.fitted) return null;
       return (
@@ -121,6 +123,5 @@ function Waiting({ machine, online }: { machine: Machine; online: string }) {
 function refusal(error: Error): string {
   const kind = error instanceof HcError ? error.kind : null;
   if (kind === "not_found" || kind === "finished") return "この端末は終わっています。";
-  if (kind === "unavailable") return "端末が新しいシェルを待っています。始まったら開きます。";
   return `開けませんでした。${error.message}`;
 }

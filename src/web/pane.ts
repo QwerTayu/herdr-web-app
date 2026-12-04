@@ -3,10 +3,11 @@ import {
   type ChannelEnd,
   type CloseReason,
   DisconnectedError,
+  HcError,
   type TerminalEvent,
 } from "../protocol/index.ts";
 import { controlCharacter, encodeKey, encodePaste, type NamedKey } from "./keys.ts";
-import type { Machine } from "./machine.ts";
+import { type Machine, retryDelay } from "./machine.ts";
 import { DISPLAY, HISTORY_LINES, Screen, type ScreenInput, type Size } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
 
@@ -21,6 +22,11 @@ export type PaneState =
   | { readonly kind: "open"; readonly target: Target; readonly fitted: boolean }
   /** 切れた。切れる前の画面を見せたまま、つなぎ直すのを待っている。 */
   | { readonly kind: "reconnecting"; readonly target: Target }
+  /**
+   * core に、今はつなげないと断られた。core の先のマシンに届かないか、端末が新しいシェルを待っている。
+   * マシンに届くようになっても何も知らされないので、間を延ばしながら試し続ける。
+   */
+  | { readonly kind: "unavailable"; readonly target: Target }
   /** プログラムが終わった。最後の画面が残っている。 */
   | { readonly kind: "ended"; readonly target: Target; readonly reason: CloseReason }
   | { readonly kind: "refused"; readonly target: Target; readonly error: Error };
@@ -30,6 +36,10 @@ type Choice = {
   readonly target: Target;
   readonly stopWatching: () => void;
   attaching: boolean;
+  /** 自分でつなぎ直すまで待っている。 */
+  retry: ReturnType<typeof setTimeout> | undefined;
+  /** 今はつなげないと、続けて断られた数。 */
+  refusals: number;
   /** この時刻までの 1 度目だけ、人の操作としてつなぐ。あとは resumed で、人が操作するまで端末の大きさを変えない。 */
   actsUntil: number;
   /** つなぎ始めてから一覧で知らされた、端末の大きさ。変わるたびに届くので、つないだ返事にある大きさより確か。 */
@@ -111,6 +121,8 @@ export class Pane {
         unwatchEvents();
       },
       attaching: false,
+      retry: undefined,
+      refusals: 0,
       actsUntil: resumed ? 0 : Date.now() + ACTS_MS,
       announced: null,
       link: null,
@@ -201,9 +213,10 @@ export class Pane {
     const machine = choice.target.machine.state.get();
     const size = this.#fit;
     const { kind } = this.#state.get();
-    if (kind !== "opening" && kind !== "reconnecting") return;
+    if (kind === "ended" || kind === "refused") return;
     if (machine.kind !== "online" || !size || choice.attaching || choice.link) return;
 
+    clearTimeout(choice.retry);
     const resumed = Date.now() >= choice.actsUntil || document.visibilityState === "hidden";
     choice.actsUntil = 0;
     choice.announced = null;
@@ -232,6 +245,7 @@ export class Pane {
   #attached(choice: Choice, stream: AttachStream, told: Size, resumed: boolean): void {
     const link: Link = { stream, told, actual: choice.announced ?? stream.terminal };
     choice.link = link;
+    choice.refusals = 0;
     this.#screen.show(stream);
     this.#screen.resize(link.actual);
     if (!resumed && this.#focused) stream.focus(true);
@@ -248,13 +262,20 @@ export class Pane {
     if (end.kind === "ended") return this.#state.set({ kind: "ended", target, reason: end });
     this.#state.set({ kind: "reconnecting", target });
     // 接続は生きたまま core が中継をやめた。つなぎ直すと、使える機能を決め直せる。
-    if (end.kind === "detached") setTimeout(() => choice === this.#choice && this.#attach(choice), REATTACH_MS);
+    if (end.kind === "detached") this.#attachLater(choice, REATTACH_MS);
   }
 
   #refused(choice: Choice, error: Error): void {
     const { target } = choice;
-    if (error instanceof DisconnectedError) this.#state.set({ kind: "reconnecting", target });
-    else this.#state.set({ kind: "refused", target, error });
+    if (error instanceof DisconnectedError) return this.#state.set({ kind: "reconnecting", target });
+    const unavailable = error instanceof HcError && error.kind === "unavailable";
+    if (!unavailable) return this.#state.set({ kind: "refused", target, error });
+    this.#state.set({ kind: "unavailable", target });
+    this.#attachLater(choice, retryDelay(choice.refusals++));
+  }
+
+  #attachLater(choice: Choice, ms: number): void {
+    choice.retry = setTimeout(() => this.#attach(choice), ms);
   }
 
   #receive(choice: Choice, event: TerminalEvent): void {
@@ -266,9 +287,10 @@ export class Pane {
       link.actual = size;
       this.#settleSize(choice, link);
     }
-    // 終わった端末が、新しいシェルで戻ってきた。
+    // 終わったかつなげなかった端末が、新しいシェルなどで戻ってきた。
     const { kind } = this.#state.get();
-    if (!link && (kind === "ended" || kind === "refused") && isBack(event, target.address)) {
+    const gone = kind === "ended" || kind === "refused" || kind === "unavailable";
+    if (!link && gone && isBack(event, target.address)) {
       this.#state.set({ kind: "reconnecting", target });
       this.#attach(choice);
     }
@@ -291,6 +313,7 @@ export class Pane {
     this.#choice = null;
     this.#ctrl.set(false);
     choice?.stopWatching();
+    clearTimeout(choice?.retry);
     choice?.link?.stream.close();
     this.#screen.clear();
   }
