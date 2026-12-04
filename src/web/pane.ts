@@ -94,8 +94,6 @@ export class Pane {
   #fit: Size | null = null;
   #active = false;
   #focused = false;
-  /** 人が押したのではなく、ページがフォーカスを移しているところ。 */
-  #movingFocus = false;
   #mounted = false;
   #focusesWhenMounted = false;
   #entered = 0;
@@ -107,6 +105,8 @@ export class Pane {
     this.files = files;
     this.#onFocus = onFocus;
     this.#screen = createScreen({
+      pressed: () => this.choose(),
+      isChosen: () => this.#link?.acted ?? false,
       typed: (text) => this.keys.type(text),
       typedBytes: (bytes) => this.#act((stream) => stream.write(bytes)),
       pasted: (text) => this.paste(text),
@@ -156,15 +156,14 @@ export class Pane {
   /** まだ置いていなければ、置いたときにフォーカスする。 */
   focus(): void {
     this.#focusesWhenMounted = !this.#mounted;
-    this.#movingFocus = true;
     this.#screen.focus();
-    this.#movingFocus = false;
   }
 
   /** 人がこの端末を選んだ。並べて見せているだけの端末は、選ぶまで、端末の大きさを変えない。 */
   choose(): void {
     const link = this.#link;
     if (link && (!link.acted || !sameSize(link.actual, link.told))) this.takeSize();
+    if (link?.acted) this.#tellFocus(link);
     // 切れている間に選んでも、つながったときには、ほかの画面で使っているかもしれない。
     if (this.#state.get().kind === "opening") this.#actsUntil = Date.now() + ACTS_MS;
   }
@@ -244,8 +243,7 @@ export class Pane {
   #setFocused(focused: boolean): void {
     this.#focused = focused;
     if (focused) {
-      if (!this.#movingFocus) this.choose();
-      if (this.#link?.acted) this.#act(() => {});
+      if (this.#link?.acted) this.#tellFocus(this.#link);
       this.#onFocus();
     } else if (this.#link?.toldFocus) {
       this.#link.toldFocus = false;

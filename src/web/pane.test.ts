@@ -367,7 +367,10 @@ describe("切れたとき", () => {
     if (before) browser.focused(true);
     socket.drop();
     await settle();
-    if (!before) browser.focused(true);
+    if (!before) {
+      browser.pressed();
+      browser.focused(true);
+    }
     const next = await reconnect();
     const { accept, channel } = attachTo(next, "t1");
     accept();

@@ -222,15 +222,39 @@ describe("並べて見せているだけの端末は", () => {
     expect(actsOn(attachOf("t1").channel, attachOf("t3").channel)).toEqual([]);
   });
 
-  test("人が押してフォーカスが移ると、選んだことになる。ページが移しただけなら、打つまでならない", async () => {
-    await open(["t1", "t2"], "t1", ELSEWHERE);
+  test("人が押すと、選んだことになる。フォーカスが来ただけなら、打つまでならない", async () => {
+    await open(["t1", "t2", "t3"], "t1", ELSEWHERE);
+    const kindsOn = (address: string) => actsOn(attachOf(address).channel).map(({ kind }) => kind);
+    browserOf("t2").pressed();
     browserOf("t2").focused(true);
-    expect(actsOn(attachOf("t2").channel).map(({ kind }) => kind)).toEqual(["resize", "focus"]);
+    expect(kindsOn("t2")).toEqual(["resize", "focus"]);
+    browserOf("t2").focused(false);
 
-    paneOf("t1").focus();
-    expect(actsOn(attachOf("t1").channel)).toEqual([]);
+    // ページがフォーカスを移してから、人がウィンドウを切り替えて戻った。
+    for (const address of ["t3", "t1"]) {
+      paneOf(address).focus();
+      browserOf(address).focused(false);
+      browserOf(address).focused(true);
+      expect([kindsOn(address), browserOf(address).isChosen()]).toEqual([[], false]);
+    }
     browserOf("t1").typed("l");
-    expect(actsOn(attachOf("t1").channel).map(({ kind }) => kind)).toEqual(["focus", "data"]);
+    expect(kindsOn("t1")).toEqual(["focus", "data"]);
+  });
+
+  test("もうフォーカスがある端末を押しても、選んだことになる。ほかの画面で使ってから戻っても、同じ", async () => {
+    const socket = await open(["t1", "t2"], "t1", ELSEWHERE);
+    const { channel } = attachOf("t1");
+    paneOf("t1").focus();
+    browserOf("t1").pressed();
+    const chosen = [{ channel, kind: "resize", ...HALF }, { channel, kind: "focus", focused: true }];
+    expect([actsOn(channel), browserOf("t1").isChosen()]).toEqual([chosen, true]);
+
+    socket.event("size", "t1", HALF);
+    browserOf("t1").pressed();
+    expect(actsOn(channel)).toEqual(chosen);
+    socket.event("size", "t1", ELSEWHERE);
+    browserOf("t1").pressed();
+    expect(actsOn(channel)).toEqual([...chosen, { channel, kind: "resize", ...HALF }]);
   });
 
   test("つなぐ返事を待つ間に選んだら、つながってから、この画面の大きさにする", async () => {

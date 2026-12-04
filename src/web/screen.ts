@@ -10,6 +10,10 @@ export type Size = { readonly cols: number; readonly rows: number };
 
 /** 人が画面にしたこと。 */
 export interface ScreenInput {
+  /** 端末を押した。フォーカスは、ウィンドウを切り替えて戻っただけでも来るので、人が選んだ印にならない。 */
+  pressed(): void;
+  /** 人がこの端末を選んだか。選ぶまでは、マウスが上を通ったことを、プログラムに伝えない。 */
+  isChosen(): boolean;
   /** キーや IME で打った。特別なキーは、端末に送る形の文字列になっている。 */
   typed(text: string): void;
   /** テキストではないバイト列を送る（古い形のマウスの報告）。 */
@@ -228,7 +232,8 @@ export class Screen {
     // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
     const pass = (event: MouseEvent) => {
       const reported = this.#xterm.modes.mouseTrackingMode === "any";
-      if (reported && !focused && event.buttons === 0) event.stopPropagation();
+      const inUse = focused && this.#input.isChosen() && !this.#showsWhole;
+      if (reported && !inUse && event.buttons === 0) event.stopPropagation();
     };
     element.addEventListener("mousemove", pass, { capture: true });
     const scroll = (event: WheelEvent) => {
@@ -237,10 +242,12 @@ export class Screen {
     element.addEventListener("wheel", scroll, { capture: true });
     // 触れると、この画面の大きさになる。前の大きさで押した場所を、プログラムに伝えない。
     const press = (event: MouseEvent) => {
-      if (!this.#showsWhole) return;
-      event.preventDefault();
-      event.stopPropagation();
-      this.focus();
+      if (this.#showsWhole) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.focus();
+      }
+      this.#input.pressed();
     };
     element.addEventListener("mousedown", press, { capture: true });
     // xterm に任せると、貼り付けた中の ESC を落とさずに送る。

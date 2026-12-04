@@ -38,6 +38,8 @@ function show() {
     close() {},
   };
   const screen = new Screen({
+    pressed() {},
+    isChosen: () => true,
     typed: (text) => typed.push(text),
     typedBytes() {},
     pasted() {},

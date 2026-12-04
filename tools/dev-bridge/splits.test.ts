@@ -155,6 +155,13 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
   const rowsIn = (selector: string) => page.$$eval(`${selector} .name`, (names) => names.map((name) => name.textContent));
   const untilShown = (title: string) => page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf(title))})?.textContent.includes("$")`);
   const focused = () => page.evaluate('document.activeElement.closest(".slot")?.getAttribute("aria-label") ?? document.activeElement.tagName');
+  const fontOf = (title: string) =>
+    page.$eval(`${slotOf(title)} .xterm-rows`, (rows) => Number.parseFloat(rows.ownerDocument.defaultView?.getComputedStyle(rows).fontSize ?? ""));
+  /** プログラムが、マウスの報告を頼んだ。 */
+  async function reportMouse(title: string, channel: number, mode: string): Promise<void> {
+    line.data(channel, `${mode}\x1b[?1006hmouse`);
+    await page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf(title))}).textContent.includes("mouse")`);
+  }
 
   async function openSplit(viewport: Viewport): Promise<void> {
     await openPage(viewport);
@@ -288,8 +295,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await untilShown("test");
       const size = async (title: string) => {
         const { width, height } = await rectOf(screenOf(title));
-        const font = await page.$eval(`${slotOf(title)} .xterm-rows`, (rows) => Number.parseFloat(rows.ownerDocument.defaultView?.getComputedStyle(rows).fontSize ?? ""));
-        return { width, height, font };
+        return { width, height, font: await fontOf(title) };
       };
       await until(async () => (await size("test")).font < 13);
       const [area, small] = [await rectOf(`${slotOf("test")} .screen`), await size("test")];
@@ -298,13 +304,62 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
 
       // マウスを使うプログラムに、縮めた画面の中で押した場所を伝えない。
       const { channel } = await attachOf("t2");
-      line.data(channel, "\x1b[?1000h\x1b[?1006hmouse");
-      await page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf("test"))}).textContent.includes("mouse")`);
+      await reportMouse("test", channel, "\x1b[?1000h");
       await page.locator(screenOf("test")).click();
       await until(async () => (await size("test")).font === 13);
       expect(acts("t2")).toEqual(["resize", "focus"]);
       await page.locator(screenOf("test")).click();
       await until(() => line.typed(channel).startsWith("\x1b[<0;"));
+    });
+
+    test("開いたときから打つ先の端末も、1 度押せば、この画面の大きさになる", async () => {
+      elsewhere = { t1: { cols: 180, rows: 70 } };
+      await openSplit(DEVICES.desktop);
+      await until(async () => (await fontOf("直す")) < 13);
+      expect([await focused(), acts("t1")]).toEqual(["直す", []]);
+      await page.locator(screenOf("直す")).click();
+      await until(async () => (await fontOf("直す")) === 13);
+      expect(acts("t1")).toEqual(["resize", "focus"]);
+    });
+
+    test("ウィンドウを切り替えて戻っても、押していない端末の大きさを変えない", async () => {
+      elsewhere = { t1: { cols: 180, rows: 70 } };
+      await openSplit(DEVICES.desktop);
+      expect(await focused()).toBe("直す");
+      await page.evaluate('document.addEventListener("focusin", ({ target }) => { window.focusedAgain = target.className; })');
+      const other = await context.newPage();
+      await other.bringToFront();
+      await page.bringToFront();
+      await until(async () => (await page.evaluate("window.focusedAgain")) === "xterm-helper-textarea");
+      await other.close();
+      await pause(300);
+      expect(acts("t1")).toEqual([]);
+    });
+
+    test("マウスが上を通っただけでは、押していない端末にも、縮めて写している端末にも、プログラムに伝えない", async () => {
+      await openSplit(DEVICES.desktop);
+      const { channel } = await attachOf("t1");
+      await reportMouse("直す", channel, "\x1b[?1003h");
+      const [x, y] = await center(screenOf("直す"));
+      const pass = async () => {
+        await page.mouse.move(x, y);
+        await page.mouse.move(x + 60, y + 60, { steps: 5 });
+        await pause(200);
+      };
+      expect(await focused()).toBe("直す");
+      await pass();
+      expect(acts("t1")).toEqual([]);
+
+      await page.mouse.click(x, y);
+      await pass();
+      expect(line.typed(channel)).toContain("\x1b[<35;");
+
+      // ほかの画面で使い始めた。
+      line.event("size", "t1", { cols: 180, rows: 70 });
+      await until(async () => (await fontOf("直す")) < 13);
+      const before = acts("t1");
+      await pass();
+      expect(acts("t1")).toEqual(before);
     });
 
     test("打つ先でない端末の上でホイールを回しても、プログラムに伝えない。打つ先なら伝わる", async () => {
@@ -433,6 +488,20 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await until(async () => (await typed("t2")) === "c");
       expect(await typed("t1")).toBe("\x1b");
       expect(await page.$eval(".write textarea", (field) => (field as unknown as { value: string }).value)).toBe("");
+    });
+
+    test("使っていた端末をアプリで使ってから、戻って 1 度触ると、またこの画面の大きさになる", async () => {
+      await openSplit(DEVICES.ipad);
+      await tap(screenOf("直す"));
+      await page.keyboard.type("ls");
+      await until(async () => (await typed("t1")) === "ls");
+      line.event("size", "t1", { cols: 200, rows: 90 });
+      await until(async () => (await fontOf("直す")) < 13);
+      expect(await focused()).toBe("直す");
+      const before = acts("t1");
+      await tap(screenOf("直す"));
+      await until(async () => (await fontOf("直す")) === 13);
+      expect(acts("t1")).toEqual([...before, "resize"]);
     });
 
     test("ソフトキーボードで低くなったら、見ているだけの端末は、つなぎ直して伝える。戻しても同じ", async () => {
