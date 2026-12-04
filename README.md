@@ -1,6 +1,6 @@
 # herdr-web-app
 
-ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。作っている途中で、まだ端末は開けない。計画は `PLAN.md`、決まりと技術の注意は `AGENTS.md`。
+ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。Cloudflare の Worker が、Access と登録を確かめたブラウザだけを、自分のマシンの端末につなぐ。計画は `PLAN.md`、決まりと技術の注意は `AGENTS.md`。
 
 ## 動かす
 
