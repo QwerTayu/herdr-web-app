@@ -33,27 +33,37 @@ const DELETE = "\x7f";
 /** 開いた xterm の入力欄に入った文字を、xterm の代わりに、打ったものとして送る。 */
 export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTextAreaElement): void {
   let edit: Edit | null = null;
-  /** 最後に送ったあとの中身。 */
-  let sent = "";
+  /** 最後に送ったあとの中身。そのあとに、人が打つほかのことで変わったかもしれなければ null。 */
+  let sent: string | null = "";
 
+  const start = (composing: boolean) => {
+    const { value, selectionStart, selectionEnd } = field;
+    // 前と同じ所を選び直すと、onSelectionChange は来ない。
+    if (xterm.hasSelection()) sent = null;
+    // 選ばれている文字は、打つと置き換わる。端末に打ったものとは限らなければ、初めからないものとして比べる。
+    edit = { before: sent === null ? value.slice(0, selectionStart) + value.slice(selectionEnd) : value, composing };
+  };
   const finish = ({ before }: Edit) => {
     edit = null;
     const after = field.value;
     const { removed, inserted } = difference([...before], [...after]);
-    // xterm が入力欄に置いた文字（Linux で選んだ文字など）は、端末に打ったものではないので、消えても端末からは消さない。
     const text = (before === sent ? DELETE.repeat(removed) : "") + inserted;
+    if (!text) return;
+    // この中で選択が外れ、sent は null になる。
+    xterm.input(text);
     sent = after;
-    if (text) xterm.input(text);
   };
+  // 端末の文字を選ぶと、xterm は、それを入力欄に置いて選ぶことがある。Cmd+A では、入力欄の中身もすべて選ばれる。
+  xterm.onSelectionChange(() => {
+    sent = null;
+  });
 
   // 入力欄より先に受け取る。
   const listen = <Type extends keyof HTMLElementEventMap>(type: Type, listener: (event: HTMLElementEventMap[Type]) => void) =>
     element.addEventListener(type, listener, { capture: true });
-  listen("compositionstart", () => {
-    edit = { before: field.value, composing: true };
-  });
+  listen("compositionstart", () => start(true));
   listen("beforeinput", () => {
-    if (!edit?.composing) edit = { before: field.value, composing: false };
+    if (!edit?.composing) start(false);
   });
   listen("input", (event) => {
     // xterm に見せると、xterm も送る。

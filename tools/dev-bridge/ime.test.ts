@@ -1,7 +1,7 @@
 // 日本語入力などで決めた文字が、core に 1 度だけ届くこと。公開するものと同じ画面を、headless の Chrome で確かめる。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core";
+import puppeteer, { type Browser, type CDPSession, type MouseOptions, type Page } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
@@ -228,18 +228,81 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("あいう");
     });
 
-    test("Linux で端末の文字を選んでから打っても、選んだ文字を消そうとしない", async () => {
-      await page.browserContext().close();
-      await openTerminal("Linux x86_64");
-      await connect();
-      line.data(channel, "word");
-      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("word")');
-      const { x, y, height } = await page.$eval(".xterm-cursor", (node) => node.getBoundingClientRect().toJSON());
-      await page.mouse.click(x - 10, y + height / 2, { count: 2 });
-      // xterm は、まん中のボタンで貼り付けられるように、選んだ文字を入力欄に置く。
-      await page.waitForFunction('document.activeElement.value === "word"');
-      await commit("あ");
-      expect(await typedSoFar()).toBe("あ");
+    describe("端末の文字を選んでから打っても、端末に打ってある文字を消さない", () => {
+      /** プログラムが文字を出す。シェルが、打った文字を映したときも同じ。 */
+      const show = async (text: string) => {
+        line.data(channel, text);
+        await page.waitForFunction(`document.querySelector(".xterm-rows").textContent.includes(${JSON.stringify(text)})`);
+      };
+      /** カーソルのすぐ前の語を押す。 */
+      const click = async (options: MouseOptions & { count?: number }) => {
+        const { x, y, height } = await page.$eval(".xterm-cursor", (node) => node.getBoundingClientRect().toJSON());
+        await page.mouse.click(x - 10, y + height / 2, options);
+      };
+      /** xterm は、貼り付けたりコピーしたりできるように、選んだ文字を入力欄に置く。 */
+      const selected = (text: string) =>
+        page.waitForFunction(`(({ value, selectionStart, selectionEnd }) =>
+          value === ${JSON.stringify(text)} && value.slice(selectionStart, selectionEnd) === value)(document.activeElement)`);
+
+      const doubleClick = () => click({ count: 2 });
+      const rightClick = () => click({ button: "right" });
+      describe.each([
+        { way: "Linux でダブルクリックして", platform: "Linux x86_64", select: doubleClick },
+        { way: "macOS で右クリックして", platform: "MacIntel", select: rightClick },
+        { way: "Windows でダブルクリックしてから右クリックして", platform: "Win32", select: () => doubleClick().then(rightClick) },
+      ])("$way", ({ platform, select }) => {
+        beforeEach(async () => {
+          await page.browserContext().close();
+          await openTerminal(platform);
+          await connect();
+        });
+
+        test("プログラムが出した語を選び、同じ字で始まる語を打つ", async () => {
+          await show("進捗");
+          await select();
+          await selected("進捗");
+          await compose("しんこう");
+          await commit("進行");
+          expect(await typedSoFar()).toBe("進行");
+        });
+
+        test("打ったばかりの語を選び、続きを打つ", async () => {
+          await compose("しんちょく");
+          await commit("進捗");
+          await show("進捗");
+          await select();
+          await selected("進捗");
+          await compose("を");
+          await commit("を");
+          expect(await typedSoFar()).toBe("進捗を");
+        });
+
+        test("選んだ語と同じ語を打ち、同じ所を選び直して、続きを打つ", async () => {
+          await show("進捗");
+          await select();
+          await selected("進捗");
+          await commit("進捗");
+          await select();
+          await selected("進捗");
+          await commit("を");
+          expect(await typedSoFar()).toBe("進捗を");
+        });
+      });
+
+      test.each(["", "abc"])("Cmd+A ですべて選んでから、「%s」と打って変換する", async (letters) => {
+        await show("word");
+        await compose("あい");
+        await commit("あい");
+        // xterm の入力欄の中身も、すべて選ばれる。
+        await page.keyboard.down("Meta");
+        await page.keyboard.press("a", { commands: ["selectAll"] });
+        await page.keyboard.up("Meta");
+        await selected("あい");
+        await page.keyboard.type(letters);
+        await compose("あう");
+        await commit("あう");
+        expect(await typedSoFar()).toBe(`あい${letters}あう`);
+      });
     });
 
     test("変換中の文字がカーソルの場所に見え、決まると消える", async () => {
