@@ -52,6 +52,8 @@ type Batch = {
   begun: boolean;
   /** 今送っているものを、置くように core に頼んだ。答えがなくても、置かれているかもしれない。 */
   landing: boolean;
+  /** 送り始めたときか、最後に貼り付けたときの `Pane.entered`。増えていれば、人がそのあとに打っている。 */
+  entered: number;
   readonly failures: Failure[];
   readonly aborting: AbortController;
 };
@@ -123,6 +125,7 @@ export class FileSender {
       started: false,
       begun: false,
       landing: false,
+      entered: this.#pane.entered,
       failures: [...failures],
       aborting: new AbortController(),
     });
@@ -197,7 +200,11 @@ export class FileSender {
           batch.landing = step === "landing";
         },
       });
-      if (batch === this.#batch && path !== null) this.#pane.paste(pathToPaste(path));
+      if (batch === this.#batch && path !== null) {
+        // 送る間に打った文字に、パスが続いて付かないようにする。
+        this.#pane.paste(pathToPaste(path), this.#pane.entered === batch.entered ? "" : " ");
+        batch.entered = this.#pane.entered;
+      }
       return null;
     } catch (error) {
       const gone = error instanceof HcError && (error.kind === "finished" || error.kind === "not_found");

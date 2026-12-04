@@ -129,6 +129,49 @@ describe("選んだファイルを送る", () => {
     expect(landed()).toEqual(["a.txt", "b.txt", "c.txt"]);
   });
 
+  describe("送っている間に", () => {
+    /** 2 つ送り始め、1 つ目の答えを待つ間に `act` をする。 */
+    async function typeWhileSending(act: () => void, mode = ""): Promise<string> {
+      const { socket, channel, target } = await open("t1");
+      socket.data(channel, `${mode}$ `);
+      await settle();
+      hub.files.holding = true;
+      pane.files.send([text("a.txt"), text("b.txt")], target);
+      await until(() => hub.files.received > 0);
+      act();
+      hub.files.release();
+      await sent();
+      return socket.typed(channel);
+    }
+
+    test("人が打っていたら、次に貼り付けるパスとの間に、空白を 1 つ打つ", async () => {
+      const typed = await typeWhileSending(() => browser.typed("rm -rf ./build"));
+      expect(typed).toBe("rm -rf ./build /state/files/t1/a.txt /state/files/t1/b.txt ");
+    });
+
+    test("人が貼り付けていても同じ。空白は、パスを貼り付ける印の外に置く", async () => {
+      const typed = await typeWhileSending(() => browser.pasted("見て"), "\x1b[?2004h");
+      const pasted = ["見て", "/state/files/t1/a.txt ", "/state/files/t1/b.txt "].map((text) => `\x1b[200~${text}\x1b[201~`);
+      expect(typed).toBe(`${pasted[0]} ${pasted[1]}${pasted[2]}`);
+    });
+
+    test("矢印を押しただけか、マウスを動かしただけなら、空白を打たない", async () => {
+      const typed = await typeWhileSending(() => {
+        browser.typed("\x1b[A");
+        browser.typed("\x1b[<35;10;10M");
+      });
+      expect(typed).toBe("\x1b[A\x1b[<35;10;10M/state/files/t1/a.txt /state/files/t1/b.txt ");
+    });
+  });
+
+  test("送り始める前に打った文字には、これまでどおり、続けて貼り付ける", async () => {
+    const { socket, channel, target } = await open("t1");
+    browser.typed("cat ");
+    pane.files.send([text("a.txt")], target);
+    await sent();
+    expect(socket.typed(channel)).toBe("cat /state/files/t1/a.txt ");
+  });
+
   test("何も選ばなければ、何もしない", async () => {
     const { target } = await open("t1");
     pane.files.send([], target);

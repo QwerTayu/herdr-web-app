@@ -76,6 +76,7 @@ export class Pane {
   #choice: Choice | null = null;
   #fit: Size | null = null;
   #focused = false;
+  #entered = 0;
 
   constructor(createScreen = (input: ScreenInput) => new Screen(input)) {
     this.#screen = createScreen({
@@ -90,6 +91,11 @@ export class Pane {
 
   get state(): Readable<PaneState> {
     return this.#state;
+  }
+
+  /** 端末に文字を入れた回数。矢印やマウスの報告は数えない。 */
+  get entered(): number {
+    return this.#entered;
   }
 
   /** 今選んでいる端末。別の端末を選ぶか、同じ端末を選び直すまで、同じオブジェクト。 */
@@ -176,9 +182,9 @@ export class Pane {
     this.#ctrl.set(!this.#ctrl.get());
   }
 
-  /** つながっていなければ、送らずに false を返す。つながってからも送らない。 */
-  paste(text: string): boolean {
-    return text === "" || this.#write(encodePaste(text, this.#screen.modes.bracketedPaste));
+  /** つながっていなければ、送らずに false を返す。つながってからも送らない。`before` は、貼り付ける前に打つ文字。 */
+  paste(text: string, before = ""): boolean {
+    return text === "" || this.#write(before + encodePaste(text, this.#screen.modes.bracketedPaste));
   }
 
   /** ほかの画面の大きさで写っている端末を、この画面の大きさにする。 */
@@ -198,6 +204,8 @@ export class Pane {
 
   #write(text: string): boolean {
     const sent = this.#act((stream) => stream.write(encoder.encode(text)));
+    // ESC で始まるもののうち、文字が入るのは貼り付けだけ。
+    if (sent && (!text.startsWith("\x1b") || text.startsWith("\x1b[200~"))) this.#entered++;
     this.#screen.scrollToBottom();
     return sent;
   }
