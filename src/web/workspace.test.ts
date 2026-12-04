@@ -177,6 +177,22 @@ describe("端末を選ぶと", () => {
     expect([shown(), active(), attaches()]).toEqual([["t1", "t2"], "t2", ["t1", "t2 chosen"]]);
   });
 
+  test("同じ端末が 2 つのタブにあれば、今開いているタブの中で、打つ先だけを替える。なければ、1 つめのタブを開く", async () => {
+    await rewrite({ spaces: [{ id: "web", tabs: [tab("dev", "t1"), tab("logs", "t3", "t1"), tab("draft", "t4")] }] });
+    const placeOf = () => {
+      const view = opened();
+      return view?.kind === "view" ? view.view.place?.tab.id : null;
+    };
+    openTab("logs");
+    await mount();
+    const before = [...workspace.panes.shown.values()];
+    openTerminal("t1");
+    expect([placeOf(), active(), [...workspace.panes.shown.values()]]).toEqual(["logs", "t1", before]);
+    openTab("draft");
+    openTerminal("t1");
+    expect([placeOf(), active()]).toEqual(["dev", "t1"]);
+  });
+
   test("どのタブにもない端末も開ける", async () => {
     openTerminal("loose");
     await mount();

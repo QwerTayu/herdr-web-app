@@ -75,9 +75,10 @@ export class Workspace {
     if (tab) this.openTab({ machine, space, tab });
   }
 
-  /** 人が一覧から、端末を 1 つ選んだ。 */
+  /** 人が一覧から、端末を 1 つ選んだ。いくつものタブにあれば、今開いているタブを先に選ぶ。 */
   openTerminal({ key, tabs, routes }: ListedTerminal): void {
-    const [place] = tabs;
+    const here = this.#view?.place;
+    const place = tabs.find(({ machine, tab }) => machine === here?.machine && tab.id === here.tab.id) ?? tabs[0];
     this.#picked = key;
     this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address } : { ...routes[0], tab: null });
     this.panes.active?.choose();
