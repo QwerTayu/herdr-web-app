@@ -1,0 +1,115 @@
+import { Duplex } from "node:stream";
+import { ConfigError, type Machine } from "./config.ts";
+import type { Dial } from "./pipe.ts";
+
+/** TCP をつなぎ始めてから `hc connect` が動くまでの上限。 */
+const CONNECT_TIMEOUT_MS = 15_000;
+
+/** 合図を送る間隔。次の合図までに返事がなければ、切れたとみなす。 */
+const KEEPALIVE_MS = 30_000;
+
+/** 切るときに、送りかけのものを送り終えるのを待つ上限。 */
+const FLUSH_TIMEOUT_MS = 1_000;
+
+/** ssh2 1.16.0 のエラーのうち、相手が設定のホスト鍵の持ち主だと示せなかったもの。 */
+const HOST_NOT_PROVEN = new Set([
+  "Host denied (verification failed)",
+  "Handshake failed: no matching host key format",
+  "Handshake failed: signature verification failed",
+]);
+
+export interface Login {
+  readonly machine: Machine;
+  readonly sshKey: string;
+  /** Workers VPC のバインディング。 */
+  readonly mesh: Pick<Fetcher, "connect">;
+}
+
+/** SSH の鍵を確かめ、マシンにつなぐ関数を返す。この時点ではまだつながない。 */
+export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promise<Dial> {
+  // ssh2 は読み込むときに乱数を使う。Workers はグローバルスコープでの乱数を断るので、リクエストの中で読み込む。
+  const { Client, utils } = await import("ssh2");
+  const key = utils.parseKey(sshKey);
+  if (key instanceof Error || !key.isPrivateKey()) throw new ConfigError("secret の SSH_KEY を秘密鍵として読めない");
+
+  return ({ opened, data, ended }) => {
+    const socket = toDuplex(mesh.connect(machine.address));
+    const client = new Client();
+    const lost = (detail: string) => ended(socket.readableDidRead ? "failed" : "unreachable", detail);
+
+    const deadline = setTimeout(() => lost("時間切れ"), CONNECT_TIMEOUT_MS);
+    socket.on("end", () => socket.destroy());
+    socket.on("close", () => lost("ソケットが閉じた"));
+
+    client.on("error", (error) => {
+      if (error.level === "client-authentication") ended("loginRefused", error.message);
+      else if (HOST_NOT_PROVEN.has(error.message)) ended("hostKeyMismatch", error.message);
+      else lost(error.message);
+    });
+    client.on("ready", () => {
+      // マシンの authorized_keys でも、この鍵で動くコマンドを `hc connect` に固定しておく。
+      client.exec("hc connect", (error, stream) => {
+        if (error) return lost(error.message);
+        clearTimeout(deadline);
+        let exit: number | string | null = null;
+        stream.on("data", data);
+        // 読まないと、溜まったところで止まり、終わりも届かない。
+        stream.stderr.resume();
+        stream.on("exit", (code: number | null, signal?: string) => {
+          exit = code ?? signal ?? null;
+        });
+        stream.on("close", () => ended(exit === 0 ? "ended" : "failed", `hc connect の終了コード: ${exit}`));
+        opened((bytes, sent) => void stream.write(bytes, () => sent()));
+      });
+    });
+
+    client.connect({
+      sock: socket,
+      username: machine.user,
+      privateKey: sshKey,
+      authHandler: ["publickey"],
+      hostVerifier: (key: Buffer) => key.equals(machine.hostKey),
+      algorithms: {
+        serverHostKey: ["ssh-ed25519"],
+        // chacha20-poly1305 は、Workers が断る「その場で作る WebAssembly」を使う。
+        cipher: ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "aes128-ctr", "aes256-ctr"],
+      },
+      readyTimeout: 0,
+      keepaliveInterval: KEEPALIVE_MS,
+      keepaliveCountMax: 1,
+    });
+
+    return () => {
+      clearTimeout(deadline);
+      const giveUp = setTimeout(() => socket.destroy(), FLUSH_TIMEOUT_MS);
+      socket.on("close", () => clearTimeout(giveUp));
+      socket.on("finish", () => socket.destroy());
+      client.end();
+    };
+  };
+}
+
+/** Workers の TCP ソケットを、ssh2 が受け取れる形にする。 */
+function toDuplex(socket: Socket): Duplex {
+  const reader: ReadableStreamDefaultReader<Uint8Array> = socket.readable.getReader();
+  const writer: WritableStreamDefaultWriter<Uint8Array> = socket.writable.getWriter();
+  return new Duplex({
+    read() {
+      reader.read().then(
+        ({ done, value }) => this.push(done ? null : value),
+        (error) => this.destroy(error),
+      );
+    },
+    write(chunk, _encoding, written) {
+      writer.write(chunk).then(() => written(), written);
+    },
+    final(finished) {
+      writer.close().then(() => finished(), finished);
+    },
+    destroy(error, destroyed) {
+      // つなぎかけのソケットを閉じると、つながらなかったことでも失敗する。
+      socket.close().catch(() => {});
+      destroyed(error);
+    },
+  });
+}

@@ -17,11 +17,13 @@
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
-    "preact": "^11.2.0"
+    "preact": "^11.2.0",
+    "ssh2": "1.16.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261202.1",
     "@types/node": "^24.19.4",
+    "@types/ssh2": "^1.15.6",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2",
