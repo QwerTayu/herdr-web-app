@@ -1,0 +1,431 @@
+:root {
+  color-scheme: dark;
+  --bg: #101a1c;
+  --panel: #182629;
+  --raise: #22353a;
+  --line: #2e454a;
+  --fg: #d9e6e3;
+  --sub: #8ea5a2;
+  --accent: #63d2b8;
+  --working: #6db3f2;
+  --blocked: #f0b35a;
+  --done: #7fd08a;
+  --idle: #7d918f;
+  --error: #f08a80;
+  --sans: "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", system-ui, sans-serif;
+  --mono: Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ソフトキーボードの上には、画面の下端の余白は要らない。 */
+:root.keyboard {
+  --bottom: 0px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--panel);
+  color: var(--fg);
+  font: 15px/1.5 var(--sans);
+}
+
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.name,
+.folder,
+h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状態の色。行か文字に付けたクラスを、点と文字が使う。 */
+.working {
+  --status: var(--working);
+}
+.blocked {
+  --status: var(--blocked);
+}
+.done {
+  --status: var(--done);
+}
+.idle {
+  --status: var(--idle);
+}
+.error {
+  --status: var(--error);
+}
+
+.status {
+  flex: none;
+  font-size: 12px;
+  color: var(--status);
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--sub);
+}
+
+.message button,
+.notice button,
+.paste-field button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--raise);
+  color: var(--accent);
+}
+
+.workspace {
+  position: fixed;
+  top: var(--view-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--view-height, 100dvh);
+  display: flex;
+}
+
+.workspace > * {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace[data-view="list"] > .main,
+.workspace[data-view="terminal"] > .list {
+  display: none;
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: env(safe-area-inset-top, 0px) calc(12px + var(--right)) 0 calc(12px + var(--left));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.bar h1,
+.bar h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.back {
+  flex: none;
+  min-height: 44px;
+  padding-right: 6px;
+  color: var(--accent);
+}
+
+.filter {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--blocked);
+  border-radius: 16px;
+  font-size: 13px;
+  color: var(--blocked);
+}
+
+.filter[aria-pressed="true"] {
+  background: var(--blocked);
+  color: var(--bg);
+}
+
+.list {
+  background: var(--bg);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--bottom);
+}
+
+.machine > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 calc(12px + var(--right)) 0 calc(12px + var(--left));
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--sub);
+  cursor: pointer;
+}
+
+.machine > summary::-webkit-details-marker {
+  display: none;
+}
+
+.machine > summary::before {
+  content: "▾";
+}
+
+.machine:not([open]) > summary::before {
+  content: "▸";
+}
+
+.machine > summary > .name {
+  flex: 1;
+}
+
+.machine[data-state="waiting"] > summary,
+.machine[data-state="stopped"] > summary {
+  color: var(--blocked);
+}
+
+/* 切れている間の一覧は、切れる前のもの。 */
+.machine:not([data-state="online"]) > ul {
+  opacity: 0.55;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px calc(12px + var(--right)) 6px calc(12px + var(--left));
+  text-align: left;
+  /* 50 個を超える行のうち、見えない行は描かない。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
+
+.row:active,
+.row[aria-current="true"] {
+  background: var(--raise);
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status, transparent);
+}
+
+.about {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.folder {
+  font: 12px/1.5 var(--mono);
+  color: var(--sub);
+}
+
+.main {
+  background: var(--bg);
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.screen {
+  position: absolute;
+  inset: 6px calc(4px + var(--right)) 0 calc(8px + var(--left));
+  overflow: hidden;
+}
+
+.choose {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--sub);
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px calc(12px + var(--right)) 8px calc(12px + var(--left));
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.notice.problem {
+  color: var(--error);
+}
+
+/* 端末の大きさが変わらないように、画面に重ねて出す。 */
+.stage > .notice {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
+  background: var(--raise);
+  border-bottom: 1px solid var(--line);
+  color: var(--fg);
+}
+
+.stage > .notice button {
+  background: var(--panel);
+}
+
+/* すぐに終わることが多いので、続いたときだけ見せる。 */
+.late {
+  animation: appear 0s 0.8s backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+.keys {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr) 1.5fr;
+  gap: 4px;
+  padding: 5px calc(5px + var(--right)) calc(5px + var(--bottom)) calc(5px + var(--left));
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.keys button {
+  min-height: 44px;
+  border-radius: 6px;
+  background: var(--raise);
+  font-size: 13px;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.keys .paste {
+  font-size: 11px;
+}
+
+.keys button:active {
+  background: var(--line);
+}
+
+.keys button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.workspace[data-view="list"] .keys {
+  visibility: hidden;
+}
+
+/* 指で触れない PC では、キーボードで足りる。 */
+@media not (any-pointer: coarse) {
+  .keys {
+    display: none;
+  }
+}
+
+.paste-field {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px calc(6px + var(--right)) calc(6px + var(--bottom)) calc(6px + var(--left));
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.paste-field textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  /* 16px より小さいと、iPhone の Safari がフォーカスのときに画面を拡大する。 */
+  font: 16px/1.4 var(--sans);
+}
+
+/* iPad と PC。横向きの iPhone は高さが足りないので、一覧と端末を並べない。 */
+@media (min-width: 700px) and (min-height: 500px) {
+  .workspace > .list {
+    flex: none;
+    width: clamp(240px, 26vw, 320px);
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+  }
+
+  .workspace[data-view="list"] > .main,
+  .workspace[data-view="terminal"] > .list {
+    display: flex;
+  }
+
+  .list .machine > summary {
+    background: var(--panel);
+  }
+
+  .back {
+    display: none;
+  }
+}

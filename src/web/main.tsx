@@ -1,7 +1,8 @@
 import { render } from "preact";
+import { App } from "./app.ts";
+import "./style.css";
+import { AppView } from "./ui/AppView.tsx";
+import { followVisualViewport } from "./viewport.ts";
 
-function App() {
-  return <h1>herdr-web-app</h1>;
-}
-
-render(<App />, document.body);
+followVisualViewport(document.documentElement);
+render(<AppView app={new App()} />, document.body);
