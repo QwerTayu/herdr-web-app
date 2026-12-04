@@ -909,6 +909,25 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       });
     });
 
+    test("離れても変換が続くブラウザ（iPad の外付けキーボード）で、端末に戻ってから決めると、端末に残る", async () => {
+      await openPage(DEVICES.ipad);
+      await choose("t1");
+      await tap(".xterm-screen");
+      const notify = (type: string) =>
+        page.$eval(
+          TERMINAL,
+          (node, type) => node.dispatchEvent(new (node.ownerDocument as any).defaultView.CompositionEvent(type, { bubbles: true })),
+          type,
+        );
+      await notify("compositionstart");
+      await press("キーボード");
+      expect(await isFocused(TERMINAL)).toBe(false);
+      await press("キーボード");
+      await notify("compositionend");
+      await pause(100);
+      expect(await isFocused(TERMINAL)).toBe(true);
+    });
+
     describe("「貼り付け」", () => {
       test("クリップボードを読めなければ、入力欄を開く。書きかけの文は残る", async () => {
         await openPage(DEVICES.iphone);
