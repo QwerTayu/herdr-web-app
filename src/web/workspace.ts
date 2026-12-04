@@ -79,7 +79,7 @@ export class Workspace {
   /** 人が、いま開いているタブの端末を 1 つ選んだ。 */
   choose(key: string): void {
     this.#focused(key);
-    this.panes.active?.choose();
+    this.panes.shown.get(key)?.choose();
   }
 
   /** 端末を 1 つだけ全面にするか、元の並びに戻す。 */
@@ -156,6 +156,8 @@ export class Workspace {
       this.panes.show(new Map(), null);
       return { kind: "waiting", machine };
     }
+    // 打つ先が決まっていなくても、狭い画面では、初めの端末を見せる。並びが変わっても、打つ先が替わらないように、決めておく。
+    if (selection.address === null && view.active) this.#selection = { ...selection, address: view.active.address };
     this.#remember(view);
     const wanted = new Map<string, Target>();
     for (const { content } of view.slots) {

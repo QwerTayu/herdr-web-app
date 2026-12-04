@@ -158,6 +158,19 @@ describe("端末を選ぶと", () => {
   });
 });
 
+test("閉じたばかりの端末を選んでも（落としたファイルが間に合わなかったなど）、打つ先の端末の大きさを変えない", async () => {
+  openTab("dev");
+  await mount();
+  const [first, second] = [...workspace.panes.shown.values()];
+  await rewrite({ spaces: [{ id: "web", tabs: [tab("dev", "t1")] }] });
+  workspace.choose(second?.key ?? "");
+  expect(workspace.panes.active).toBe(first);
+  const [attach] = socket.attaches;
+  expect(socket.frames.filter(({ channel, kind }) => channel === attach?.channel && kind === "resize")).toEqual([]);
+  workspace.choose(first?.key ?? "");
+  expect(socket.frames.filter(({ channel, kind }) => channel === attach?.channel && kind === "resize")).toHaveLength(1);
+});
+
 describe("全面にすると", () => {
   test("ほかの端末から離れ、戻すと、またつなぐ。全面にした端末は、つないだまま", async () => {
     openTab("dev");
@@ -210,6 +223,16 @@ describe("アプリで並びが変わったら", () => {
     const typing = workspace.panes.active;
     await rewrite({ spaces: [{ id: "notes", tabs: [tab("draft", "t4", "t1")] }] });
     expect([shown(), workspace.panes.active]).toEqual([["t4", "t1"], typing]);
+  });
+
+  test("狭い画面で、打つ先が決まらないまま見せた端末も、左に端末が足されて、ほかに替わらない", async () => {
+    wide.set(false);
+    workspace.follow({ machine: "box", tab: "dev", address: null });
+    await mount();
+    expect(active()).toBe("t1");
+    const typing = workspace.panes.active;
+    await rewrite({ spaces: [{ id: "web", tabs: [tab("dev", "t4", "t1", "t2")] }] });
+    expect(workspace.panes.active).toBe(typing);
   });
 
   test("並びが消えても、開いている端末は使い続けられる", async () => {
