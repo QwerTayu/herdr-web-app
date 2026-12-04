@@ -2,13 +2,15 @@
 // `npm run test:browser` で動かす。仕事で使っている端末には触れない（test-terminal.ts の見張り）。
 // 画面の写しには、ほかの端末の題が写る。引数に渡したフォルダにだけ置き、git に入れない。
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
 import { builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES } from "./chrome.ts";
 import { asleep, type Connect, coreIsRunning } from "./machines.ts";
-import { guarded, TestTerminal } from "./test-terminal.ts";
+import { makePng, noise, PDF } from "./sample-files.ts";
+import { guarded, listTerminals, TestTerminal } from "./test-terminal.ts";
 
 if (!coreIsRunning()) throw new Error("herdr-core が動いていない。動かしてから、もう一度試す。");
 
@@ -36,7 +38,10 @@ const local: Connect = (receive, closed) => {
 const bridge = await startBridge(0, { local, asleep }, () => builtPage());
 const { origin } = new URL(bridge.url);
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+const others = listTerminals();
 const terminal = new TestTerminal(cwd);
+/** 端末のそばに置いたファイル。 */
+const placed: string[] = [];
 /** 誰も見ていないときの大きさ。 */
 const unseen = terminal.size();
 console.log(`使い捨ての端末 ${terminal.address}`);
@@ -266,6 +271,29 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     });
   }
 
+  await step("選んだファイルが、元のまま端末のそばに届き、貼り付いたパスをシェルが 1 つずつの引数として読む", async () => {
+    const files = { "IMG 0001.PNG": makePng(60, 40, noise), "発表 $(touch pwned).pdf": PDF, "日本語.bin": randomBytes(700_000) };
+    const paths = Object.entries(files).map(([name, bytes]) => {
+      writeFileSync(join(cwd, name), bytes);
+      return join(cwd, name);
+    });
+    await run("clear");
+    await page.keyboard.type("shasum -a 256 ");
+    const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator(".file button").click()]);
+    await chooser.accept(paths);
+    const joined = async () => (await screenText()).replaceAll("\n", "");
+    await until("3 つとも貼り付く", joined, (text) => /file-\d{8}-\d{6}(-\d+)?\.bin/.test(text));
+    await page.keyboard.press("Enter");
+    const digests = Object.values(files).map((bytes) => createHash("sha256").update(bytes).digest("hex"));
+    const shown = await until("シェルが 3 つとも読む", joined, (text) => digests.every((digest) => text.includes(digest)));
+    const landed = digests.map((digest) => new RegExp(`${digest} *(/\\S+?\\.(png|pdf|bin))`).exec(shown)?.[1] ?? "");
+    for (const [i, bytes] of Object.values(files).entries()) assert.ok(readFileSync(landed[i] ?? "").equals(bytes), landed[i]);
+    assert.equal(existsSync(join(cwd, "pwned")), false);
+    placed.push(...landed);
+    await shoot(`${name}-7-files`);
+    return landed.map((path) => path.split("/").at(-1)).join("、");
+  });
+
   await step("切れたら、操作しなくても同じ端末に戻る。遡れる行は二重にならない", async () => {
     await run("clear; printf '\\033[3J'; seq -f 'line-%g.' 1 300; echo before-drop");
     await untilShown(/^before-drop$/m);
@@ -386,4 +414,11 @@ try {
   await bridge.close();
   terminal.remove();
   console.log(`\n${terminal.address} を終わらせ、一覧から消えたことを確かめた。見張りが止めた呼び出し: ${violations.length}`);
+  const left = placed.filter((path) => existsSync(path));
+  console.log(`端末のそばに置いたファイル ${placed.length} 個のうち、端末と一緒に消えずに残ったもの: ${left.length}`);
+  if (left.length > 0) process.exitCode = 1;
+  // ほかの端末は、人やほかのエージェントも使っているので、この間に始まることも終わることもある。
+  const now = listTerminals();
+  const changed = [...new Set([...others.keys(), ...now.keys()])].filter((address) => others.get(address) !== now.get(address));
+  console.log(`ほかの端末 ${others.size} 個のうち、始まった・終わった・大きさが変わったもの: ${changed.join("、") || "なし"}`);
 }

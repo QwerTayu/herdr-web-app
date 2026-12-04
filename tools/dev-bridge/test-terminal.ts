@@ -7,6 +7,12 @@ function hc(...args: string[]): string {
   return execFileSync("hc", args, { encoding: "utf8" });
 }
 
+/** 動いている端末の住所と大きさ。題や中身は見ない。 */
+export function listTerminals(): ReadonlyMap<string, string> {
+  const { terminals }: { terminals: { address: string; cols: number; rows: number }[] } = JSON.parse(hc("ls", "--json"));
+  return new Map(terminals.map(({ address, cols, rows }) => [address, `${cols}x${rows}`]));
+}
+
 /** 目的の端末にしか触れないことを、呼び出しのたびに確かめる。 */
 export class TestTerminal {
   readonly address: string;
@@ -39,6 +45,8 @@ export function guarded(address: string, onViolation: (what: string) => void): C
   return (receive, closed) => {
     const link = localCore(receive, closed);
     const decoder = new FrameDecoder();
+    /** 目的の端末に送り始めたファイル。 */
+    const transfers = new Set<unknown>();
     let helloSent = false;
     let stopped = false;
     const check = (bytes: Uint8Array): void => {
@@ -47,6 +55,8 @@ export function guarded(address: string, onViolation: (what: string) => void): C
         const { method, params } = JSON.parse(new TextDecoder().decode(frame.data));
         if (method === "server.status" || method === "events.subscribe") continue;
         if (method === "terminal.attach" && params.terminal === address) continue;
+        if (method === "terminal.put_begin" && params.terminal === address) transfers.add(params.transfer);
+        if (/^terminal\.put_(begin|chunk|finish|abort)$/.test(method) && transfers.has(params.transfer)) continue;
         throw new Error(`${method} ${JSON.stringify(params)}`);
       }
     };
