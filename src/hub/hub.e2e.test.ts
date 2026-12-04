@@ -1,6 +1,7 @@
 // 手元の入口の Worker を workerd で動かし、本物の sshd につないで、中継を確かめる。門番は gate.e2e.test.ts で確かめる。
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,8 @@ const HELLO_REPLY = `${JSON.stringify({ jsonrpc: "2.0", id: 0, result: { method:
 /** sshd のログのうち、ログインの試み。 */
 const LOGIN_ATTEMPT = /userauth-request/;
 const UPGRADE = { Upgrade: "websocket" };
+/** 開いたページから同じ origin への GET に、ブラウザが付けるもの。 */
+const SAME_ORIGIN = { "Sec-Fetch-Site": "same-origin" };
 
 const dir = mkdtempSync(join(tmpdir(), "herdr-hub-"));
 const hcLog = join(dir, "hc.log");
@@ -161,16 +164,45 @@ describe("手元の入口", () => {
     ["ほかのページの GET", "/api/machines", { Origin: evil }],
     ["自分の名前を 127.0.0.1 に向けたページの WebSocket", `${evil}/ws/box`, { ...UPGRADE, Origin: evil }],
     ["自分の名前を 127.0.0.1 に向けたページの GET", `${evil}/api/machines`, {}],
+    ["ほかのページが画像などとして読む GET", "/api/machines", { "Sec-Fetch-Site": "cross-site" }],
   ])("%sを 403 で断る", (_, path, headers) =>
     withoutSsh(async () => {
       expect((await hub.fetch(path, { headers })).status).toBe(403);
     }),
   );
+
+  /** `hub.fetch` は MF-Original-URL を自分で付けるので、それを付けてくる相手は、HTTP をじかに送って確かめる。 */
+  const forge = (path: string, headers: Record<string, string>): Promise<number | undefined> =>
+    new Promise((resolve, reject) => {
+      const { hostname, port } = new URL(origin);
+      request({ hostname, port, path, headers: { "MF-Original-URL": origin + path, ...headers } })
+        .on("response", (response) => resolve(response.resume().statusCode))
+        .on("upgrade", (response, socket) => resolve((socket.destroy(), response.statusCode)))
+        .on("error", reject)
+        .end();
+    });
+  const handshake = { "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": randomBytes(16).toString("base64") };
+  const outside = { Host: "leak.example", "CF-Connecting-IP": "203.0.113.1" };
+
+  test("自分の名前を 127.0.0.1 に向けたページの GET を、MF-Original-URL が付いていても 403 で断る", async () => {
+    // ブラウザは、127.0.0.1 と localhost のほかの http の URL には、Sec-Fetch-Site を付けない。
+    expect(await forge("/api/machines", { Host: "evil.example" })).toBe(403);
+  });
+
+  test("間違えて公開したとき、外からの GET を、MF-Original-URL が付いていても 403 で断る", async () => {
+    expect(await forge("/api/machines", { ...outside, ...SAME_ORIGIN })).toBe(403);
+  });
+
+  test("間違えて公開したとき、外からの WebSocket を、MF-Original-URL が付いていても 403 で断る", () =>
+    withoutSsh(async () => {
+      const headers = { ...UPGRADE, Connection: "Upgrade", ...handshake, Origin: origin };
+      expect(await forge("/ws/box", { ...outside, ...headers })).toBe(403);
+    }));
 });
 
 describe("経路", () => {
   test("/api/machines は、設定の順に名前だけを返す", async () => {
-    expect(await (await hub.fetch("/api/machines")).json()).toEqual({
+    expect(await (await hub.fetch("/api/machines", { headers: SAME_ORIGIN })).json()).toEqual({
       machines: ["box", "changed-key", "ecdsa-only", "impostor", "other-user", "closed", "silent", "stuck"],
     });
   });

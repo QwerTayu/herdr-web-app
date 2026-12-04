@@ -133,7 +133,7 @@ SSH_KEY="$(cat <鍵のファイル>)" npm run dev
 
 `http://127.0.0.1:8787` を、同じ Mac のブラウザで開く。つながるのは `wrangler.jsonc` に書いた本物のマシン。
 
-`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。本番の設定からは読まない。Access と登録は使わないので、`TOTP_SECRET` は要らず、「このブラウザの登録を外す」は失敗する。
+`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。`/api/machines` をアドレス欄や curl で開くと 403 になる。本番の設定からは読まない。Access と登録は使わないので、`TOTP_SECRET` は要らず、「このブラウザの登録を外す」は失敗する。
 
 ### 経路
 
