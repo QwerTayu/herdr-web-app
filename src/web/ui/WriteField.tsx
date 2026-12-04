@@ -39,6 +39,10 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave }
         defaultValue={draft}
         aria-label="端末に入れる文"
         placeholder="メッセージかコマンド"
+        autocapitalize="off"
+        // 小文字の autocorrect は、Preact が真偽値のプロパティに入れるので、"off" が "on" になる。
+        autoCorrect="off"
+        spellcheck={false}
         onFocus={onFocus}
         onInput={({ currentTarget: { value } }) => {
           if (target) pane.drafts.write(target, value);

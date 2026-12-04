@@ -656,6 +656,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         expect(await isFocused(FIELD)).toBe(true);
       });
 
+      test("コマンドも書くので、端末に打つときと同じく、大文字にも、ほかの語にも直させない", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        for (const field of [TERMINAL, FIELD]) {
+          const asked = await page.$eval(field, (node) => ["autocapitalize", "autocorrect", "spellcheck"].map((name) => node.getAttribute(name)));
+          expect(asked, field).toEqual(["off", "off", "false"]);
+        }
+      });
+
       test("端末を触ると、閉じて、端末に打つほうに戻る。なぞるだけなら、閉じない", async () => {
         await openPage(DEVICES.iphone);
         const channel = await choose("t1");
