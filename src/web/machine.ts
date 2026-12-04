@@ -1,0 +1,189 @@
+import { HcConnection, HcError, type Terminal, type TerminalEvent } from "../protocol/index.ts";
+import { CLOSE, fetchMachines, Line } from "./hub.ts";
+import { type Readable, Store } from "./store.ts";
+import { applyEvent } from "./terminals.ts";
+
+export type MachineState =
+  | { readonly kind: "connecting" }
+  | { readonly kind: "online"; readonly connection: HcConnection }
+  /** `retryAt`（1970 年からのミリ秒）に、自分でつなぎ直す。 */
+  | { readonly kind: "waiting"; readonly retryAt: number; readonly reason: "unreachable" | "dropped" }
+  /** 人が直すまで、自分ではつなぎ直さない。 */
+  | { readonly kind: "stopped"; readonly reason: StopReason };
+
+export type StopReason =
+  | "hostKeyMismatch"
+  | "loginRefused"
+  | "signInNeeded"
+  /** マシンの herdr-core が、この画面の話し方を知らない。 */
+  | "unsupportedCore";
+
+/** hello の返事までに待つ時間。Hub が SSH でログインする時間を含む。 */
+const CONNECT_LIMIT_MS = 20_000;
+/** core は、ほかに何もなくても 15 秒ごとに何か送ってくる。これだけ黙ったら、切れている。 */
+const SILENCE_LIMIT_MS = 45_000;
+const PING_MS = 30_000;
+/** 画面に戻ったとき、開いたままに見える接続がこれだけの間に答えなければ、切れている。 */
+const WAKE_LIMIT_MS = 4_000;
+const CHECK_MS = 5_000;
+/** これだけ続いた接続が切れたら、失敗が続いたとは数えない。 */
+const STABLE_MS = 30_000;
+const RETRY_MIN_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
+
+/** 失敗が続くほど長く待つ。同時に切れた画面が揃ってつなぎ直さないように、後ろの半分をばらけさせる。 */
+export function retryDelay(failures: number): number {
+  const limit = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** failures);
+  return (limit * (1 + Math.random())) / 2;
+}
+
+/** マシン 1 台との接続と、その端末の一覧。切れたら自分でつなぎ直す。ほかのマシンとは関わらない。 */
+export class Machine {
+  readonly name: string;
+  readonly #state = new Store<MachineState>({ kind: "connecting" });
+  readonly #terminals = new Store<readonly Terminal[]>([]);
+  readonly #listeners = new Set<(event: TerminalEvent) => void>();
+
+  /** 今使っている通り道。前の通り道から遅れて届いたものは、すべて捨てる。 */
+  #line: Line | null = null;
+  /** 今の状態の間だけ動くもの。 */
+  #timers: ReturnType<typeof setTimeout>[] = [];
+  #failures = 0;
+
+  constructor(name: string) {
+    this.name = name;
+    this.#connect();
+  }
+
+  get state(): Readable<MachineState> {
+    return this.#state;
+  }
+
+  /** 切れている間は、切れる前の一覧のまま。 */
+  get terminals(): Readable<readonly Terminal[]> {
+    return this.#terminals;
+  }
+
+  /** 一覧に起きたことを、`terminals` が変わったあとに知らせる。 */
+  onEvent(listener: (event: TerminalEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+
+  /** 人が「今すぐ」を選んだ。止まっていても、つなぎ直す。 */
+  retry(): void {
+    if (this.#state.get().kind === "online") return;
+    this.#failures = 0;
+    this.#connect();
+  }
+
+  /** 画面に戻ったか、ネットワークが戻った。 */
+  wake(): void {
+    const state = this.#state.get();
+    const line = this.#line;
+    if (state.kind === "waiting") return this.retry();
+    if (!line) return;
+    // ページが止まっていた間の接続は、開いたままに見えても、切れていることがある。
+    const wokeAt = Date.now();
+    const limit = state.kind === "online" ? SILENCE_LIMIT_MS : WAKE_LIMIT_MS;
+    if (wokeAt - line.lastHeardAt >= limit) return this.#connect();
+    if (state.kind !== "online") return;
+    ping(state.connection);
+    setTimeout(() => {
+      if (line === this.#line && line.lastHeardAt < wokeAt) this.#connect();
+    }, WAKE_LIMIT_MS);
+  }
+
+  dispose(): void {
+    this.#release();
+  }
+
+  #connect(): void {
+    this.#release();
+    const line = new Line(this.name);
+    this.#line = line;
+    this.#state.set({ kind: "connecting" });
+    this.#every(CHECK_MS, () => {
+      const limit = this.#state.get().kind === "online" ? SILENCE_LIMIT_MS : CONNECT_LIMIT_MS;
+      if (Date.now() - line.lastHeardAt >= limit) this.#fail(line, null);
+    });
+    void this.#run(line);
+  }
+
+  async #run(line: Line): Promise<void> {
+    try {
+      await line.opened;
+      const connection = await HcConnection.open(line);
+      if (line !== this.#line) return connection.close();
+
+      // 購読できなければ一覧が黙って古くなるので、接続ごとやり直す。
+      connection.subscribe((event) => this.#receive(event)).catch(() => connection.close());
+      this.#every(PING_MS, () => ping(connection));
+      this.#timers.push(
+        setTimeout(() => {
+          this.#failures = 0;
+        }, STABLE_MS),
+      );
+      this.#state.set({ kind: "online", connection });
+      throw await connection.closed;
+    } catch (error) {
+      this.#fail(line, error);
+    }
+  }
+
+  #receive(event: TerminalEvent): void {
+    this.#terminals.set(applyEvent(this.#terminals.get(), event));
+    for (const listener of [...this.#listeners]) listener(event);
+  }
+
+  #fail(line: Line, error: unknown): void {
+    if (line !== this.#line) return;
+    this.#release();
+
+    if (line.closeCode === CLOSE.hostKeyMismatch) return this.#stop("hostKeyMismatch");
+    if (line.closeCode === CLOSE.loginRefused) return this.#stop("loginRefused");
+    if (error instanceof HcError) return this.#stop("unsupportedCore");
+
+    const delay = retryDelay(this.#failures++);
+    this.#timers.push(setTimeout(() => this.#connect(), delay));
+    const reason = line.closeCode === CLOSE.unreachable ? "unreachable" : "dropped";
+    this.#state.set({ kind: "waiting", retryAt: Date.now() + delay, reason });
+    if (!line.hasOpened) void this.#askSignIn();
+  }
+
+  /** 断られた理由はブラウザの WebSocket からは見えないので、別に聞く。 */
+  async #askSignIn(): Promise<void> {
+    const reply = await fetchMachines().catch(() => null);
+    const { kind } = this.#state.get();
+    if (reply?.kind !== "signInNeeded" || kind === "online" || kind === "stopped") return;
+    this.#release();
+    this.#stop("signInNeeded");
+  }
+
+  #stop(reason: StopReason): void {
+    this.#state.set({ kind: "stopped", reason });
+  }
+
+  #every(ms: number, run: () => void): void {
+    this.#timers.push(setInterval(run, ms));
+  }
+
+  /**
+   * 今の通り道とタイマーを手放す。通じなくなった WebSocket は、close を呼んでもなかなか閉じない。
+   * 接続のほうも閉じて、つないでいる端末に切れたことをすぐ伝え、遅れて届くものを捨てる。
+   */
+  #release(): void {
+    for (const timer of this.#timers) clearTimeout(timer);
+    this.#timers = [];
+    const line = this.#line;
+    this.#line = null;
+    const state = this.#state.get();
+    if (state.kind === "online") state.connection.close();
+    line?.close();
+  }
+}
+
+/** 答えの中身は使わない。届いたことは `Line.lastHeardAt` に、切れたことは接続の `closed` に出る。 */
+function ping(connection: HcConnection): void {
+  connection.call("server.status").catch(() => {});
+}
