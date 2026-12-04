@@ -762,10 +762,11 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       });
 
       /** ほかのアプリでコピーしたファイルは、Chrome の中では用意できないので、届く知らせを作る。 */
-      const pasteFiles = (text: string, ...names: string[]) =>
+      const pasteFiles = (text: string, ...names: string[]) => pasteWith({ "text/plain": text }, ...names);
+      const pasteWith = (texts: Readonly<Record<string, string>>, ...names: string[]) =>
         page.evaluate(`(() => {
           const clipboardData = new DataTransfer();
-          if (${JSON.stringify(text)}) clipboardData.setData("text/plain", ${JSON.stringify(text)});
+          for (const [type, text] of Object.entries(${JSON.stringify(texts)})) if (text) clipboardData.setData(type, text);
           for (const name of ${JSON.stringify(names)}) clipboardData.items.add(new File(["content"], name));
           document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
         })()`);
@@ -773,12 +774,21 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       test.each([
         { how: "コピーしたファイルだけ", text: "" },
         { how: "Finder のように、名前が文字として付いたファイル", text: "a.pdf\rb.csv" },
+        { how: "Linux のファイルの一覧のように、パスが文字として付いたファイル", text: "/home/me/a.pdf\nfile:///home/me/b.csv\n" },
       ])("$how なら、すべて送る", async ({ text }) => {
         await openPage(DEVICES.desktop);
         const channel = await choose("t1");
         await pasteFiles(text, "a.pdf", "b.csv");
         await landed(2);
         await until(() => line.typed(channel) === "/state/files/t1/a.pdf /state/files/t1/b.csv ");
+      });
+
+      test("表計算の文字が、一緒に入った絵の名前と同じでも、文字を貼り付ける", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        await pasteWith({ "text/plain": "image.png", "text/html": "<td>image.png</td>" }, "image.png");
+        await until(() => line.typed(channel) === "image.png");
+        expect(core.files.received).toBe(0);
       });
     });
 

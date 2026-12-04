@@ -1,4 +1,4 @@
-// 端末のそばに置くファイルの名前と、貼り付けるパス。
+// 端末のそばに置くファイルの名前と、貼り付けるパス。貼り付けた文字が、一緒に届いたファイルの名前かどうか。
 // パスはシェルやプログラムに貼り付くので、どんな名前のファイルを渡されても、貼り付けただけで何かが動いてはならない。
 
 /** ファイルの名前の長さ。どの文字も 1 バイト。core が番号を足しても、多くのファイルシステムの上限（255 バイト）に収まる。 */
@@ -30,6 +30,29 @@ export function safeName(original: string, now: Date): string {
     .slice(0, MAX_LENGTH - extension.length)
     .replace(/[._-]+$/, "");
   return (stem || `file-${stampOf(now)}`) + extension;
+}
+
+/**
+ * どの行も、`names` のどれかの名前か、そこまでのパスか、file:// の URL か。
+ * Finder は、コピーしたファイルの名前を文字としても入れる。Linux には、パスか URL を入れるものがある。
+ */
+export function listsFiles(text: string, names: readonly string[]): boolean {
+  // Finder は、名前の中の : を / と見せる。名前の「が」が、1 文字か、「か」と濁点かは、アプリで違う。
+  const plain = (path: string) => `/${path.normalize("NFC").replace(/[:\\]/g, "/")}`;
+  const ends = names.map(plain);
+  const lines = text.replace(/[\r\n]+$/, "").split(/\r\n|\r|\n/);
+  const paths = lines.map((line) => [plain(line), plain(decodeFileUrl(line))]);
+  const isFor = (path: readonly string[], end: string) => path.some((form) => form.endsWith(end));
+  return paths.every((path) => ends.some((end) => isFor(path, end))) && ends.every((end) => paths.some((path) => isFor(path, end)));
+}
+
+function decodeFileUrl(line: string): string {
+  if (!/^file:/i.test(line)) return line;
+  try {
+    return decodeURIComponent(line);
+  } catch {
+    return line;
+  }
 }
 
 /**

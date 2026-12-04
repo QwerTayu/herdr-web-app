@@ -2,6 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
+import { listsFiles } from "./file-name.ts";
 import { filesIn, type Picked } from "./prepare.ts";
 import "./screen.css";
 
@@ -170,9 +171,10 @@ export class Screen {
       event.stopPropagation();
       const text = event.clipboardData?.getData("text/plain") ?? "";
       const files = event.clipboardData ? filesIn(event.clipboardData) : [];
-      // 表計算などは、文字と、それを写した絵を一緒に入れる。Finder は、ファイルと一緒に、その名前を文字として入れる。
-      const names = files.map(({ file }) => file.name).join("\n");
-      if (files.length > 0 && ["", names].includes(text.replace(/\r\n?/g, "\n"))) this.#input.pastedFiles(files);
+      // 表計算や文書のアプリは、文字と、それを写した絵を一緒に入れる。文字は HTML でも入れるので、ファイルの名前と同じ文字でも見分けられる。
+      const names = files.map(({ file }) => file.name);
+      const isNames = !event.clipboardData?.types.includes("text/html") && listsFiles(text, names);
+      if (files.length > 0 && (text.trim() === "" || isNames)) this.#input.pastedFiles(files);
       else this.#input.pasted(text);
     };
     element.addEventListener("paste", paste, { capture: true });

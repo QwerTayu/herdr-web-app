@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { pathToPaste, safeName, stampOf } from "./file-name.ts";
+import { listsFiles, pathToPaste, safeName, stampOf } from "./file-name.ts";
 
 const NOW = new Date(2026, 11, 4, 13, 45, 1);
 
@@ -66,6 +66,46 @@ describe("置くファイルの名前", () => {
 
   test("長すぎる名前は縮め、拡張子は残す", () => {
     expect(safeName(`${"x".repeat(300)}.pdf`, NOW)).toBe(`${"x".repeat(96)}.pdf`);
+  });
+});
+
+describe("一緒に届いた文字は", () => {
+  const nfd = "ガイド.pdf".normalize("NFD");
+
+  test.each([
+    ["a.pdf", ["a.pdf"]],
+    ["a.pdf\n", ["a.pdf"]],
+    ["a.pdf\r\nb.csv\r\n", ["a.pdf", "b.csv"]],
+    ["b.csv\ra.pdf", ["a.pdf", "b.csv"]],
+    [nfd, ["ガイド.pdf"]],
+    ["ガイド.pdf", [nfd]],
+    ["/home/me/my docs/a.pdf\n/home/me/b.csv", ["a.pdf", "b.csv"]],
+    [`/home/me/${nfd}`, ["ガイド.pdf"]],
+    ["C:\\Users\\me\\a.pdf", ["a.pdf"]],
+    ["file:///home/me/a.pdf\r\n", ["a.pdf"]],
+    ["file:///home/me/%E3%82%AC%E3%82%A4%E3%83%89.pdf", ["ガイド.pdf"]],
+    ["file:///C:/My%20Docs/a%23b.pdf", ["a#b.pdf"]],
+    ["file:///home/me/100%.pdf", ["100%.pdf"]],
+    ["/home/me/100%25.pdf", ["100%25.pdf"]],
+    // Finder では d/e.pdf と見える名前。
+    ["d/e.pdf", ["d:e.pdf"]],
+    ["/x/a.txt\n/y/a.txt", ["a.txt", "a.txt"]],
+  ])("%j なら、ファイル %j の名前", (text, names) => {
+    expect(listsFiles(text, names)).toBe(true);
+  });
+
+  test.each([
+    ["売上\t100", ["image.png"]],
+    ["", ["image.png"]],
+    ["see a.pdf", ["a.pdf"]],
+    ["xa.pdf", ["a.pdf"]],
+    ["a.pdf を見て", ["a.pdf"]],
+    ["a.pdf\nmemo", ["a.pdf"]],
+    ["a.pdf", ["a.pdf", "b.csv"]],
+    ["/home/me/a.pdf/", ["a.pdf"]],
+    ["/home/me/a%20b.pdf", ["a b.pdf"]],
+  ])("%j なら、ファイル %j の名前ではない", (text, names) => {
+    expect(listsFiles(text, names)).toBe(false);
   });
 });
 
