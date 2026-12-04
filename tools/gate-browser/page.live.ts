@@ -2,13 +2,15 @@
 // 本番の Worker・公開するものと同じ画面・本物の sshd を使う。Access（edge.ts）・番号・端末（fake-core.ts）は偽物で、
 // 手元の herdr-core にも、ほかのマシンにもつながない。
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import puppeteer, { type BrowserContext, type Page, type Viewport } from "puppeteer-core";
 import { Authenticator, FakeAccess } from "../../src/hub/testing/access.ts";
 import { startHub } from "../../src/hub/testing/local-hub.ts";
 import { Line, makeKey, startSshd } from "../../src/hub/testing/local-ssh.ts";
+import { makePng, noise } from "../dev-bridge/sample-files.ts";
 import { Edge, EVIL, HUB } from "./edge.ts";
 
 const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -241,6 +243,23 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     const days = (cookie.expires - Date.now() / 1000) / 86_400;
     assert.ok(days > 29.9 && days <= 30, String(days));
     assert.equal(await page.evaluate("document.cookie"), "");
+  });
+
+  await step("選んだ画像と 8 MB ちょうどのファイルが、Worker と sshd を通って元のまま届く。重い画像も縮めて送れる", async () => {
+    const files = { "shot.png": makePng(60, 40, noise), "big.bin": randomBytes(8 * 1024 * 1024), "heavy.png": makePng(2400, 900, noise) };
+    const paths = Object.entries(files).map(([name, bytes]) => {
+      writeFileSync(join(dir, name), bytes);
+      return join(dir, name);
+    });
+    const startedAt = performance.now();
+    const [chooser] = await Promise.all([page.waitForFileChooser(), button("ファイル").click()]);
+    await chooser.accept(paths);
+    const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    const screen = () => page.$$eval(".xterm-rows > div", (rows: any[]) => rows.map((row) => row.textContent.trimEnd()).join(""));
+    const all = await until("3 つとも貼り付く", screen, (text) => /image-\d{8}-\d{6}\.jpg/.test(text), 60_000);
+    assert.match(all, new RegExp(`/files/${digest(files["shot.png"])}/image-[0-9]{8}-[0-9]{6}\\.png *\\/files/${digest(files["big.bin"])}/big\\.bin`));
+    await shoot(`${name}-5-files`);
+    return `${Math.round(performance.now() - startedAt)} ms`;
   });
 
   await step("再読み込みしても登録は続き、同じ端末に戻る", async () => {

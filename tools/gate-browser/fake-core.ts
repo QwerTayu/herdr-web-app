@@ -1,4 +1,6 @@
 // `hc connect` の代わり。端末が 1 つだけあり、打った行を色を付けて返す。本物のシェルは動かさない。
+// 置かれたファイルは残さず、中身の要約を、置いた場所のパスに入れて返す。
+import { createHash, type Hash } from "node:crypto";
 import { encodeFrame, type Frame, FrameDecoder } from "../../src/protocol/index.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -18,6 +20,7 @@ const terminal = {
 };
 let nextChannel = 2;
 let line = "";
+const puts = new Map<unknown, { readonly name: string; readonly hash: Hash }>();
 
 const send = (frame: Frame) => void process.stdout.write(encodeFrame(frame));
 const show = (channel: number, text: string) => send({ channel, kind: "data", data: encode(text) });
@@ -33,6 +36,16 @@ function answer({ id, method, params }: { id: number; method: string; params: Re
       const channel = nextChannel++;
       reply({ result: { channel, terminal: { ...terminal, cols: params.cols, rows: params.rows }, automatic_input: true } });
       return show(channel, "fake> ");
+    }
+    case "terminal.put_begin":
+      puts.set(params.transfer, { name: String(params.name), hash: createHash("sha256") });
+      return reply({ result: {} });
+    case "terminal.put_chunk":
+      puts.get(params.transfer)?.hash.update(String(params.data), "base64");
+      return reply({ result: {} });
+    case "terminal.put_finish": {
+      const put = puts.get(params.transfer);
+      return reply({ result: { path: `/files/${put?.hash.digest("hex").slice(0, 16)}/${put?.name}` } });
     }
     default:
       return reply({ error: { code: -32601, message: method, data: { kind: "unknown_method", hint: "" } } });
@@ -59,7 +72,7 @@ process.stdin.on("data", (chunk: Buffer) => {
     const end = hello.indexOf("\n");
     if (end < 0) return;
     const { id } = JSON.parse(hello.subarray(0, end).toString());
-    const result = { generation: 1, version: "0", core: { id: "fake", name: "fake" }, framed: true, features: ["automatic_input"] };
+    const result = { generation: 1, version: "0", core: { id: "fake", name: "fake" }, framed: true, features: ["automatic_input", "put_chunks"] };
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
     rest = hello.subarray(end + 1);
     hello = null;

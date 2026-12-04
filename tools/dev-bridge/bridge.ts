@@ -37,14 +37,17 @@ export async function sourcePage(server: Server): Promise<Page> {
   return { serve: vite.middlewares, close: () => vite.close() };
 }
 
-/** `vite build` が `directory` に作った、公開するものと同じファイルを出す。 */
+/** `vite build` が `directory` に作った、公開するものと同じファイルを、公開するときと同じヘッダーを付けて出す。 */
 export async function builtPage(directory = "dist/web"): Promise<Page> {
+  const rules = await readFile(join(ROOT, directory, "_headers"), "utf8");
+  const headers = [...rules.matchAll(/^ +([\w-]+): (.+)$/gm)].map(([, name = "", value = ""]) => [name, value] as const);
   return {
     async serve(request, response) {
       // URL が `..` を消すので、directory の外は読めない。
       const path = pathOf(request) === "/" ? "/index.html" : pathOf(request);
       const file = await readFile(join(ROOT, directory, path)).catch(() => null);
       if (!file) return refuse(response, 404);
+      for (const [name, value] of headers) response.setHeader(name, value);
       response.setHeader("content-type", CONTENT_TYPES[extname(path)] ?? "application/octet-stream");
       response.end(file);
     },

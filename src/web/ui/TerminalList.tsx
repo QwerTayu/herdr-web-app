@@ -10,6 +10,8 @@ import { MACHINE_LABEL, MachineNotice } from "./messages.tsx";
 type ListProps = {
   readonly machines: readonly Machine[];
   readonly selected: Target | null;
+  /** 一覧の上に出す知らせ。 */
+  readonly notice: ComponentChildren;
   readonly onSelect: (target: Target) => void;
   /** 一覧の終わりに出すもの。 */
   readonly children?: ComponentChildren;
@@ -17,7 +19,7 @@ type ListProps = {
 
 const isBlocked = (terminal: Terminal) => statusOf(terminal)?.word === "blocked";
 
-export function TerminalList({ machines, selected, onSelect, children }: ListProps) {
+export function TerminalList({ machines, selected, notice, onSelect, children }: ListProps) {
   useWatch(...machines.map((machine) => machine.terminals));
   const blocked = machines.flatMap((machine) => listed(machine.terminals.get()).filter(isBlocked)).length;
   const [blockedOnly, setBlockedOnly] = useState(false);
@@ -35,6 +37,7 @@ export function TerminalList({ machines, selected, onSelect, children }: ListPro
           </button>
         )}
       </header>
+      {notice}
       <div class="scroll">
         {machines.map((machine) => (
           <MachineGroup

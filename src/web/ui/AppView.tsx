@@ -2,15 +2,15 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import type { App } from "../app.ts";
 import type { Machine } from "../machine.ts";
 import type { Pane, Target } from "../pane.ts";
+import { filesIn } from "../prepare.ts";
 import { useStore } from "../store.ts";
 import { nameOf, statusOf } from "../terminals.ts";
+import { FileButton, SendingNotice, sendFiles } from "./Files.tsx";
+import { focusesTerminal } from "./focus.ts";
 import { KeyBar } from "./KeyBar.tsx";
 import { endLabel, PaneNotice } from "./messages.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { TerminalList } from "./TerminalList.tsx";
-
-/** 指で使う端末では、開いただけでソフトキーボードが出ないように、端末を押すまでフォーカスしない。 */
-const focusesOnOpen = () => !matchMedia("(any-pointer: coarse)").matches;
 
 export function AppView({ app }: { app: App }) {
   const state = useStore(app.state);
@@ -57,14 +57,27 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
   const target = state.kind === "empty" ? null : state.target;
   const select = (target: Target) => {
     app.open(target);
-    if (focusesOnOpen()) pane.focus();
+    if (focusesTerminal()) pane.focus();
+  };
+  const main = useRef<HTMLElement>(null);
+  const onTerminal = ({ target }: DragEvent) => pane.target !== null && main.current?.contains(target as Node) === true;
+  // 端末の外に落とされたファイルも受ける。受けないと、ブラウザがこの画面を閉じて、そのファイルを開く。
+  const dragOver = (event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = onTerminal(event) ? "copy" : "none";
+  };
+  const drop = (event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    if (onTerminal(event)) sendFiles(pane, filesIn(event.dataTransfer), pane.target);
   };
   return (
-    <div class="workspace" data-view={target ? "terminal" : "list"}>
-      <TerminalList machines={machines} selected={target} onSelect={select}>
+    <div class="workspace" data-view={target ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
+      <TerminalList machines={machines} selected={target} notice={<SendingNotice files={pane.files} />} onSelect={select}>
         <Unregister app={app} />
       </TerminalList>
-      <main class="main" aria-label="端末">
+      <main class="main" aria-label="端末" ref={main}>
         {/* 選ぶ前から場所を取っておく。選んでから広さが変わると、端末の大きさが 2 度変わる。 */}
         <header class="bar">
           {target && (
@@ -74,10 +87,15 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
               onBack={() => app.backToList()}
             />
           )}
+          {target && <FileButton pane={pane} />}
         </header>
         <div class="stage">
           <ScreenArea pane={pane} />
-          {target ? <PaneNotice state={state} takeSize={() => pane.takeSize()} /> : <p class="choose">端末を選んでください</p>}
+          {!target && <p class="choose">端末を選んでください</p>}
+          <div class="notices">
+            <PaneNotice state={state} takeSize={() => pane.takeSize()} />
+            <SendingNotice files={pane.files} />
+          </div>
         </div>
         <KeyBar key={target && `${target.machine.name}/${target.address}`} pane={pane} />
       </main>

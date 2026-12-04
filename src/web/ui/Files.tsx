@@ -1,0 +1,108 @@
+import { useRef } from "preact/hooks";
+import type { Pane, Target } from "../pane.ts";
+import type { Picked } from "../prepare.ts";
+import type { Failure, FileSender } from "../sending.ts";
+import { useStore } from "../store.ts";
+import { focusesTerminal, keepFocus } from "./focus.ts";
+
+/** 開いている端末に、ファイルを送る。送ったあとは、続けて打てるようにする。 */
+export function sendFiles(pane: Pane, files: readonly Picked[], target: Target | null): void {
+  pane.files.send(files, target);
+  if (focusesTerminal()) pane.focus();
+}
+
+/** 選ぶ画面を開いている間に切れても、選んだものを受け取れるように、押せない間も置いたままにする。 */
+export function FileButton({ pane }: { pane: Pane }) {
+  const connected = useStore(pane.state).kind === "open";
+  const input = useRef<HTMLInputElement>(null);
+  /** 選び始めたときに開いていた端末。 */
+  const target = useRef<Target | null>(null);
+  return (
+    <span class="file" onMouseDown={keepFocus}>
+      <button
+        type="button"
+        disabled={!connected}
+        onClick={() => {
+          target.current = pane.target;
+          input.current?.click();
+        }}
+      >
+        ファイル
+      </button>
+      {/* iPhone と iPad は、ここを起点にメニューを出す。種類を絞らないので、写真・カメラ・ファイルのどれからも選べる。 */}
+      <input
+        ref={input}
+        type="file"
+        multiple
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={({ currentTarget }) => {
+          const files = [...(currentTarget.files ?? [])].map((file) => ({ file, isFolder: false }));
+          // 空にしないと、続けて同じファイルを選んだときに知らされない。
+          currentTarget.value = "";
+          sendFiles(pane, files, target.current);
+        }}
+      />
+    </span>
+  );
+}
+
+/** 送っているところと、送れなかったもの。 */
+export function SendingNotice({ files }: { files: FileSender }) {
+  const state = useStore(files.state);
+  return (
+    <div class="sending" role="status">
+      {state.kind === "waiting" && (
+        <p class="notice">
+          <span>つながったら、ファイルを送ります。</span>
+          <button type="button" onClick={() => files.cancel()}>
+            やめる
+          </button>
+        </p>
+      )}
+      {state.kind === "sending" && (
+        <p class="notice late">
+          <span>ファイルを送っています{state.total > 1 && `（${state.index}/${state.total}）`}</span>
+          <progress aria-hidden="true" value={state.progress ?? undefined} />
+          <button type="button" onClick={() => files.cancel()}>
+            やめる
+          </button>
+        </p>
+      )}
+      {state.kind === "failed" && (
+        <div class="notice">
+          <div>
+            {state.sent > 0 && <p>{state.sent} つは送りました。</p>}
+            {Object.entries(Object.groupBy(state.failures, explain)).map(([why, failures = []]) => (
+              <p key={why}>
+                {namesOf(failures)}: {why}
+              </p>
+            ))}
+          </div>
+          <button type="button" onClick={() => files.cancel()}>
+            閉じる
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const WHY: Record<Exclude<Failure["why"], "refused">, string> = {
+  folder: "フォルダは送れません。zip などの 1 つのファイルにまとめてください。",
+  empty: "空のファイルなので、送っていません。",
+  tooBig: "8 MB を超えるので、送っていません。",
+  unreadable: "読めなかったので、送っていません。",
+  left: "端末を離れたので、送っていません。",
+  disconnected: "接続が切れたので、送れませんでした。",
+  ended: "端末が終わっているので、送れませんでした。",
+};
+
+const explain = (failure: Failure): string =>
+  failure.why === "refused" ? `送れませんでした。${failure.message}` : WHY[failure.why];
+
+/** 同じわけのものが多いときは、初めの 2 つだけを名前で出す。 */
+function namesOf(failures: readonly Failure[]): string {
+  const names = failures.slice(0, 2).map(({ name }) => `「${name}」`);
+  return names.join("") + (failures.length > 2 ? `ほか ${failures.length - 2} つ` : "");
+}

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { NamedKey } from "../keys.ts";
 import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
+import { keepFocus } from "./focus.ts";
 
 const KEYS: readonly { readonly key: NamedKey; readonly face: string; readonly label: string }[] = [
   { key: "left", face: "←", label: "左" },
@@ -9,9 +10,6 @@ const KEYS: readonly { readonly key: NamedKey; readonly face: string; readonly l
   { key: "up", face: "↑", label: "上" },
   { key: "right", face: "→", label: "右" },
 ];
-
-/** ボタンを押しても端末からフォーカスを移さない。移ると、ソフトキーボードが閉じる。 */
-const keepFocus = (event: Event) => event.preventDefault();
 
 /** ソフトキーボードにないキーと、「貼り付け」。貼り付ける欄の文字が別の端末に残らないように、端末ごとに作り直す。 */
 export function KeyBar({ pane }: { pane: Pane }) {

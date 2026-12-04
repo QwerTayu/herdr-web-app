@@ -1,13 +1,15 @@
 // 公開するものと同じ画面を headless の Chrome で開き、偽の core につないで確かめる。本物の端末には触れない。
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer, { type Browser, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
-import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
+import { makePng, noise, PDF, UNREADABLE_HEIC, withExif } from "./sample-files.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 /** dist/web は、同時に動くほかのテストが読む。 */
@@ -16,13 +18,27 @@ const BUILT = "dist/page-test";
 const core = { silent: false, refuseHello: null, terminals: [terminal("t1"), terminal("t2")], files: new FakeFiles() };
 /** 画面と core の、今の接続。 */
 let line: FakeSocket;
+/** 画面から core への回線の速さ。 */
+let bytesPerSecond = Number.POSITIVE_INFINITY;
 const box: Connect = (receive, closed) => {
   const socket = new FakeSocket("ws://core/ws/box", core);
   socket.addEventListener("message", (event) => receive(new Uint8Array((event as MessageEvent).data)));
   socket.addEventListener("close", () => closed(1011));
   socket.open();
   line = socket;
-  return { write: (bytes) => socket.send(bytes), end() {} };
+  let arrivesAt = 0;
+  let ended = false;
+  return {
+    write(bytes) {
+      const now = performance.now();
+      arrivesAt = Math.max(arrivesAt, now) + (bytes.length / bytesPerSecond) * 1000;
+      if (arrivesAt <= now) socket.send(bytes);
+      else setTimeout(() => ended || socket.send(bytes), arrivesAt - now);
+    },
+    end() {
+      ended = true;
+    },
+  };
 };
 
 /** ほかのテストと同時に動くと、Chrome が答えるまでに間があく。 */
@@ -60,6 +76,10 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     page.setDefaultTimeout(10_000);
     problems = [];
     page.on("pageerror", (error) => problems.push(String(error)));
+    await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
+    await page.evaluateOnNewDocument(
+      'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI}`))',
+    );
     await page.setViewport(viewport);
     await page.setUserAgent({ platform });
     await page.goto(bridge.url);
@@ -353,6 +373,422 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await press("v", "Paste");
       await until(() => line.typed(channel) === "\x03\x16");
       expect(await clipboard.read()).toBe("pasted");
+    });
+  });
+
+  describe("ファイルを送る", () => {
+    const BUTTON = ".file button";
+    const NOTICE = ".notices .sending";
+    const SHOT = /^image-\d{8}-\d{6}\.png$/;
+    const PHOTO = /^image-\d{8}-\d{6}\.jpg$/;
+    const gray = () => [40, 40, 40] as const;
+    let folder: string;
+
+    beforeAll(() => {
+      folder = mkdtempSync(join(tmpdir(), "herdr-files-"));
+    });
+    afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+    beforeEach(() => {
+      core.files = new FakeFiles();
+      bytesPerSecond = Number.POSITIVE_INFINITY;
+    });
+
+    const save = (name: string, bytes: Uint8Array | string): string => {
+      const path = join(folder, name);
+      writeFileSync(path, bytes);
+      return path;
+    };
+
+    /** 「ファイル」を押して、選ぶ画面で選ぶ。 */
+    async function pick(...paths: string[]): Promise<void> {
+      const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator(BUTTON).click()]);
+      await chooser.accept(paths);
+    }
+
+    const landed = (count: number) => until(() => core.files.landed.length >= count && core.files.landed.slice());
+    const nameOfFirst = async () => (await landed(1))[0]?.name;
+    const notice = (text: string) =>
+      page.waitForFunction(`document.querySelector("${NOTICE}").innerText.includes(${JSON.stringify(text)})`);
+    const pathsOf = () => core.files.landed.map(({ path }) => `${path} `).join("");
+
+    /** 届いた画像を Chrome で開き、大きさと、左上・右上・左下・右下の色を見る。 */
+    async function look(bytes: Uint8Array | undefined) {
+      return page.evaluate(`(async () => {
+        const bytes = Uint8Array.from(atob("${Buffer.from(bytes ?? []).toString("base64")}"), (char) => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        const { width, height } = bitmap;
+        const context = new OffscreenCanvas(width, height).getContext("2d");
+        context.drawImage(bitmap, 0, 0);
+        const colors = [[2, 2], [width - 3, 2], [2, height - 3], [width - 3, height - 3]].map(([x, y]) => {
+          const [red, green, blue] = context.getImageData(x, y, 1, 1).data;
+          return red > 200 && green > 200 && blue > 200 ? "white" : red > 150 && blue < 100 ? "red" : blue > 150 && red < 100 ? "blue" : "other";
+        });
+        return { width, height, colors };
+      })()`) as Promise<{ width: number; height: number; colors: string[] }>;
+    }
+
+    test("画像と PDF を一緒に選ぶと、選んだ順に送り、場所を貼り付ける。PDF は元のまま届く", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      const png = makePng(60, 40, gray);
+      await pick(save("IMG 0001.PNG", png), save("報告書 final.pdf", PDF));
+      const [image, pdf] = await landed(2);
+      expect(image?.name).toMatch(SHOT);
+      expect(Buffer.from(image?.bytes ?? [])).toEqual(png);
+      expect(pdf).toMatchObject({ terminal: "t1", name: "final.pdf" });
+      expect(Buffer.from(pdf?.bytes ?? [])).toEqual(PDF);
+      await until(() => line.typed(channel) === pathsOf());
+      await page.waitForFunction(`document.querySelector("${NOTICE}").innerText === ""`);
+    });
+
+    test("日本語の名前の文字のファイルは、日本語を除いた名前で、元のまま届く", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      line.data(channel, "\x1b[?2004h");
+      const text = "一行目\r\n二行目\n";
+      await pick(save("実験メモ.txt", text));
+      const [file] = await landed(1);
+      expect(file?.name).toMatch(/^file-\d{8}-\d{6}\.txt$/);
+      expect(Buffer.from(file?.bytes ?? []).toString()).toBe(text);
+      await until(() => line.typed(channel) === `\x1b[200~${file?.path} \x1b[201~`);
+    });
+
+    test.each(["", "\x1b[?2004h"])("敵意のある名前でも、貼り付くのは 1 つのパスだけ（%j）", async (mode) => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      line.data(channel, `${mode}ready`);
+      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+      await pick(save("-a;$(touch pwned)`id`\x1b[201~\r\ntouch pwned\r '\".txt", "x"));
+      await landed(1);
+      const typed = await until(() => line.typed(channel));
+      expect(typed).toBe(mode ? "\x1b[200~/state/files/t1/a_touch_pwned_id_201_touch_pwned.txt \x1b[201~" : "/state/files/t1/a_touch_pwned_id_201_touch_pwned.txt ");
+    });
+
+    test("8 MB を超えるファイルと空のファイルは、送らずにわけを出す。残りは送る", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      const big = save("big.zip", Buffer.alloc(8 * 1024 * 1024 + 1, 1));
+      await pick(big, save("empty.txt", ""), save("ok.txt", "ok"));
+      await notice("1 つは送りました。");
+      await notice("「big.zip」: 8 MB を超えるので、送っていません。");
+      await notice("「empty.txt」: 空のファイルなので、送っていません。");
+      expect(core.files.received).toBe(2);
+      expect(line.typed(channel)).toBe("/state/files/t1/ok.txt ");
+      await page.locator(`${NOTICE} button`).click();
+      await page.waitForFunction(`document.querySelector("${NOTICE}").innerText === ""`);
+    });
+
+    describe("画像は", () => {
+      beforeEach(async () => {
+        await openPage(DEVICES.desktop);
+        await choose("t1");
+      });
+
+      test("小さい PNG なら、撮った場所などの記録だけを除いて、そのまま送る", async () => {
+        const records = { tEXt: "Comment\0SECRET-PLACE", eXIf: "II*\0SECRET-PLACE", iTXt: "XML:com.adobe.xmp\0\0\0\0\0SECRET-PLACE" };
+        await pick(save("screenshot.png", makePng(300, 200, noise, { records })));
+        expect(await nameOfFirst()).toMatch(SHOT);
+        expect(Buffer.from(core.files.landed[0]?.bytes ?? [])).toEqual(makePng(300, 200, noise));
+      });
+
+      test("重い PNG は、長い辺を 2000 にし、軽くなれば PNG のまま送る", async () => {
+        const stripes = (x: number) => (x < 1500 ? ([200, 0, 0] as const) : ([0, 0, 200] as const));
+        await pick(save("wide.png", makePng(3000, 600, stripes, { compressed: false })));
+        expect(await nameOfFirst()).toMatch(SHOT);
+        const colors = ["red", "blue", "red", "blue"];
+        expect(await look(core.files.landed[0]?.bytes)).toEqual({ width: 2000, height: 400, colors });
+      });
+
+      test("細かくて重い PNG は JPEG にし、透明なところは白にする。8 MB を超えない", async () => {
+        // 左上だけが透明。
+        await pick(save("noise.png", makePng(2600, 2600, (x, y) => (x < 100 && y < 100 ? [0, 0, 0, 0] : noise(x, y)))));
+        expect(await nameOfFirst()).toMatch(PHOTO);
+        const { width, height, colors } = await look(core.files.landed[0]?.bytes);
+        expect([width, height, colors[0]]).toEqual([2000, 2000, "white"]);
+        expect(core.files.landed[0]?.bytes.length).toBeLessThan(8 * 1024 * 1024);
+      });
+
+      test("重くても小さい絵は、大きくしない", async () => {
+        await pick(save("small.png", makePng(900, 500, gray, { compressed: false })));
+        expect(await nameOfFirst()).toMatch(SHOT);
+        expect(await look(core.files.landed[0]?.bytes)).toMatchObject({ width: 900, height: 500 });
+      });
+
+      test("写真（JPEG）は、小さくても描き直し、向きを直して、撮った場所などの記録を除く", async () => {
+        // 左が赤、右が青。向き 6 は、右に 90 度回して見る印なので、上が赤、下が青に見える。
+        const jpeg = await page.evaluate(`(async () => {
+          const canvas = new OffscreenCanvas(80, 40);
+          const context = canvas.getContext("2d");
+          context.fillStyle = "rgb(220, 0, 0)";
+          context.fillRect(0, 0, 40, 40);
+          context.fillStyle = "rgb(0, 0, 220)";
+          context.fillRect(40, 0, 40, 40);
+          const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 1 });
+          return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+        })()`) as string;
+        const photo = withExif(Buffer.from(jpeg, "base64"), 6, "SECRET-PLACE");
+        await pick(save("IMG_0001.JPG", photo));
+        expect(await nameOfFirst()).toMatch(PHOTO);
+        const bytes = core.files.landed[0]?.bytes;
+        expect(await look(bytes)).toEqual({ width: 40, height: 80, colors: ["red", "red", "blue", "blue"] });
+        const content = Buffer.from(bytes ?? []).toString("latin1");
+        expect(content).not.toMatch(/Exif|SECRET-PLACE/);
+        expect(photo.toString("latin1")).toMatch(/Exif.*SECRET-PLACE/s);
+      });
+
+      test("このブラウザで開けなければ、ほかのファイルと同じに、元の名前と中身で送る", async () => {
+        await pick(save("IMG_0001.HEIC", UNREADABLE_HEIC));
+        expect(await nameOfFirst()).toBe("IMG_0001.HEIC");
+        expect(Buffer.from(core.files.landed[0]?.bytes ?? [])).toEqual(UNREADABLE_HEIC);
+      });
+
+      test("名前ではなく中身で見分ける", async () => {
+        const png = makePng(60, 40, gray);
+        await pick(save("script.png", "#!/bin/sh\necho hi\n"), save("notes.txt", png));
+        const [script, image] = await landed(2);
+        expect(script?.name).toBe("script.png");
+        expect(Buffer.from(script?.bytes ?? []).toString()).toBe("#!/bin/sh\necho hi\n");
+        expect(image?.name).toMatch(SHOT);
+      });
+    });
+
+    describe("PC で貼り付けると", () => {
+      const PNG = makePng(60, 40, gray);
+
+      /** headless の Chrome のクリップボードは、動かしているマシンのものとは別。 */
+      async function copyAndPaste(...types: string[]): Promise<number> {
+        await openPage(DEVICES.desktop);
+        await page.browserContext().overridePermissions(new URL(bridge.url).origin, ["clipboard-read", "clipboard-sanitized-write"]);
+        const channel = await choose("t1");
+        await page.evaluate(`navigator.clipboard.write([new ClipboardItem(Object.fromEntries(${JSON.stringify(types)}.map((type) => [
+          type,
+          type === "image/png"
+            ? new Blob([Uint8Array.from(atob("${PNG.toString("base64")}"), (char) => char.charCodeAt(0))], { type })
+            : new Blob(["cells"], { type }),
+        ])))])`);
+        await page.keyboard.down("Meta");
+        await page.keyboard.press("v", { commands: ["Paste"] });
+        await page.keyboard.up("Meta");
+        return channel;
+      }
+
+      test("画像なら送る", async () => {
+        const channel = await copyAndPaste("image/png");
+        expect(await nameOfFirst()).toMatch(SHOT);
+        expect(await look(core.files.landed[0]?.bytes)).toMatchObject({ width: 60, height: 40 });
+        await until(() => line.typed(channel) === pathsOf());
+      });
+
+      test("文字もあれば、文字を貼り付ける", async () => {
+        const channel = await copyAndPaste("text/plain", "image/png");
+        await until(() => line.typed(channel) === "cells");
+        expect(core.files.received).toBe(0);
+      });
+
+      /** ほかのアプリでコピーしたファイルは、Chrome の中では用意できないので、届く知らせを作る。 */
+      const pasteFiles = (text: string, ...names: string[]) =>
+        page.evaluate(`(() => {
+          const clipboardData = new DataTransfer();
+          if (${JSON.stringify(text)}) clipboardData.setData("text/plain", ${JSON.stringify(text)});
+          for (const name of ${JSON.stringify(names)}) clipboardData.items.add(new File(["content"], name));
+          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+        })()`);
+
+      test.each([
+        { how: "コピーしたファイルだけ", text: "" },
+        { how: "Finder のように、名前が文字として付いたファイル", text: "a.pdf\rb.csv" },
+      ])("$how なら、すべて送る", async ({ text }) => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        await pasteFiles(text, "a.pdf", "b.csv");
+        await landed(2);
+        await until(() => line.typed(channel) === "/state/files/t1/a.pdf /state/files/t1/b.csv ");
+      });
+    });
+
+    describe("落とすと", () => {
+      async function dropAt(selector: string, ...files: string[]): Promise<void> {
+        const { x, y, width, height } = await rectOf(selector);
+        const cdp = await page.createCDPSession();
+        const at = { x: x + width / 2, y: y + height / 2, data: { items: [], files, dragOperationsMask: 1 } };
+        for (const type of ["dragEnter", "dragOver", "drop"] as const) await cdp.send("Input.dispatchDragEvent", { type, ...at });
+      }
+
+      test("端末の上なら送り、フォルダは断る。続けて打てる", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        const inner = join(folder, "my folder");
+        mkdirSync(inner, { recursive: true });
+        await page.evaluate("document.activeElement.blur()");
+        await dropAt(".xterm-screen", save("a b.pdf", PDF), inner);
+        await notice("「my folder」: フォルダは送れません。");
+        expect(line.typed(channel)).toBe("/state/files/t1/a_b.pdf ");
+        await page.keyboard.type("!");
+        await until(() => line.typed(channel) === "/state/files/t1/a_b.pdf !");
+      });
+
+      test("一覧の上では送らない。落としたファイルを、ブラウザが開くこともない", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        await dropAt(".list", save("a.txt", "a"));
+        await page.keyboard.type("!");
+        await until(() => line.typed(channel) === "!");
+        expect(page.url()).toBe(bridge.url);
+        expect(core.files.received).toBe(0);
+      });
+    });
+
+    describe("途中で", () => {
+      /** 大きめのファイルを送り始め、core はまだ答えていない。 */
+      async function startSending(viewport: Viewport): Promise<number> {
+        await openPage(viewport);
+        const channel = await choose("t1");
+        core.files.holding = true;
+        await pick(save("long.bin", Buffer.alloc(300_000, 1)));
+        await until(() => core.files.received > 0);
+        await notice("ファイルを送っています");
+        return channel;
+      }
+
+      test("別の端末に移ると、どこにも貼り付けず、送っていないと出る", async () => {
+        await startSending(DEVICES.ipad);
+        const channel = await choose("t2");
+        await notice("「long.bin」: 端末を離れたので、送っていません。");
+        core.files.release();
+        await until(() => core.files.unfinished === 0);
+        // 届いた順に並ぶので、次に押したものだけが届いていれば、パスは貼り付けていない。
+        await page.locator('.keys [aria-label="Ctrl+C"]').click();
+        expect(await until(() => line.typed(channel))).toBe("\x03");
+        expect(core.files.landed).toEqual([]);
+      });
+
+      test("狭い画面で一覧に戻っても、送っていないと出る", async () => {
+        await startSending(DEVICES.iphone);
+        await page.locator(".back").click();
+        await page.waitForFunction('document.querySelector(".list > .sending").innerText.includes("「long.bin」: 端末を離れたので、送っていません。")');
+        expect(await page.$eval(".list > .sending", (node) => node.getBoundingClientRect().height)).toBeGreaterThan(0);
+      });
+
+      test("切れると、送れなかったと出て、つながっても送り直さない", async () => {
+        await startSending(DEVICES.iphone);
+        const before = line;
+        bridge.dropAll();
+        await notice("「long.bin」: 接続が切れたので、送れませんでした。");
+        core.files.holding = false;
+        await until(() => line !== before && line.attaches.length > 0);
+        const channel = await accept("t1");
+        await page.locator('.keys [aria-label="Ctrl+C"]').click();
+        expect(await until(() => line.typed(channel))).toBe("\x03");
+        expect(line.calls.filter((method) => method.startsWith("terminal.put"))).toEqual([]);
+        await notice("「long.bin」: 接続が切れたので、送れませんでした。");
+      });
+
+      test("「やめる」を押すと、何も貼り付けない", async () => {
+        const channel = await startSending(DEVICES.iphone);
+        await page.locator(`${NOTICE} button`).click();
+        await page.waitForFunction(`document.querySelector("${NOTICE}").innerText === ""`);
+        core.files.release();
+        await until(() => core.files.unfinished === 0);
+        await page.locator('.keys [aria-label="Ctrl+C"]').click();
+        expect(await until(() => line.typed(channel))).toBe("\x03");
+        expect(core.files.landed).toEqual([]);
+      });
+
+      test("端末が終わると、送れなかったと出る", async () => {
+        const channel = await startSending(DEVICES.iphone);
+        line.end(channel, { reason: "exited", exitCode: 0, signal: null });
+        await notice("「long.bin」: 端末が終わっているので、送れませんでした。");
+        expect(await page.$eval(BUTTON, (button) => (button as unknown as { disabled: boolean }).disabled)).toBe(true);
+      });
+
+      test("1 Mbps の回線でも、打った文字は 1 秒待たずに届く", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        bytesPerSecond = 125_000;
+        await pick(save("slow.bin", Buffer.alloc(1024 * 1024, 1)));
+        // かたまりが大きくなりきってから測る。
+        await until(() => core.files.received > 100_000);
+        const waits: number[] = [];
+        for (const key of "abcde") {
+          const startedAt = performance.now();
+          await page.keyboard.type(key);
+          await vi.waitUntil(() => line.typed(channel).includes(key), { timeout: 10_000, interval: 5 });
+          waits.push(performance.now() - startedAt);
+        }
+        expect(core.files.landed).toEqual([]);
+        expect(Math.max(...waits)).toBeLessThan(1_000);
+      });
+    });
+
+    test("選ぶ画面を開いている間に切れても、つながり直したら、選んだものを同じ端末に送る", async () => {
+      await openPage(DEVICES.iphone);
+      await choose("t1");
+      const file = save("photo.bin", "x");
+      const before = line;
+      const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator(BUTTON).click()]);
+      bridge.dropAll();
+      await until(() => line !== before && line.attaches.length > 0);
+      await chooser.accept([file]);
+      await notice("つながったら、ファイルを送ります。");
+      const channel = await accept("t1");
+      await until(() => line.typed(channel) === "/state/files/t1/photo.bin ");
+    });
+
+    describe("「ファイル」のボタンは", () => {
+      test.each([
+        { where: "幅 375 の iPhone", viewport: { ...DEVICES.iphone, width: 375, height: 667 } },
+        { where: "iPad", viewport: DEVICES.ipad },
+        { where: "PC", viewport: DEVICES.desktop },
+      ])("$where で、名前の欄の右にあり、指で押せる大きさで、名前と状態を押し出さない", async ({ viewport }) => {
+        const name = "とても長い名前の端末でとても長い名前の端末で";
+        core.terminals = [terminal("t1", { name, status: { state: "blocked", msg: "" } }), terminal("t2")];
+        await openPage(viewport);
+        await choose("t1");
+        core.terminals = [terminal("t1"), terminal("t2")];
+        const button = await rectOf(BUTTON);
+        const title = await rectOf(".main .bar h2");
+        const status = await rectOf(".main .bar .status");
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.width).toBeGreaterThanOrEqual(44);
+        expect(title.width).toBeGreaterThan(120);
+        expect(title.x + title.width).toBeLessThanOrEqual(status.x);
+        expect(status.x + status.width).toBeLessThanOrEqual(button.x);
+        expect(button.x + button.width).toBeLessThanOrEqual(viewport.width);
+      });
+
+      test("切れている間は押せず、押してもソフトキーボードが閉じない。押せるときも閉じない", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await page.locator(".xterm-screen").click();
+        const { x, y, width, height } = await rectOf(BUTTON);
+        const tap = () => page.touchscreen.tap(x + width / 2, y + height / 2);
+        const chooser = page.waitForFileChooser();
+        await tap();
+        await (await chooser).cancel();
+        expect(await page.$(`${TERMINAL}:focus`)).not.toBeNull();
+
+        const before = line;
+        bridge.dropAll();
+        await until(() => line !== before && line.attaches.length > 0);
+        await page.waitForSelector(`${BUTTON}:disabled`);
+        await tap();
+        expect(await page.$(`${TERMINAL}:focus`)).not.toBeNull();
+      });
+
+      test("キーボードだけで選べ、選んだら続けて打てる", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        // xterm は Tab を端末に送るので、一覧の終わりから進む。
+        await page.focus(".unregister");
+        await page.keyboard.press("Tab");
+        expect(await page.$(`${BUTTON}:focus`)).not.toBeNull();
+        const [chooser] = await Promise.all([page.waitForFileChooser(), page.keyboard.press("Enter")]);
+        await chooser.accept([save("a.txt", "a")]);
+        await until(() => line.typed(channel) === "/state/files/t1/a.txt ");
+        await page.keyboard.type("!");
+        await until(() => line.typed(channel) === "/state/files/t1/a.txt !");
+      });
     });
   });
 });

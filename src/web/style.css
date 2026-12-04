@@ -226,6 +226,25 @@ h2 {
   color: var(--accent);
 }
 
+.file {
+  position: relative;
+  flex: none;
+  margin-right: -12px;
+}
+
+.file button {
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--accent);
+}
+
+.file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .filter {
   flex: none;
   min-height: 32px;
@@ -405,17 +424,34 @@ h2 {
 }
 
 /* 端末の大きさが変わらないように、画面に重ねて出す。 */
-.stage > .notice {
+.notices {
   position: absolute;
   inset: 0 0 auto;
   z-index: 10;
+}
+
+.notices > .notice,
+.sending > .notice {
   background: var(--raise);
   border-bottom: 1px solid var(--line);
   color: var(--fg);
 }
 
-.stage > .notice button {
+.notices > .notice button,
+.sending > .notice button {
   background: var(--panel);
+}
+
+.sending p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sending progress {
+  flex: 1;
+  min-width: 40px;
+  max-width: 240px;
+  accent-color: var(--accent);
 }
 
 /* すぐに終わることが多いので、続いたときだけ見せる。 */
@@ -464,6 +500,7 @@ h2 {
 }
 
 /* 押せないボタンは mousedown を出さない。下の帯で受けて keepFocus が働くようにし、ソフトキーボードを閉じない。 */
+.file button:disabled,
 .keys button:disabled,
 .paste-field button:disabled {
   opacity: 0.4;
@@ -521,6 +558,8 @@ h2 {
     background: var(--panel);
   }
 
+  /* 端末の側にも、同じ知らせが出る。 */
+  .list > .sending,
   .back {
     display: none;
   }
