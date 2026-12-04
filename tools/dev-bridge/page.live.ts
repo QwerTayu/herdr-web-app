@@ -6,15 +6,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
 import { builtPage, startBridge } from "./bridge.ts";
+import { CHROME, DEVICES } from "./chrome.ts";
 import { asleep, type Connect, coreIsRunning } from "./machines.ts";
 import { guarded, TestTerminal } from "./test-terminal.ts";
-
-const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const DEVICES: Readonly<Record<string, Viewport>> = {
-  iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
-  ipad: { width: 820, height: 1180, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
-  desktop: { width: 1280, height: 800 },
-};
 
 if (!coreIsRunning()) throw new Error("herdr-core が動いていない。動かしてから、もう一度試す。");
 
@@ -39,7 +33,7 @@ const local: Connect = (receive, closed) => {
     receive(bytes);
   }, closed);
 };
-const bridge = await startBridge(0, { local, asleep }, builtPage);
+const bridge = await startBridge(0, { local, asleep }, () => builtPage());
 const { origin } = new URL(bridge.url);
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
 const terminal = new TestTerminal(cwd);

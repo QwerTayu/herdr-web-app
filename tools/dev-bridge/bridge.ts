@@ -37,13 +37,13 @@ export async function sourcePage(server: Server): Promise<Page> {
   return { serve: vite.middlewares, close: () => vite.close() };
 }
 
-/** `vite build` が作った、公開するものと同じファイルを出す。 */
-export async function builtPage(): Promise<Page> {
+/** `vite build` が `directory` に作った、公開するものと同じファイルを出す。 */
+export async function builtPage(directory = "dist/web"): Promise<Page> {
   return {
     async serve(request, response) {
-      // URL が `..` を消すので、dist/web の外は読めない。
+      // URL が `..` を消すので、directory の外は読めない。
       const path = pathOf(request) === "/" ? "/index.html" : pathOf(request);
-      const file = await readFile(join(ROOT, "dist/web", path)).catch(() => null);
+      const file = await readFile(join(ROOT, directory, path)).catch(() => null);
       if (!file) return refuse(response, 404);
       response.setHeader("content-type", CONTENT_TYPES[extname(path)] ?? "application/octet-stream");
       response.end(file);

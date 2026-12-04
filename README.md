@@ -20,6 +20,8 @@ npm run dev                                  # 画面と Worker を手元で動�
 
 `npm run check` に `wrangler.jsonc` は要らない。`npm run build` は `wrangler.example.jsonc` で組み立てるだけで、公開しない。
 
+`npm test` は、公開するものと同じ画面を headless の Google Chrome でも開き、偽の core につないで操作する。Chrome がほかの場所にあれば、環境変数 `CHROME` に書く。見つからなければ、この確かめを飛ばす。
+
 `npm run test:live` は、手元で動いている herdr-core に `hc connect` でつなぎ、版と端末の数を出す。呼ぶのは読むだけの `hello` と `terminal.list` だけ。
 
 `npm run test:browser` は、公開するものと同じ画面を組み立て、headless の Google Chrome で開いて、iPhone・iPad・PC の大きさで操作する。`hc run` で使い捨ての端末を 1 つ始めて、最後に消す。ほかの端末につなぐ呼び出しは、core に届く前に止める。`npm run test:browser -- <フォルダ>` で画面の写しを残せるが、ほかの端末の題が写るので git に入れない。

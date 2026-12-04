@@ -33,10 +33,13 @@ export type Attach = {
   refuse(kind: string): void;
 };
 
+/** つながった先の core の様子。 */
+type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello">;
+
 export class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
   readonly machine: string;
-  readonly #hub: FakeHub;
+  readonly #hub: FakeCore;
   readyState = 0;
   closedByPage = false;
   binaryType = "blob";
@@ -51,7 +54,7 @@ export class FakeSocket extends EventTarget {
   #nextChannel = 2;
   #seq = 1;
 
-  constructor(url: URL | string, hub: FakeHub) {
+  constructor(url: URL | string, hub: FakeCore) {
     super();
     this.machine = new URL(url).pathname.replace("/ws/", "");
     this.#hub = hub;
