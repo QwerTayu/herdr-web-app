@@ -23,10 +23,78 @@ npm run dev                                  # 画面と Worker を手元で動�
 | フォルダ | 中身 | 使える API |
 |---|---|---|
 | `src/protocol` | framed mode の読み書き。画面とテストが使う | ES の標準と `TextEncoder`・`TextDecoder` だけ |
-| `src/hub` | Cloudflare の Worker | Workers |
+| `src/hub` | Cloudflare の Worker | Workers と、`nodejs_compat` で使える Node.js の API |
 | `src/web` | Preact の画面 | ブラウザ |
 
 フォルダごとに `tsconfig.json` があり、ほかの環境の API を使うと `npm run typecheck` で落ちる。
+
+## Hub
+
+`src/hub` の Worker は、ブラウザの WebSocket とマシンの `hc connect` の間で、バイト列を中身を見ずに中継する。マシンには Workers VPC で届き、SSH でログインする。本番の入口（`src/hub/index.ts`）は、門番ができるまで `/api` と `/ws` をすべて 403 で断る。
+
+### 設定する
+
+1. Hub がログインに使う鍵を作る。パスフレーズは付けない。
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C herdr-web-app -f <鍵のファイル>
+   ```
+
+2. 各マシンの `~/.ssh/authorized_keys` に、公開鍵を次の形で足す。`100.64.0.0/12` は、Workers VPC からの接続の送信元の範囲。`command=` のパスは、そのマシンの `hc` に合わせる。
+
+   ```text
+   from="100.64.0.0/12",restrict,command="/path/to/hc connect" ssh-ed25519 AAAA...
+   ```
+
+3. `wrangler.jsonc` の `MACHINES` に、つなぎ先を書く。名前は英字で始め、英数字と `-` と `_` を使う。画面には、書いた順に名前だけが出る。
+
+   | 項目 | 値 |
+   |---|---|
+   | `address` | Workers VPC から見た sshd の `ホスト:ポート` |
+   | `user` | SSH のユーザー名 |
+   | `hostKey` | マシンの `/etc/ssh/ssh_host_ed25519_key.pub` の中身。`ssh-ed25519` だけを使える |
+
+4. 秘密鍵を Worker の secret に入れる。
+
+   ```sh
+   npx wrangler secret put SSH_KEY < <鍵のファイル>
+   ```
+
+### 手元で動かす
+
+```sh
+npx wrangler login                          # Workers VPC に届くため。1 度だけでよい
+SSH_KEY="$(cat <鍵のファイル>)" npm run dev
+```
+
+`http://127.0.0.1:8787` を、同じ Mac のブラウザで開く。つながるのは `wrangler.jsonc` に書いた本物のマシン。
+
+`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。本番の設定からは読まない。
+
+### 経路
+
+| 経路 | 返すもの |
+|---|---|
+| `GET /api/machines` | `{"machines":["box"]}` |
+| `GET /ws/<名前>` | WebSocket。メッセージの中身は、両方向とも `hc connect` の標準入出力のバイト列 |
+
+門番が断ると 403、設定にない名前は 404、WebSocket でなければ 426、設定が間違っていれば場所を書いた 500 を返す。どれも、マシンにはつながない。
+
+WebSocket は、SSH の準備ができる前から送ってよい。閉じるときのコードは次のとおり。
+
+| コード | わけ |
+|---|---|
+| 1000 | `hc connect` が終了コード 0 で終わった |
+| 4001 | 相手が、設定のホスト鍵の持ち主だと示せなかった。ログインは試みていない |
+| 4002 | SSH のログインを断られた |
+| 4003 | マシンに届かなかった |
+| 1011 | そのほか。途中で切れた、`hc connect` が失敗した、送りきれないデータが 16 MiB を超えた |
+
+### 確かめる
+
+`npm test` は、`wrangler.example.jsonc` から組み立てた Worker を workerd で動かし、127.0.0.1 に立てた使い捨ての sshd につなぐ。`/usr/sbin/sshd` と `ssh-keygen` を使う。sshd は自分の権限で動き、`~/.ssh` と `/etc/ssh` には触らない。
+
+`npm run test:slow` は、時間切れと 30 秒ごとの合図も確かめる。3 分ほどかかる。
 
 ## ライセンス
 
