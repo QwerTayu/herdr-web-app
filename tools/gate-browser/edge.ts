@@ -1,5 +1,6 @@
 // Cloudflare の入口の代わり。https で待ち、Access にログインしていれば JWT を付けて、本番の Worker に渡す。
 import { execFileSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
@@ -25,6 +26,8 @@ export class Edge {
   signedInUntil = 0;
   /** POST を Worker に渡すが、答えをブラウザに返さずに切る。 */
   losesAnswers = false;
+  /** 証明書の鍵の SHA-256。Chrome の `--ignore-certificate-errors-spki-list` に渡すと、本物の証明書として扱われる。 */
+  readonly certificateKey: string;
   readonly #access: FakeAccess;
   readonly #hub: LocalHub;
   readonly #sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
@@ -37,6 +40,8 @@ export class Edge {
     const [key, cert] = [join(dir, "edge.key"), join(dir, "edge.crt")];
     const options = ["-newkey", "rsa:2048", "-nodes", "-subj", "/CN=example.com", "-days", "1", "-keyout", key, "-out", cert];
     execFileSync("openssl", ["req", "-x509", ...options], { stdio: "ignore" });
+    const { publicKey } = new X509Certificate(readFileSync(cert));
+    this.certificateKey = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64");
     this.#server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
       this.#serve(request, response).catch((error) => response.destroy(error));
     });

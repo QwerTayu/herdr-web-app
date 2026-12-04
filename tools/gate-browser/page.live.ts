@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import puppeteer, { type BrowserContext, type Page, type Viewport } from "puppeteer-core";
+import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
 import { Authenticator, FakeAccess } from "../../src/hub/testing/access.ts";
 import { startHub } from "../../src/hub/testing/local-hub.ts";
 import { Line, makeKey, startSshd } from "../../src/hub/testing/local-ssh.ts";
@@ -47,13 +47,16 @@ stops.push(() => hub.stop());
 const edge = new Edge(dir, access, hub);
 const port = await edge.listen();
 stops.push(() => edge.stop());
-const browser = await puppeteer.launch({
-  executablePath: CHROME,
-  headless: true,
-  acceptInsecureCerts: true,
-  args: [`--host-resolver-rules=MAP *.example.com 127.0.0.1:${port}, MAP ${access.teamDomain} 127.0.0.1:${port}`],
-});
-stops.push(() => browser.close());
+
+async function launch(): Promise<Browser> {
+  const hosts = `--host-resolver-rules=MAP *.example.com 127.0.0.1:${port}, MAP ${access.teamDomain} 127.0.0.1:${port}`;
+  // acceptInsecureCerts だと、Chrome は安全な接続とみなさず、アプリとして入れさせない。
+  const certificate = `--ignore-certificate-errors-spki-list=${edge.certificateKey}`;
+  const launched = await puppeteer.launch({ executablePath: CHROME, headless: true, args: [hosts, certificate] });
+  stops.push(() => launched.close());
+  return launched;
+}
+const browser = await launch();
 
 /** Content-Security-Policy が止めたものと、捕まえていない例外。 */
 const problems: string[] = [];
@@ -489,8 +492,57 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
   await context.close();
 }
 
+const serviceWorkers = () => page.evaluate("navigator.serviceWorker.getRegistrations().then((all) => all.length)");
+
+/** タブで開いた画面から、アプリとして入れられること。`PWA.install` は、この Mac の ~/Applications にアプリを作るので、入れはしない。 */
+async function testInstallable(): Promise<void> {
+  console.log("\n# アプリとして入れる");
+  edge.signedIn = false;
+  await forgetCodes();
+  // createBrowserContext() はシークレットウインドウと同じ扱いで、入れられない。
+  page = await open(browser.defaultBrowserContext(), DEVICES.desktop);
+  await page.goto(HUB);
+  await signIn();
+  await shown("このブラウザを登録する");
+  const cdp = await page.createCDPSession();
+
+  await step("Access の内側のマニフェストとアイコンを Chrome が読み、アプリとして入れられると答える", async () => {
+    const { data, errors, manifest } = await cdp.send("Page.getAppManifest");
+    assert.deepEqual(errors, []);
+    const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
+    assert.deepEqual(installabilityErrors, []);
+    const icons = await page.evaluate(`Promise.all(${JSON.stringify(manifest.icons?.map(({ url }) => url))}.map(async (url) => {
+      const answer = await fetch(url);
+      const { width, height } = await createImageBitmap(await answer.blob());
+      return answer.headers.get("content-type") + " " + width + "x" + height;
+    }))`);
+    assert.deepEqual(icons, ["image/png 192x192", "image/png 512x512", "image/png 512x512"]);
+    const background = await page.evaluate("getComputedStyle(document.body).backgroundColor").then(String);
+    const hex = (background.match(/\d+/g) ?? []).map((value) => Number(value).toString(16).padStart(2, "0")).join("");
+    assert.equal(JSON.parse(data ?? "").background_color, `#${hex}`);
+    return `${manifest.name}、地の色 #${hex}`;
+  });
+
+  await step("ログインが切れてから Chrome がマニフェストを読み直しても、読めないだけで、画面は使える", async () => {
+    edge.signedIn = false;
+    await page.evaluate('document.querySelector("link[rel=manifest]").href = "/manifest.webmanifest?again"');
+    assert.equal((await cdp.send("Page.getAppManifest")).data, "");
+    await until("ログインの画面に転送されて止まる", () => problems.splice(0), (found) => found.some((what) => what.startsWith("CSP: manifest-src")));
+    edge.signedIn = true;
+    assert.equal(await register(phone.code()), 204);
+    await shown("接続中");
+    problems.length = 0;
+  });
+
+  await step("service worker がない", async () => {
+    assert.equal(await serviceWorkers(), 0);
+  });
+  await page.close();
+}
+
 try {
   for (const [name, viewport] of Object.entries(DEVICES)) await testDevice(name, viewport);
+  await testInstallable();
 } catch (error) {
   console.error(error);
   console.error(`止められたもの: ${JSON.stringify(problems)}`);
