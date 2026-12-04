@@ -3,9 +3,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 /** 番号が変わる間隔。1970 年から何回変わったかを、番号の「回」と呼ぶ。 */
 const STEP_MS = 30_000;
 
-/** これだけ続けて間違えたら止める。止めたあとは、正しい番号が入るまで、1 回間違えるごとにまた止める。 */
+/** これだけ続けて間違えたら止める。止めたあとは、正しい番号が入るまで、1 回間違えるごとに倍の時間、また止める。 */
 const MAX_FAILURES = 5;
-const LOCK_MS = 15 * 60_000;
+const MIN_LOCK_MS = 15 * 60_000;
+const MAX_LOCK_MS = 24 * 60 * 60_000;
 
 /** どの番号が使われ、どれだけ間違えたか。すべてのブラウザで 1 つだけ持つ。 */
 export interface CodeState {
@@ -35,7 +36,7 @@ export function tryCode(
   }
   const failures = state.failures + 1;
   if (failures < MAX_FAILURES) return { result: { kind: "wrongCode" }, next: { ...state, failures } };
-  const lockedUntil = now + LOCK_MS;
+  const lockedUntil = now + Math.min(MAX_LOCK_MS, MIN_LOCK_MS * 2 ** (failures - MAX_FAILURES));
   return { result: { kind: "locked", until: lockedUntil }, next: { ...state, failures, lockedUntil } };
 }
 

@@ -49,10 +49,12 @@ function problemOf(attempt: Attempt): string | null {
   }
 }
 
-/** その時刻を過ぎて最初の、ちょうどの分。 */
-function clockAfter(time: number): string {
+/** その時刻を過ぎて最初の、ちょうどの分。今日でなければ、日付も付ける。 */
+export function clockAfter(time: number): string {
   const minute = new Date(Math.ceil(time / 60_000) * 60_000);
-  return minute.toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" });
+  const isToday = minute.toDateString() === new Date().toDateString();
+  const day = isToday ? {} : ({ month: "long", day: "numeric" } as const);
+  return minute.toLocaleString("ja-JP", { ...day, hour: "numeric", minute: "2-digit" });
 }
 
 type Step = "closed" | "asking" | "sending" | "signInNeeded" | "failed";

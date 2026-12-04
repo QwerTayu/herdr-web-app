@@ -419,7 +419,7 @@ describe("登録", () => {
     expect(results.filter(({ set }) => set !== null)).toHaveLength(1);
   });
 
-  test("5 回間違えたら、正しい番号も 15 分断る。Gate が動き直しても続き、15 分たてば登録できる", async () => {
+  test("5 回間違えたら、正しい番号も 15 分断り、次からは倍になる。Gate が動き直しても続き、過ぎれば登録できる", async () => {
     for (let i = 0; i < 4; i++) expect(await register(phone.wrongCode())).toMatchObject({ body: { reason: "wrongCode" } });
     const fifth = await register(phone.wrongCode());
     expect(fifth).toMatchObject({ status: 429, body: { reason: "locked", retryAfterSeconds: 900 } });
@@ -432,6 +432,8 @@ describe("登録", () => {
     expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
 
     await sql("UPDATE codes SET locked_until = locked_until - ?", FIFTEEN_MINUTES);
+    expect(await register(phone.wrongCode())).toMatchObject({ status: 429, body: { retryAfterSeconds: 1800 } });
+    await sql("UPDATE codes SET locked_until = locked_until - ?", 2 * FIFTEEN_MINUTES);
     expect(await register(phone.code())).toMatchObject({ status: 204 });
   });
 
