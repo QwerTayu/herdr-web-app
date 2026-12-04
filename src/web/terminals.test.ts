@@ -48,6 +48,8 @@ test.each([
   ["題の頭で動く、作業中の合図は落とす", { title: "✳ README を直す" }, "README を直す"],
   ["題の頭で動く、点字の合図も落とす", { title: "⠂ README を直す" }, "README を直す"],
   ["記号で始まるだけの題は、そのまま", { title: "$ make" }, "$ make"],
+  ["見えない文字だけの題は、ないのと同じ", { title: "\u200b\u2060 \u202e\x07\u200d" }, "~ (bash)"],
+  ["題の中の見えない文字は落とし、絵文字をつなぐものは残す", { title: "\u200b👩\u200d💻\u202e app" }, "👩\u200d💻 app"],
   ["題がなければ、今いるフォルダと、動いているプログラム", { foreground: { name: "vim", cwd: "/home/user/app" } }, "app (vim)"],
   ["前で動いているものがわからなければ、始めたときのもの", { argv: ["/bin/bash", "-l"], cwd: "/home/user" }, "~ (bash)"],
   ["ルートにいる", { cwd: "/" }, "/ (bash)"],

@@ -45,8 +45,12 @@ export function listed(terminals: readonly Terminal[]): Terminal[] {
 
 /** 付けた名前か、プログラムが出した題。どちらもなければ、フォルダとプログラムの名前。 */
 export function nameOf(terminal: Terminal): string {
+  // 見えない文字を落とす。絵文字をつなぐ U+200D は、文字の間にあれば残す。
   // 題の頭の絵記号と点字は、作業中の合図に動き続けることがある。状態は別に出すので落とす。
-  const title = terminal.title.replace(/^[\u2700-\u28ff]\s+/, "").trim();
+  const title = terminal.title
+    .replace(/(?!\u200d)[\p{Cf}\p{Cc}]/gu, "")
+    .replace(/^[\u2700-\u28ff]\s+/, "")
+    .replace(/^[\s\u200d]+|[\s\u200d]+$/g, "");
   const program = terminal.foreground?.name || terminal.argv[0]?.split("/").at(-1) || terminal.address;
   return terminal.name || title || `${pathOf(terminal).split("/").at(-1) || "/"} (${program})`;
 }
