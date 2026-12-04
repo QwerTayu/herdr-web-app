@@ -13,7 +13,7 @@ const KEYS: readonly { readonly key: NamedKey; readonly face: string; readonly l
 
 /** ソフトキーボードにないキーと、「貼り付け」。貼り付ける欄の文字が別の端末に残らないように、端末ごとに作り直す。 */
 export function KeyBar({ pane }: { pane: Pane }) {
-  const ctrl = useStore(pane.ctrl);
+  const { ctrl } = useStore(pane.keys.modifiers);
   const connected = useStore(pane.state).kind === "open";
   /** 貼り付ける欄に初めに入れておく文字。欄を出していなければ null。 */
   const [draft, setDraft] = useState<string | null>(null);
@@ -35,20 +35,20 @@ export function KeyBar({ pane }: { pane: Pane }) {
   const common = { type: "button", tabIndex: -1, disabled: !connected } as const;
   return (
     <div class="keys" role="toolbar" aria-label="特別なキー" onMouseDown={keepFocus}>
-      <button {...common} onClick={() => pane.press("esc")}>
+      <button {...common} onClick={() => pane.keys.press("esc")}>
         Esc
       </button>
-      <button {...common} onClick={() => pane.press("tab")}>
+      <button {...common} onClick={() => pane.keys.press("tab")}>
         Tab
       </button>
-      <button {...common} aria-pressed={ctrl} onClick={() => pane.toggleCtrl()}>
+      <button {...common} aria-pressed={ctrl} onClick={() => pane.keys.toggle("ctrl")}>
         Ctrl
       </button>
-      <button {...common} aria-label="Ctrl+C" onClick={() => pane.pressControl("c")}>
+      <button {...common} aria-label="Ctrl+C" onClick={() => pane.keys.pressControl("c")}>
         ^C
       </button>
       {KEYS.map(({ key, face, label }) => (
-        <button {...common} key={key} aria-label={label} onClick={() => pane.press(key)}>
+        <button {...common} key={key} aria-label={label} onClick={() => pane.keys.press(key)}>
           {face}
         </button>
       ))}

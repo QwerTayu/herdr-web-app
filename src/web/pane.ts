@@ -6,7 +6,8 @@ import {
   HcError,
   type TerminalEvent,
 } from "../protocol/index.ts";
-import { controlCharacter, encodeKey, encodePaste, type NamedKey } from "./keys.ts";
+import { BarKeys } from "./bar-keys.ts";
+import { encodePaste } from "./keys.ts";
 import { type Machine, retryDelay } from "./machine.ts";
 import { DISPLAY, HISTORY_LINES, Screen, type ScreenInput, type Size } from "./screen.ts";
 import { FileSender } from "./sending.ts";
@@ -69,10 +70,10 @@ const sameSize = (a: Size, b: Size) => a.cols === b.cols && a.rows === b.rows;
 /** 端末を 1 つ写して、打つところ。つなぐのは人が選んだ端末だけで、切れたら同じ端末につなぎ直す。 */
 export class Pane {
   readonly #state = new Store<PaneState>({ kind: "empty" });
-  readonly #ctrl = new Store(false);
   readonly #screen: Screen;
   /** 開いている端末に、ファイルを送る。 */
   readonly files = new FileSender(this);
+  readonly keys: BarKeys;
   #choice: Choice | null = null;
   #fit: Size | null = null;
   #focused = false;
@@ -80,13 +81,14 @@ export class Pane {
 
   constructor(createScreen = (input: ScreenInput) => new Screen(input)) {
     this.#screen = createScreen({
-      typed: (text) => this.type(text),
+      typed: (text) => this.keys.type(text),
       typedBytes: (bytes) => this.#act((stream) => stream.write(bytes)),
       pasted: (text) => this.paste(text),
       pastedFiles: (files) => this.files.send(files, this.target),
       focused: (focused) => this.#setFocused(focused),
       fitted: (size) => this.#setFit(size),
     });
+    this.keys = new BarKeys(this.#screen, (text) => this.#write(text));
   }
 
   get state(): Readable<PaneState> {
@@ -101,11 +103,6 @@ export class Pane {
   /** 今選んでいる端末。別の端末を選ぶか、同じ端末を選び直すまで、同じオブジェクト。 */
   get target(): Target | null {
     return this.#choice?.target ?? null;
-  }
-
-  /** 次に打つ 1 文字か、次に押す矢印に、Ctrl が付く。 */
-  get ctrl(): Readable<boolean> {
-    return this.#ctrl;
   }
 
   /** `container` に画面を置く。返した関数を呼ぶと外れる。つなぐのは、置いて大きさが決まってから。 */
@@ -161,27 +158,6 @@ export class Pane {
     this.#screen.dispose();
   }
 
-  /** 文字を打つ。ソフトキーボードで打ったものと同じに扱うので、別に置いた入力欄からも使える。 */
-  type(text: string): void {
-    this.#write(this.#ctrl.get() ? this.#withCtrl(text) : text);
-  }
-
-  press(key: NamedKey): void {
-    const ctrl = this.#ctrl.get();
-    this.#ctrl.set(false);
-    this.#write(encodeKey(key, ctrl, this.#screen.modes.applicationCursor));
-  }
-
-  /** Ctrl と 1 文字を 1 度に押す。`c` なら Ctrl+C。 */
-  pressControl(character: string): void {
-    this.#ctrl.set(true);
-    this.type(character);
-  }
-
-  toggleCtrl(): void {
-    this.#ctrl.set(!this.#ctrl.get());
-  }
-
   /** つながっていなければ、送らずに false を返す。つながってからも送らない。`before` は、貼り付ける前に打つ文字。 */
   paste(text: string, before = ""): boolean {
     return text === "" || this.#write(before + encodePaste(text, this.#screen.modes.bracketedPaste));
@@ -193,13 +169,6 @@ export class Pane {
     if (!link || !this.#fit) return;
     link.told = this.#fit;
     link.stream.resize(link.told.cols, link.told.rows);
-  }
-
-  #withCtrl(text: string): string {
-    // マウスの報告や矢印。Ctrl は次の文字のために残す。
-    if (text.startsWith("\x1b")) return text;
-    this.#ctrl.set(false);
-    return controlCharacter(text) ?? text;
   }
 
   #write(text: string): boolean {
@@ -354,7 +323,7 @@ export class Pane {
   #leave(): void {
     const choice = this.#choice;
     this.#choice = null;
-    this.#ctrl.set(false);
+    this.keys.reset();
     choice?.stopWatching();
     clearTimeout(choice?.retry);
     choice?.link?.stream.close();

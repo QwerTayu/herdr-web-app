@@ -125,6 +125,18 @@ export class Screen {
     this.#xterm.scrollToBottom();
   }
 
+  /** 画面 1 枚分ずつ遡るか、戻る。ここでは動かさず、プログラムに任せるものなら false。 */
+  scrollHistory(pages: number): boolean {
+    if (this.#scrollsItself) return false;
+    this.#xterm.scrollPages(pages);
+    return true;
+  }
+
+  /** 全画面のプログラムと、マウスを使うプログラムは、自分の中身を自分で動かす。 */
+  get #scrollsItself(): boolean {
+    return this.#xterm.buffer.active.type === "alternate" || this.#xterm.modes.mouseTrackingMode !== "none";
+  }
+
   /** `container` の中に画面を置き、その大きさに入る文字数を伝え続ける。返した関数を呼ぶと止まる。 */
   mount(container: HTMLElement): () => void {
     if (this.#xterm.element) container.append(this.#xterm.element);
@@ -230,7 +242,7 @@ export class Screen {
         unscrolled -= lines;
         if (lines === 0) return;
 
-        if (this.#xterm.buffer.active.type === "normal" && this.#xterm.modes.mouseTrackingMode === "none") {
+        if (!this.#scrollsItself) {
           this.#xterm.scrollLines(lines);
           return;
         }

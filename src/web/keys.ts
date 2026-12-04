@@ -1,18 +1,50 @@
-/** 帯のボタンのうち、文字ではないもの。 */
-export type NamedKey = "esc" | "tab" | "up" | "down" | "right" | "left";
+export type Arrow = "up" | "down" | "right" | "left";
 
-const ARROW = { up: "A", down: "B", right: "C", left: "D" } as const;
+/** 帯のボタンのうち、文字ではないもの。`backtab` は Shift+Tab。 */
+export type NamedKey = Arrow | "esc" | "tab" | "backtab" | "enter" | "pageUp" | "pageDown";
+
+/** キーに付けて押しているもの。 */
+export type Modifiers = { readonly ctrl: boolean; readonly alt: boolean };
+
+const ARROWS: Readonly<Record<Arrow, string>> = { up: "A", down: "B", right: "C", left: "D" };
 
 /** `applicationCursor` は、プログラムが矢印の別の形（DECCKM）を頼んでいるとき。 */
-export function encodeKey(key: NamedKey, ctrl: boolean, applicationCursor: boolean): string {
-  if (key === "esc") return "\x1b";
-  if (key === "tab") return "\t";
-  if (ctrl) return `\x1b[1;5${ARROW[key]}`;
-  return `\x1b${applicationCursor ? "O" : "["}${ARROW[key]}`;
+export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCursor: boolean): string {
+  /** xterm の形で、矢印と PageUp・PageDown に付いた Alt と Ctrl を表す数。 */
+  const held = 1 + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+  switch (key) {
+    case "esc":
+      return withAlt("\x1b", alt);
+    case "tab":
+      return withAlt("\t", alt);
+    case "enter":
+      return withAlt("\r", alt);
+    case "backtab":
+      // Alt の付いた形は決まっていない。前に ESC を足すと、Esc を押したと読んで、仕事を止めるプログラムがある。
+      return "\x1b[Z";
+    case "pageUp":
+      return held > 1 ? `\x1b[5;${held}~` : "\x1b[5~";
+    case "pageDown":
+      return held > 1 ? `\x1b[6;${held}~` : "\x1b[6~";
+    default:
+      if (held > 1) return `\x1b[1;${held}${ARROWS[key]}`;
+      return `\x1b${applicationCursor ? "O" : "["}${ARROWS[key]}`;
+  }
 }
 
+/**
+ * 打った文字に、Ctrl と Alt を付ける。合わせられない Ctrl は付けない。
+ * 日本語と、予測変換で 1 度に入った語は、そのまま送る。ESC を前に足すと、Esc を押したと読まれるため。
+ */
+export function encodeText(text: string, { ctrl, alt }: Modifiers): string {
+  if (!/^[\0-\x7f]$/.test(text)) return text;
+  return withAlt(ctrl ? (controlCharacter(text) ?? text) : text, alt);
+}
+
+const withAlt = (key: string, alt: boolean) => (alt ? `\x1b${key}` : key);
+
 /** Ctrl と 1 文字を合わせた制御文字。合わせられる文字でなければ null。 */
-export function controlCharacter(character: string): string | null {
+function controlCharacter(character: string): string | null {
   if (character === " ") return "\0";
   if (character === "?") return "\x7f";
   // 多くの端末が、Ctrl+_ と同じものを送る。エディターの「元に戻す」や「コメントにする」に使われる。

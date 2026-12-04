@@ -519,74 +519,216 @@ describe("打つ", () => {
     expect(await typedAfter("", () => browser.typed("日本語"))).toBe("日本語");
   });
 
-  test.each([
-    ["esc", "\x1b", "\x1b"],
-    ["tab", "\t", "\t"],
-    ["up", "\x1b[A", "\x1bOA"],
-    ["down", "\x1b[B", "\x1bOB"],
-    ["right", "\x1b[C", "\x1bOC"],
-    ["left", "\x1b[D", "\x1bOD"],
-  ] as const)("帯の %s。矢印は、プログラムが頼んだ形で送る", async (key, normal, application) => {
-    expect(await typedAfter("", () => pane.press(key))).toBe(normal);
-    pane.close();
-    expect(await typedAfter(APPLICATION_CURSOR, () => pane.press(key))).toBe(application);
-  });
+  const NONE = { ctrl: false, alt: false };
+  const CTRL = { ctrl: true, alt: false };
+  const ALT = { ctrl: false, alt: true };
+  const BOTH = { ctrl: true, alt: true };
 
-  test("Ctrl は、次に打った 1 文字にだけ付く", async () => {
-    const typed = await typedAfter("", () => {
-      pane.toggleCtrl();
-      expect(pane.ctrl.get()).toBe(true);
-      browser.typed("r");
-      expect(pane.ctrl.get()).toBe(false);
-      browser.typed("r");
+  /** 帯の Ctrl と Alt を押しておく。 */
+  const arm = ({ ctrl, alt }: typeof NONE) => {
+    if (ctrl) pane.keys.toggle("ctrl");
+    if (alt) pane.keys.toggle("alt");
+  };
+
+  // 全画面のプログラムには、PageUp と PageDown も届く。
+  describe.each([
+    ["ふつうの矢印を頼んだプログラム", "\x1b[?1049h", "\x1b["],
+    ["別の形の矢印を頼んだプログラム", `\x1b[?1049h${APPLICATION_CURSOR}`, "\x1bO"],
+  ])("帯のキーを、%sに送る", (_, mode, plainArrow) => {
+    test.each([
+      { key: "esc", plain: "\x1b", ctrl: "\x1b", alt: "\x1b\x1b", both: "\x1b\x1b" },
+      { key: "tab", plain: "\t", ctrl: "\t", alt: "\x1b\t", both: "\x1b\t" },
+      { key: "backtab", plain: "\x1b[Z", ctrl: "\x1b[Z", alt: "\x1b[Z", both: "\x1b[Z" },
+      { key: "enter", plain: "\r", ctrl: "\r", alt: "\x1b\r", both: "\x1b\r" },
+      { key: "up", plain: `${plainArrow}A`, ctrl: "\x1b[1;5A", alt: "\x1b[1;3A", both: "\x1b[1;7A" },
+      { key: "down", plain: `${plainArrow}B`, ctrl: "\x1b[1;5B", alt: "\x1b[1;3B", both: "\x1b[1;7B" },
+      { key: "right", plain: `${plainArrow}C`, ctrl: "\x1b[1;5C", alt: "\x1b[1;3C", both: "\x1b[1;7C" },
+      { key: "left", plain: `${plainArrow}D`, ctrl: "\x1b[1;5D", alt: "\x1b[1;3D", both: "\x1b[1;7D" },
+      { key: "pageUp", plain: "\x1b[5~", ctrl: "\x1b[5;5~", alt: "\x1b[5;3~", both: "\x1b[5;7~" },
+      { key: "pageDown", plain: "\x1b[6~", ctrl: "\x1b[6;5~", alt: "\x1b[6;3~", both: "\x1b[6;7~" },
+    ] as const)("$key", async ({ key, plain, ctrl, alt, both }) => {
+      const { socket, channel } = await openT1();
+      socket.data(channel, mode);
+      await settle();
+      for (const modifiers of [NONE, CTRL, ALT, BOTH]) {
+        arm(modifiers);
+        pane.keys.press(key);
+      }
+      // 付くのは 1 度だけ。
+      pane.keys.press(key);
+      expect(socket.typed(channel)).toBe([plain, ctrl, alt, both, plain].join(""));
     });
-    expect(typed).toBe("\x12r");
   });
 
   test.each([
-    ["大文字", "C", "\x03"],
-    ["[ は Esc", "[", "\x1b"],
-    ["空白は NUL", " ", "\0"],
-    ["/ は Ctrl+_ と同じ", "/", "\x1f"],
-    ["- も Ctrl+_ と同じ", "-", "\x1f"],
-    ["Ctrl と合わせられない文字は、そのまま", "あ", "あ"],
-    ["Enter は、そのまま", "\r", "\r"],
-  ])("Ctrl のあとの%s", async (_, text, expected) => {
+    ["Ctrl は、次に打った 1 文字にだけ付く", CTRL, "r", "\x12"],
+    ["Alt は、次に打った 1 文字にだけ付く", ALT, "r", "\x1br"],
+    ["Ctrl と Alt は、合わせて付く", BOTH, "r", "\x1b\x12"],
+    ["Ctrl と大文字", CTRL, "C", "\x03"],
+    ["Ctrl と [ は Esc", CTRL, "[", "\x1b"],
+    ["Ctrl と空白は NUL", CTRL, " ", "\0"],
+    ["Ctrl と / は Ctrl+_ と同じ", CTRL, "/", "\x1f"],
+    ["Ctrl と - も Ctrl+_ と同じ", CTRL, "-", "\x1f"],
+    ["Ctrl と合わせられない文字は、そのまま", CTRL, "1", "1"],
+    ["Ctrl と合わせられない文字にも、Alt は付く", BOTH, "1", "\x1b1"],
+    ["Ctrl と Enter は、Enter だけ", CTRL, "\r", "\r"],
+    ["Alt と Enter", ALT, "\r", "\x1b\r"],
+    ["Alt と Backspace", ALT, "\x7f", "\x1b\x7f"],
+    ["日本語には、Ctrl を付けない", CTRL, "あ", "あ"],
+    ["日本語には、Alt を付けない", ALT, "日本語", "日本語"],
+    ["予測変換で 1 度に入った語には、Alt を付けない", ALT, "word ", "word "],
+  ])("%s", async (_, modifiers, text, expected) => {
     const typed = await typedAfter("", () => {
-      pane.toggleCtrl();
+      arm(modifiers);
       browser.typed(text);
+      expect(pane.keys.modifiers.get()).toEqual(NONE);
       browser.typed("c");
     });
     expect(typed).toBe(`${expected}c`);
   });
 
-  test("Ctrl は、次に押した矢印にも付く。もう 1 度押すと外れる", async () => {
-    const typed = await typedAfter(APPLICATION_CURSOR, () => {
-      pane.toggleCtrl();
-      pane.press("left");
-      pane.press("left");
-      pane.toggleCtrl();
-      pane.toggleCtrl();
+  test("もう 1 度押すと、付かなくなる", async () => {
+    const typed = await typedAfter("", () => {
+      arm(BOTH);
+      pane.keys.toggle("ctrl");
+      expect(pane.keys.modifiers.get()).toEqual(ALT);
+      pane.keys.toggle("alt");
       browser.typed("c");
     });
-    expect(typed).toBe("\x1b[1;5D\x1bODc");
+    expect(typed).toBe("c");
   });
 
-  test("Ctrl のあとに端末を触っても（マウスの報告）、Ctrl は次の文字に付く", async () => {
+  test("Ctrl と Alt のあとに端末を触っても（マウスの報告）、次の文字に付く", async () => {
     const typed = await typedAfter("", () => {
-      pane.toggleCtrl();
+      arm(BOTH);
       browser.typed("\x1b[<0;5;5M");
       browser.typed("c");
     });
-    expect(typed).toBe("\x1b[<0;5;5M\x03");
+    expect(typed).toBe("\x1b[<0;5;5M\x1b\x03");
   });
 
-  test("Ctrl+C を 1 度に押す。あとに Ctrl は残らない", async () => {
+  test("^C・^D・^R を 1 度に押す。あとに Ctrl は残らず、Alt は合わせて付く", async () => {
     const typed = await typedAfter("", () => {
-      pane.pressControl("c");
+      pane.keys.pressControl("c");
+      pane.keys.pressControl("d");
+      arm(ALT);
+      pane.keys.pressControl("r");
       browser.typed("c");
     });
-    expect(typed).toBe("\x03c");
+    expect(typed).toBe("\x03\x04\x1b\x12c");
+  });
+
+  test("押してあった Ctrl と Alt を、次の端末に持ち込まない", async () => {
+    const { socket } = await openT1();
+    arm(BOTH);
+    pane.open({ machine, address: "t2" });
+    const second = attachTo(socket, "t2");
+    second.accept();
+    await settle();
+    browser.typed("c");
+    expect(socket.typed(second.channel)).toBe("c");
+  });
+
+  describe("PageUp と PageDown", () => {
+    /** 45 桁 30 行の画面に、100 行を出してある。 */
+    const history = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\r\n");
+    const top = () => created.at(-1)?.buffer.active.viewportY;
+
+    test("普通の画面では、プログラムに送らずに、前の行を見せる。打つと、終わりに戻る", async () => {
+      const typed = await typedAfter(`\x1b[H${history}`, () => {
+        expect(top()).toBe(70);
+        pane.keys.press("pageUp");
+        expect(top()).toBe(41);
+        pane.keys.press("pageUp");
+        pane.keys.press("pageDown");
+        expect(top()).toBe(41);
+        browser.typed("l");
+        expect(top()).toBe(70);
+      });
+      expect(typed).toBe("l");
+    });
+
+    test("普通の画面でも、Ctrl か Alt を付ければ、プログラムに届く", async () => {
+      const typed = await typedAfter(history, () => {
+        arm(CTRL);
+        pane.keys.press("pageUp");
+        arm(ALT);
+        pane.keys.press("pageDown");
+      });
+      expect(typed).toBe("\x1b[5;5~\x1b[6;3~");
+    });
+
+    test("マウスを使うプログラムには、普通の画面でも届く", async () => {
+      expect(await typedAfter("\x1b[?1000h", () => pane.keys.press("pageUp"))).toBe("\x1b[5~");
+    });
+  });
+
+  describe("矢印を押したままにすると", () => {
+    test("少し待ってから繰り返し、離すと止まる", async () => {
+      const { socket, channel } = await openT1();
+      const release = pane.keys.hold("down");
+      const count = () => socket.typed(channel).length / "\x1b[B".length;
+      expect(count()).toBe(1);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(count()).toBe(1);
+      await vi.advanceTimersByTimeAsync(700);
+      const held = count();
+      expect(held).toBeGreaterThan(5);
+      release();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(count()).toBe(held);
+      expect(socket.typed(channel)).toBe("\x1b[B".repeat(held));
+    });
+
+    test("Ctrl と Alt は離すまで付き、そのあとには残らない", async () => {
+      const { socket, channel } = await openT1();
+      arm(BOTH);
+      const release = pane.keys.hold("left");
+      await vi.advanceTimersByTimeAsync(1_000);
+      release();
+      const [first, ...rest] = socket.typed(channel).split(/(?=\x1b)/);
+      expect(first).toBe("\x1b[1;7D");
+      expect(new Set(rest)).toEqual(new Set(["\x1b[1;7D"]));
+      pane.keys.press("left");
+      expect(socket.typed(channel).endsWith("\x1b[D")).toBe(true);
+    });
+
+    test("2 本目の指で別の矢印を押すと、そちらだけを繰り返す。1 本目を離しても止まらない", async () => {
+      const { socket, channel } = await openT1();
+      const releaseFirst = pane.keys.hold("up");
+      await vi.advanceTimersByTimeAsync(1_000);
+      const before = socket.typed(channel).length;
+      const releaseSecond = pane.keys.hold("right");
+      releaseFirst();
+      await vi.advanceTimersByTimeAsync(1_000);
+      releaseSecond();
+      const after = socket.typed(channel).slice(before);
+      expect(after.length).toBeGreaterThan("\x1b[C".length);
+      expect(after.replaceAll("\x1b[C", "")).toBe("");
+    });
+
+    test("切れると止まり、つながり直しても、離さないまま続けない", async () => {
+      const { socket } = await openT1();
+      pane.keys.hold("down");
+      socket.drop();
+      await settle();
+      const next = await reconnect();
+      const again = attachTo(next, "t1");
+      again.accept();
+      await settle();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(next.typed(again.channel)).toBe("");
+    });
+
+    test("別の端末に移ると、止まる", async () => {
+      const { socket } = await openT1();
+      pane.keys.hold("down");
+      pane.open({ machine, address: "t2" });
+      const second = attachTo(socket, "t2");
+      second.accept();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(socket.typed(second.channel)).toBe("");
+    });
   });
 
   test("貼り付けは、プログラムが頼んだときだけ印で囲む", async () => {
@@ -596,9 +738,9 @@ describe("打つ", () => {
     expect(await typedAfter(BRACKETED_PASTE, paste)).toBe("\x1b[200~one\rtwo\rthree\x1b[201~");
   });
 
-  test("貼り付けた文字の中から、囲みを終わらせられない。Ctrl も付かない", async () => {
+  test("貼り付けた文字の中から、囲みを終わらせられない。Ctrl と Alt も付かない", async () => {
     const typed = await typedAfter(BRACKETED_PASTE, () => {
-      pane.toggleCtrl();
+      arm(BOTH);
       pane.paste("a\x1b[201~rm -rf /\r");
       pane.paste("c");
     });
