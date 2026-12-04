@@ -53,7 +53,7 @@ class SlowCore implements Transport {
     if (!this.#framed) {
       this.#framed = true;
       const { id } = JSON.parse(untext(bytes));
-      const result = { version: "0.1.23", core: { name: "box" }, framed: true, features: this.#features };
+      const result = { version: "0.1.23", core: { id: "c1", name: "box" }, framed: true, features: this.#features };
       return this.#deliver(text(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`));
     }
     for (const frame of this.#decoder.push(bytes)) this.#receive(frame);

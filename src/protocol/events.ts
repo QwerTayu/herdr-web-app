@@ -51,8 +51,15 @@ function readEvent(params: Record<string, unknown>): CoreEvent | null {
       return update({ foreground: null });
     case "finished":
       return update({ state: "finished", foreground: null });
-    case "status":
-      return update({ status: readStatus(data().status, "status.status") });
+    case "status": {
+      const { status, status_ms } = data();
+      const fields = { status: readStatus(status, "status.status") };
+      // 前の版の core は、時刻を送らない。知っている時刻を残す。
+      if (status_ms === undefined) return update(fields);
+      return update({ ...fields, statusMs: orNull(readInteger)(status_ms, "status.status_ms") });
+    }
+    case "turn":
+      return update({ turn: readInteger(data().turn, "turn.turn") });
     case "title":
       return update({ title: readString(data().title, "title.title") });
     case "labels":

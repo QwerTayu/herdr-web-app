@@ -26,6 +26,9 @@ const T7 = {
   foreground: { pid: 10, name: "vim", argv: ["vim"], cwd: "/home/user/src" },
   state: "live",
   status: { state: "working", msg: "testing" },
+  status_ms: 1700000000000,
+  turn: 3,
+  parent: "t3",
   labels: { space: "web" },
   cols: 80,
   rows: 24,
@@ -41,6 +44,9 @@ const T7_READ = {
   foreground: { name: "vim", cwd: "/home/user/src" },
   state: "live",
   status: { state: "working", msg: "testing" },
+  statusMs: 1700000000000,
+  turn: 3,
+  parent: "t3",
   labels: { space: "web" },
   cols: 80,
   rows: 24,
@@ -152,7 +158,7 @@ describe("HcConnection.open", () => {
     const request = core.takeHello();
     expect(request).toMatchObject({ jsonrpc: "2.0", method: "hello", params: { generation: 1, framed: true } });
     core.deliver(line({ jsonrpc: "2.0", id: request.id, result: HELLO }));
-    expect((await opening).hello).toEqual({ version: "0.1.23", core: { name: "box" }, features: [] });
+    expect((await opening).hello).toEqual({ version: "0.1.23", core: { id: "c1", name: "box" }, features: [] });
   });
 
   test("hello の返事とフレームが 1 つのかたまりで届いても、どこで割れて届いても、フレームを失わない", async () => {
@@ -291,6 +297,16 @@ describe("getDocument", () => {
   });
 });
 
+test("core が足したマシンの、呼び名と、その先の core を読む", async () => {
+  const { core, connection } = await openConnection();
+  const listing = connection.listMachines();
+  const request = core.takeRequest();
+  expect(request.method).toBe("machine.list");
+  const machine = { name: "rohan", target: "me@192.0.2.1", id: "c2", host: "edoras", version: "0.1.23", state: "unreachable" };
+  core.deliver(reply(request, { machines: [machine] }));
+  expect(await listing).toEqual([{ name: "rohan", core: { id: "c2", name: "edoras" } }]);
+});
+
 describe("listTerminals", () => {
   test("画面が使う項目だけにし、ない項目を補う", async () => {
     const { core, connection } = await openConnection();
@@ -301,7 +317,7 @@ describe("listTerminals", () => {
     core.deliver(reply(request, { terminals: [T7, bare] }));
     expect(await listing).toEqual([
       T7_READ,
-      { ...bare, name: null, title: "", foreground: null, status: null },
+      { ...bare, name: null, title: "", foreground: null, status: null, statusMs: null, turn: 0, parent: null },
     ]);
   });
 
@@ -526,7 +542,7 @@ describe("subscribe", () => {
       data(
         1,
         event(11, "created", "t8", { ...T7, address: "t8" }) +
-          event(12, "status", "t8", { status: null, records: {}, reported: true, status_ms: null }) +
+          event(12, "status", "t8", { status: null, records: {}, reported: true, status_ms: 5 }) +
           event(13, "title", "t8", { title: "less" }) +
           event(14, "labels", "t8", { labels: { space: "b" } }) +
           event(15, "size", "t8", { cols: 120, rows: 40 }) +
@@ -545,7 +561,7 @@ describe("subscribe", () => {
     expect(events).toEqual([
       { kind: "snapshot", terminals: [T7_READ] },
       { kind: "put", terminal: t8, restarted: false },
-      update({ status: null }),
+      update({ status: null, statusMs: 5 }),
       update({ title: "less" }),
       update({ labels: { space: "b" } }),
       update({ cols: 120, rows: 40 }),
@@ -556,6 +572,18 @@ describe("subscribe", () => {
       update({ state: "finished", foreground: null }),
       { kind: "remove", address: "t8" },
       { kind: "heartbeat" },
+    ]);
+  });
+
+  test("作業を終えた回数が届く。前の版の core は状態の時刻を送らないので、知っている時刻を変えない", async () => {
+    const { core, events, request } = await subscribe();
+    core.deliver(
+      reply(request, { channel: 1, seq: 10, terminals: [T7] }),
+      data(1, event(11, "status", "t7", { status: { state: "done" }, records: {} }) + event(12, "turn", "t7", { turn: 4, state: "done" })),
+    );
+    expect(events.slice(1)).toEqual([
+      { kind: "update", address: "t7", fields: { status: { state: "done", msg: "" } } },
+      { kind: "update", address: "t7", fields: { turn: 4 } },
     ]);
   });
 

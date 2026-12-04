@@ -5,7 +5,15 @@ import { type CoreEvent, EventChannel } from "./events.ts";
 import { encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 import { parseJson, readInteger, readRecord } from "./json.ts";
 import { LineBuffer } from "./line.ts";
-import { type Hello, readHello, readTerminal, readTerminals, type Terminal } from "./model.ts";
+import {
+  type AddedMachine,
+  type Hello,
+  readAddedMachines,
+  readHello,
+  readTerminal,
+  readTerminals,
+  type Terminal,
+} from "./model.ts";
 import { type PutOptions, putInPieces, putWhole } from "./put.ts";
 import { encodeRequest, readReply } from "./rpc.ts";
 
@@ -137,6 +145,13 @@ export class HcConnection {
   listTerminals(): Promise<Terminal[]> {
     return this.call("terminal.list").then((result) =>
       readTerminals(readRecord(result, "terminal.list").terminals, "terminal.list.terminals"),
+    );
+  }
+
+  /** つないだ core が足した、別のマシン。今つながっていないものも含む。 */
+  listMachines(): Promise<AddedMachine[]> {
+    return this.call("machine.list").then((result) =>
+      readAddedMachines(readRecord(result, "machine.list").machines, "machine.list.machines"),
     );
   }
 
