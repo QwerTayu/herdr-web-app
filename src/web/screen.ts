@@ -52,6 +52,16 @@ const FIT_DELAY_MS = 60;
  */
 type XtermInternals = { readonly _core: { readonly coreService: { onUserInput(listener: () => void): unknown } } };
 
+/**
+ * iPad の Safari は、外付けキーボードの Ctrl+C と Ctrl+M を Enter、Ctrl+H を Backspace の番号で知らせ、そのとおりに入力欄を
+ * 書き換える。xterm も番号だけを見るので、止めるつもりのコマンドが動く。文字のキーなら、その文字の番号に直す。
+ */
+function correctKeyCode(event: KeyboardEvent): void {
+  if (!event.ctrlKey || event.keyCode >= 0x20 || !/^[a-z]$/i.test(event.key)) return;
+  Object.defineProperty(event, "keyCode", { value: event.key.toUpperCase().charCodeAt(0) });
+  event.preventDefault();
+}
+
 /** 端末を 1 つ写す画面。つなぎ先を替えても同じものを使い続けるので、ソフトキーボードが閉じない。 */
 export class Screen {
   readonly #input: ScreenInput;
@@ -172,6 +182,7 @@ export class Screen {
     };
     textarea.addEventListener("focus", () => setFocused(true));
     textarea.addEventListener("blur", () => setFocused(false));
+    element.addEventListener("keydown", correctKeyCode, { capture: true });
     takeTypedText(this.#xterm, element, textarea);
     // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
     const pass = (event: MouseEvent) => {

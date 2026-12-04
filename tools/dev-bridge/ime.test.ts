@@ -229,6 +229,14 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("é\r\x1b[D");
     });
 
+    test("Ctrl を付けた Enter も、テンキーの Enter も、Enter のまま届く", async () => {
+      await page.keyboard.down("Control");
+      for (const key of ["Enter", "NumpadEnter", "KeyM", "KeyC"] as const) await page.keyboard.press(key);
+      await page.keyboard.up("Control");
+      await page.keyboard.press("NumpadEnter");
+      expect(await typedSoFar()).toBe("\r\r\r\x03\r");
+    });
+
     test("IME が、決めた文字を 1 文字消す", async () => {
       await commit("あい");
       const key = { code: "Backspace", key: "Process", windowsVirtualKeyCode: 229 };
