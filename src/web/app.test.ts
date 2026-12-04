@@ -43,6 +43,8 @@ let hub: FakeHub;
 let page: EventTarget;
 let browserDocument: EventTarget & { visibilityState: string };
 let browserHistory: FakeHistory;
+/** ページを閉じても残るもの。 */
+let stored: Map<string, string>;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -55,6 +57,12 @@ beforeEach(() => {
   vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
   vi.stubGlobal("document", browserDocument);
   vi.stubGlobal("history", browserHistory);
+  stored = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+    removeItem: (key: string) => stored.delete(key),
+  });
 });
 
 afterEach(() => {
@@ -797,6 +805,66 @@ describe("開いている端末と、ブラウザの履歴", () => {
     browserHistory.entries = [null, { machine: "box", address: "t2" }];
     const { boxSocket } = await startReady();
     expect(boxSocket.attaches).toMatchObject([{ terminal: "t2", resumed: true }]);
+  });
+
+  describe("ページを閉じてから、新しく開くと", () => {
+    /** 端末を見てから閉じた。 */
+    async function seeThenClose(address: string): Promise<void> {
+      const { choose } = await startReady();
+      await choose(address);
+      browserHistory.entries = [null];
+    }
+
+    test("前に見ていた端末を resumed で開く。「戻る」1 回で一覧に戻れる", async () => {
+      await seeThenClose("t2");
+      const { panes, boxSocket } = await startReady();
+      expect(boxSocket.attaches).toMatchObject([{ terminal: "t2", resumed: true }]);
+      goToList();
+      expect(panes.shown.size).toBe(0);
+      expect(browserHistory.entries).toEqual(["list"]);
+    });
+
+    test("一覧に戻ってから読み直したのなら、一覧のまま", async () => {
+      await seeThenClose("t2");
+      browserHistory.entries = ["list"];
+      expect((await startReady()).panes.shown.size).toBe(0);
+    });
+
+    test.each([
+      ["登録がなくなっていたら", refusal(403, { reason: "register" })],
+      ["ほかのタブで登録を外したら", null],
+    ])("%s、前に見ていたものを残さない", async (_, refused) => {
+      await seeThenClose("t2");
+      expect(stored.size).toBe(1);
+      if (refused) {
+        hub.machines = refused;
+        await start();
+      } else {
+        const { app } = await startReady();
+        await app.unregister("this");
+      }
+      expect(stored.size).toBe(0);
+    });
+
+    test.each([
+      ["記録が壊れている", () => stored.set([...stored.keys()][0] ?? "", '{"machine":7}')],
+      ["設定から消えたマシン", () => stored.set([...stored.keys()][0] ?? "", '{"machine":"gone","tab":null,"address":"t1"}')],
+      [
+        "記録を禁じたブラウザ",
+        () =>
+          vi.stubGlobal("localStorage", {
+            getItem() {
+              throw new Error("禁じられている");
+            },
+          }),
+      ],
+    ])("%sなら、一覧から始まる", async (_, spoil) => {
+      await seeThenClose("t2");
+      spoil();
+      const { panes, choose } = await startReady();
+      expect(panes.shown.size).toBe(0);
+      expect((await choose("t1")).target.address).toBe("t1");
+    });
   });
 
   test("開いていた端末のマシンが設定から消えていたら、一覧に戻る", async () => {

@@ -107,6 +107,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
   beforeEach(() => {
     core.terminals = TERMINALS;
     core.files = new FakeFiles();
+    core.layout.refuse = null;
     core.layout.write(LAYOUT);
     elsewhere = {};
     problems = [];
@@ -265,6 +266,22 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect([(await attachOf("t1")).resumed, (await attachOf("t2")).resumed]).toEqual([false, true]);
     });
 
+    test.each([
+      ["並びの文書がない", () => core.layout.write(null), [], ["t1", "t4", "t2", "t3", "loose"]],
+      ["並びを読ませてもらえない", () => (core.layout.refuse = "unknown_method"), [], ["t1", "t4", "t2", "t3", "loose"]],
+      ["並びが壊れている", () => core.layout.write({ spaces: "?" }), [""], ["t1", "t4", "t2", "t3", "loose"]],
+    ])("%s マシンの端末も、マシンの下から開ける", async (_, spoil, spaces, addresses) => {
+      spoil();
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector('.machine [data-address="loose"]');
+      expect(await page.$$eval(".row[data-space] small", (rows) => rows.map((row) => row.textContent))).toEqual(spaces);
+      expect(await page.$$eval(".machine .row", (rows) => rows.map((row) => row.getAttribute("data-address")))).toEqual(addresses);
+      await page.locator('.machine [data-address="t2"]').click();
+      await untilShown("test");
+      await page.keyboard.type("ls");
+      await until(async () => (await typed("t2")) === "ls");
+    });
+
     test("ほかの画面の大きさで写っている端末は、縮めて全体を見せる。押すと、この画面の大きさと、いつもの文字になる", async () => {
       elsewhere = { t2: { cols: 180, rows: 70 } };
       await openSplit(DEVICES.desktop);
@@ -414,6 +431,105 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect([await heights(".row"), await heights(".head"), await heights(".tabs"), await heights(".tab")]).toEqual([[44], [44], [44], [36]]);
       expect(await rectOf(`${slotOf("server")} .zoom`)).toMatchObject({ width: 44, height: 44 });
       expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(size.width);
+    });
+  });
+
+  describe("iPhone", () => {
+    test("見出し・タブの段・端末の段の順に並び、端末を 1 つずつ見せる。1 回押すと替わり、前の端末から離れる", async () => {
+      await openSplit(DEVICES.iphone);
+      const tops = await Promise.all([".bar h2", ".top .tabs:not(.terminals)", ".terminals", ".stage"].map(async (selector) => (await rectOf(selector)).y));
+      expect(tops.toSorted((a, b) => a - b)).toEqual(tops);
+      expect([await page.$eval(".bar h2", (title) => title.textContent), await rowsIn(".top .tabs:not(.terminals)"), await rowsIn(".terminals")]).toEqual(["web", ["dev", "logs"], ["直す", "test", "server"]]);
+      const first = await attachOf("t1");
+      expect([first.resumed, line.attaches.length]).toEqual([false, 1]);
+
+      await tap(".terminals .tab:nth-child(2)");
+      await untilShown("test");
+      expect([await shown(), (await attachOf("t2")).resumed]).toEqual([["test"], false]);
+      expect(line.frames).toContainEqual({ channel: first.channel, kind: "close", reason: null });
+      // 打っていなければ、ソフトキーボードは出さない。
+      expect(await focused()).toBe("BODY");
+      await tap('.keys [aria-label="Esc"]');
+      await until(async () => (await typed("t2")) === "\x1b");
+
+      await tap(".top .tabs:not(.terminals) .tab:nth-child(2)");
+      await untilShown("書く");
+      expect(await page.$(".terminals")).toBeNull();
+      // 前に見ていた端末に戻る。
+      await tap(".top .tab:nth-child(1)");
+      await untilShown("test");
+      expect(line.attaches.map(({ terminal }) => terminal)).toEqual(["t1", "t2", "t4", "t2"]);
+    });
+
+    test("打っているところで替えると、押したその場で、替えた先の端末に打てる", async () => {
+      await openSplit(DEVICES.iphone);
+      await tap(screenOf("直す"));
+      await page.keyboard.type("one");
+      expect(await focused()).toBe("直す");
+      // iPhone の Safari は、押したその場でフォーカスしないと、ソフトキーボードをしまう。
+      const after = await page.$eval(".terminals .tab:nth-child(3)", (button) => {
+        (button as unknown as { click(): void }).click();
+        return (button.ownerDocument as unknown as { activeElement: Element }).activeElement.closest(".slot")?.getAttribute("aria-label");
+      });
+      expect(after).toBe("server");
+      await untilShown("server");
+      await page.keyboard.type("two");
+      await until(async () => (await typed("t3")) === "two");
+      expect(await typed("t1")).toBe("one");
+    });
+
+    test("Spaces と Agents を段で替える。どのタブにもない端末も、Spaces の下から開ける", async () => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector('[data-space="web"]');
+      expect(await page.$(".agents")).toBeNull();
+      expect(await page.$eval(".segments .mark", (mark) => mark.getAttribute("aria-label"))).toBe("入力待ち");
+      await tap(".segments .tab:nth-child(2)");
+      await page.waitForSelector('.agents [data-address="t4"]');
+      expect(await page.$("[data-space]")).toBeNull();
+      await tap('.agents [data-address="t4"]');
+      await untilShown("書く");
+      await tap(".back");
+      // 見ていた一覧に戻る。
+      await page.waitForSelector('.agents [data-address="t4"]', { visible: true });
+      await tap(".segments .tab:nth-child(1)");
+      await tap('.machine [data-address="loose"]');
+      await untilShown("どこにもない");
+      expect(await page.$eval(".bar h2", (title) => title.textContent)).toBe("どこにもない");
+    });
+
+    test("開き直すと、前に見ていた端末がすぐに出る。大きさは変えない。「一覧」で戻れて、読み直しても一覧のまま", async () => {
+      await openSplit(DEVICES.iphone);
+      await tap(".terminals .tab:nth-child(2)");
+      await untilShown("test");
+      await page.close();
+
+      elsewhere = { t2: { cols: 120, rows: 50 } };
+      await openPage(DEVICES.iphone, { fresh: false });
+      await untilShown("test");
+      expect(line.attaches.map(({ terminal, resumed }) => [terminal, resumed])).toEqual([["t2", true]]);
+      await tap(".back");
+      await page.waitForSelector('[data-space="web"]', { visible: true });
+      await page.reload();
+      await page.waitForSelector('[data-space="web"]', { visible: true });
+      await pause(300);
+      expect(line.attaches).toEqual([]);
+    });
+
+    test.each([
+      { name: "375", width: 375, height: 667 },
+      { name: "390", width: 390, height: 844 },
+      { name: "横向き", width: 844, height: 390 },
+    ])("$name で、行は 44、タブは 36 の高さで、横にはみ出さず、端末の行が残る", async (size) => {
+      await openSplit({ ...DEVICES.iphone, ...size });
+      const heights = (selector: string) => page.$$eval(selector, (nodes) => [...new Set(nodes.map((node) => node.getBoundingClientRect().height))]);
+      expect([await heights(".top .tabs"), await heights(".top .tab")]).toEqual([[44], [36]]);
+      expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(size.width);
+      expect((await rectOf(".stage")).height).toBeGreaterThan(size.height - 220);
+      // 替えた先の段が、見えるところに来る。
+      await page.$eval(".terminals .tab:last-child", (button) => (button as unknown as { click(): void }).click());
+      await untilShown("server");
+      const last = await rectOf(".terminals .tab:last-child");
+      expect(last.x + last.width).toBeLessThanOrEqual(size.width);
     });
   });
 });

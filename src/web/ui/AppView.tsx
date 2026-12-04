@@ -17,7 +17,7 @@ import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { Reload } from "./Reload.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { nameOfViewed, TabRow } from "./Tabs.tsx";
+import { nameOfViewed, TabRow, TerminalRow } from "./Tabs.tsx";
 
 export function AppView({ app }: { app: App }) {
   const state = useStore(app.state);
@@ -114,6 +114,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
             </header>
           )}
           {view?.place && <TabRow place={view.place} terminals={terminalsOf(view.place.machine)} workspace={workspace} go={go} />}
+          {view && !wide && <TerminalRow view={view} workspace={workspace} go={go} />}
         </div>
         <div class="stage">
           <div class="slots">

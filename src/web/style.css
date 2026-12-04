@@ -476,6 +476,10 @@ small {
   display: none;
 }
 
+.tabs.terminals {
+  background: var(--bg);
+}
+
 .tab {
   flex: none;
   display: flex;
@@ -1073,6 +1077,48 @@ small {
 
   .card textarea {
     height: 84px;
+  }
+}
+
+/* 横向きの iPhone。見出しと 2 つの段を 1 行に並べて、端末の行を残す。 */
+@container workspace (max-height: 480px) {
+  [data-wide="false"] .top {
+    display: flex;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+
+    > * {
+      border-bottom: 0;
+    }
+
+    > .bar {
+      flex: 1 0 auto;
+    }
+
+    > .bar:not(:only-child) {
+      flex-grow: 0;
+      padding-right: 0;
+
+      /* 段に見えている。 */
+      > :is(h2, .mark) {
+        display: none;
+      }
+    }
+
+    > .tabs {
+      flex: 0 1 auto;
+      min-width: 0;
+      padding-right: 10px;
+      padding-left: 10px;
+    }
+
+    > .tabs:last-child {
+      flex-grow: 1;
+    }
+
+    > .tabs + .tabs {
+      border-left: 1px solid var(--line);
+    }
   }
 }
 

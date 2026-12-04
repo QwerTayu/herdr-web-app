@@ -3,7 +3,7 @@ import type { Terminal } from "../../protocol/index.ts";
 import { type AgentStatus, tabName, tabStatus, terminalsOf } from "../layout.ts";
 import type { TabPlace } from "../overview.ts";
 import { shortNameOf } from "../terminals.ts";
-import type { ViewedTerminal } from "../view.ts";
+import type { View, ViewedTerminal } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
 import { keepFocus } from "./focus.ts";
 import type { Go } from "./go.ts";
@@ -63,3 +63,24 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
 }
 
 export const nameOfViewed = ({ terminal, address }: ViewedTerminal): string => (terminal ? shortNameOf(terminal) : address);
+
+type TerminalRowProps = { readonly view: View; readonly workspace: Workspace; readonly go: Go };
+
+/** 狭い画面で、開いているタブの端末を替える段。ほかに選ぶものがなければ出さない。 */
+export function TerminalRow({ view: { terminals, active }, workspace, go }: TerminalRowProps) {
+  if (!terminals.some(({ key }) => key !== active?.key)) return null;
+  return (
+    <nav class="tabs terminals" aria-label="タブの中の端末">
+      {terminals.map((viewed) => (
+        <Tab
+          key={viewed.key}
+          name={nameOfViewed(viewed)}
+          status={viewed.status}
+          isAgent={viewed.status !== null}
+          isCurrent={viewed.key === active?.key}
+          press={() => go(() => workspace.choose(viewed.key))}
+        />
+      ))}
+    </nav>
+  );
+}
