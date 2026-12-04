@@ -362,6 +362,8 @@ h2 {
   flex: 1;
   min-height: 0;
   position: relative;
+  /* 重ねて出す知らせの高さを、ここの高さで決める。 */
+  container-type: size;
 }
 
 .screen {
@@ -429,6 +431,9 @@ h2 {
   position: absolute;
   inset: 0 0 auto;
   z-index: 10;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .notices > .notice,
@@ -448,6 +453,18 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.sending .notice:has(.text) {
+  flex-wrap: wrap;
+}
+
+/* 長ければ、文だけを動かす。ボタンは、いつも下か右に見える。狭くても、続きがあるとわかるように 2 行半は見せる。 */
+.sending .text {
+  flex: 1 1 240px;
+  max-height: max(48px, 60cqh - 76px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .sending .actions {
   flex: none;
   display: flex;
@@ -455,6 +472,7 @@ h2 {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  margin-left: auto;
 }
 
 .sending kbd {

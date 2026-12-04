@@ -549,6 +549,46 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       });
     });
 
+    describe("長い名前のファイルがいくつも送れなくても", () => {
+      const long = (head: string, tail: string) => `${head}${"長い名前".repeat(18)}${tail}`;
+
+      test.each([
+        // ソフトキーボードを出した、小さな iPhone。
+        { width: 375, height: 380 },
+        { width: 375, height: 240 },
+        { width: 667, height: 200 },
+      ])("知らせは端末の中に収まり、「閉じる」と帯をいつも押せる（$width x $height）", async (size) => {
+        await openPage({ ...DEVICES.iphone, ...size });
+        await choose("t1");
+        core.files.refuse = { kind: "internal", message: "cannot write the file: no space left on device (os error 28)" };
+        const big = Buffer.alloc(8 * 1024 * 1024 + 1, 1);
+        const empty = [save(long("a", ".txt"), ""), save(long("b", ".txt"), "")];
+        await pick(...empty, save(long("c", ".zip"), big), save(long("d", ".zip"), big), save(long("e", ".pdf"), "x"));
+        await page.waitForSelector(`${NOTICE} ::-p-text(閉じる)`);
+        /** 並んだボタンの、いちばん右。 */
+        const pressable = (selector: string) =>
+          page.evaluate(`(() => {
+            const button = [...document.querySelectorAll(${JSON.stringify(selector)})].at(-1);
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return [0.1, 0.5, 0.9].every((part) => button.contains(document.elementFromPoint(x + width / 2, y + height * part)));
+          })()`);
+        const [notices, stage] = [await rectOf(".notices"), await rectOf(".stage")];
+        const overflow = notices.y + notices.height - (stage.y + stage.height);
+        const [close, keys] = [await pressable(".notices .actions button"), await pressable(".keys button")];
+        expect({ overflow: Math.max(0, overflow), close, keys }).toEqual({ overflow: 0, close: true, keys: true });
+        expect(await page.$eval(NOTICE, (node) => node.textContent)).toContain("「a長い名前長い名前長い名前長…前長い名前.txt」");
+        // 隠れた文は、動かせば読める。
+        const last = await page.$eval(`${NOTICE} .text`, (node) => {
+          const text = node as unknown as { scrollTop: number; scrollHeight: number; lastElementChild: { getBoundingClientRect(): { bottom: number } } };
+          text.scrollTop = text.scrollHeight;
+          return text.lastElementChild.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom;
+        });
+        expect(last).toBeLessThan(1);
+        await page.locator(`${NOTICE} ::-p-text(閉じる)`).click();
+        await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
+      });
+    });
+
     describe("撮った場所などの記録を除けない写真（Chrome での HEIC）は、送る前に聞く", () => {
       const group = `${NOTICE} [role=group]`;
 

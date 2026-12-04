@@ -93,7 +93,7 @@ export function SendingNotice({ pane }: { pane: Pane }) {
       )}
       {state.kind === "asking" && (
         <div class="notice" role="group" aria-labelledby={question}>
-          <p id={question}>
+          <p class="text" id={question}>
             このブラウザでは、{state.names.map(quote).join("")}から、撮った場所や日時の記録を除けません。送ると、記録も一緒に届きます。
           </p>
           <div class="actions">
@@ -109,7 +109,7 @@ export function SendingNotice({ pane }: { pane: Pane }) {
       )}
       {state.kind === "failed" && (
         <div class="notice">
-          <div>
+          <div class="text">
             {state.sent > 0 && <p>{state.sent} つは送りました。</p>}
             {Object.entries(Object.groupBy(state.failures, explain)).map(([why, failures = []]) => (
               <p key={why}>
@@ -147,7 +147,11 @@ const WHY: Record<Exclude<Failure["why"], "refused">, string> = {
 const explain = (failure: Failure): string =>
   failure.why === "refused" ? `送れませんでした。${failure.message}` : WHY[failure.why];
 
-const quote = (name: string) => `「${name}」`;
+/** 長い名前は、初めと、拡張子のある終わりだけを出す。 */
+function quote(name: string): string {
+  const chars = [...name.normalize("NFC")];
+  return `「${chars.length > 24 ? `${chars.slice(0, 14).join("")}…${chars.slice(-9).join("")}` : name}」`;
+}
 
 /** 同じわけのものが多いときは、初めの 2 つだけを名前で出す。 */
 function namesOf(failures: readonly Failure[]): string {
