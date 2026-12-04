@@ -554,6 +554,20 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await page.waitForSelector(`${key("キーボード")}[aria-pressed=true]`);
       });
 
+      test("OS がキーボードをしまっただけで、欄がフォーカスされたままでも、状態が合い、1 度で出る", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await tap(".xterm-screen");
+        await page.waitForSelector(`${key("キーボード")}[aria-pressed=true]`);
+        // iPhone の Safari が、ファイルを選ぶメニューを出したときの知らせ。
+        await page.$eval(TERMINAL, (node) => node.dispatchEvent(new (node.ownerDocument as any).defaultView.FocusEvent("blur")));
+        await page.waitForSelector(`${key("キーボード")}[aria-pressed=false]`);
+        await page.evaluate('document.addEventListener("focusin", ({ target }) => { window.focusedAgain = target.className; })');
+        await press("キーボード");
+        expect(await page.evaluate("focusedAgain")).toBe("xterm-helper-textarea");
+        await page.waitForSelector(`${key("キーボード")}[aria-pressed=true]`);
+      });
+
       test("入力欄を開いていれば、入力欄にフォーカスする", async () => {
         await openPage(DEVICES.iphone);
         await choose("t1");

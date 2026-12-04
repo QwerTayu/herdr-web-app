@@ -22,7 +22,7 @@ export function WriteField({ pane, field, offline, onFocus }: Props) {
     // 待つ間に別の端末に移っていたら、この欄はもうない。
     if (!area || field.current !== area) return;
     if (pane.sendDraft()) area.value = "";
-    if (focused) area.focus();
+    if (focused && document.activeElement !== area) area.focus();
   };
 
   return (
