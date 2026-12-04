@@ -9,7 +9,7 @@
     "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev src/hub/dev.ts --ip 127.0.0.1 --infer-origin-from-routes=false",
     "build": "wrangler deploy --dry-run --outdir dist/hub --config wrangler.example.jsonc",
     "typecheck": "tsc --build",
     "test": "vitest run",
