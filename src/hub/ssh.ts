@@ -34,8 +34,14 @@ export interface Login {
 export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promise<Dial> {
   // ssh2 は読み込むときに乱数を使う。Workers はグローバルスコープでの乱数を断るので、リクエストの中で読み込む。
   const { Client, utils } = await import("ssh2");
-  const key = utils.parseKey(sshKey);
-  if (key instanceof Error || !key.isPrivateKey()) throw new ConfigError("secret の SSH_KEY を秘密鍵として読めない");
+  let usable = false;
+  try {
+    const key = utils.parseKey(sshKey);
+    usable = !(key instanceof Error) && key.isPrivateKey();
+  } catch {
+    // 壊れた鍵では、ssh2 は Error を返すほかに、例外を出すことも、undefined を返すこともある。
+  }
+  if (!usable) throw new ConfigError("secret の SSH_KEY を秘密鍵として読めない");
 
   return ({ opened, data, ended }) => {
     const socket = toDuplex(mesh.connect(machine.address));

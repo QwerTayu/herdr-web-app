@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import ssh2, { type ParsedKey } from "ssh2";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ConfigError } from "./config.ts";
 import { pipe } from "./pipe.ts";
 import { type Login, prepareHcConnect } from "./ssh.ts";
 import { readKey, rushing, swapping, tampering } from "./testing/fake-sshd.ts";
@@ -41,9 +42,10 @@ function meshTo(line: Line) {
   return { state, mesh: mesh as unknown as Login["mesh"] };
 }
 
-/** 設定のホスト鍵を `hostKey` にして `line` につなぎ、ブラウザに返すコードを待つ。 */
+const machine = { name: "box", address: "box:22", user: "me", hostKey: readKey(hostKey.publicKey).getPublicSSH() };
+
+/** 設定のホスト鍵を `hostKey` にしてつなぎ、ブラウザに返すコードを待つ。 */
 async function closeCode(mesh: Login["mesh"]): Promise<number> {
-  const machine = { name: "box", address: "box:22", user: "me", hostKey: readKey(hostKey.publicKey).getPublicSSH() };
   const dial = await prepareHcConnect({ machine, sshKey: loginKey.privateKey, mesh });
   return new Promise((resolve) => {
     pipe({ addEventListener: () => {}, send: () => {}, close: (code) => resolve(code ?? 0) }, dial);
@@ -60,6 +62,28 @@ afterEach(() => {
 });
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("SSH_KEY", () => {
+  const ecdsaKey = makeKey(dir, "login-ecdsa", "ecdsa");
+  /** 鍵のファイルの中身を `damage` で壊す。 */
+  const broken = ({ privateKey }: typeof loginKey, damage: (body: Buffer) => void) => {
+    const lines = privateKey.trim().split("\n");
+    const body = Buffer.from(lines.slice(1, -1).join(""), "base64");
+    damage(body);
+    return [lines[0], body.toString("base64"), lines.at(-1)].join("\n");
+  };
+
+  test.each([
+    // 鍵の数は、"openssh-key-v1" と終わりの 0、"none" が 2 つ、空の設定のあとにある。
+    ["鍵の数が 0（ssh2 は undefined を返す）", broken(loginKey, (body) => body.writeUInt32BE(0, 35))],
+    // 最後の "nistp256" は秘密鍵の部分にあり、前の 4 バイトがその長さ、あとの 4 バイトが公開鍵の長さ。
+    ["公開鍵の長さが 0（ssh2 は例外を出す）", broken(ecdsaKey, (body) => body.fill(0, 182, 198))],
+  ])("%sなら、つなぐ前に ConfigError になる", async (_, sshKey) => {
+    const connect = vi.fn();
+    await expect(prepareHcConnect({ machine, sshKey, mesh: { connect } })).rejects.toThrow(ConfigError);
+    expect(connect).not.toHaveBeenCalled();
+  });
+});
 
 describe("ホスト鍵の持ち主だと示せなかったとき", () => {
   // 種類の名前は、ホスト鍵と署名のそれぞれの先頭にあり、その前の 4 バイトは名前の長さ。
