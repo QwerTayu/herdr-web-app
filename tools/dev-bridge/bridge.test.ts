@@ -20,7 +20,7 @@ afterAll(() => bridge.close());
 
 const status = (path: string, headers: Record<string, string> = {}) =>
   new Promise<number | undefined>((resolve, reject) => {
-    get(new URL(path, bridge.url), { headers }, (response) => {
+    get(bridge.url, { path, headers }, (response) => {
       response.resume();
       resolve(response.statusCode);
     }).on("error", reject);
@@ -59,8 +59,18 @@ test.each([
   expect(await outcome(connect("/ws/echo", options))).toBe(expected);
 });
 
-test("設定にないマシンは断る", async () => {
-  expect(await outcome(connect("/ws/unknown"))).toBe(403);
+test.each(["unknown", "constructor", "__proto__"])("設定にないマシン %s は断る", async (name) => {
+  expect(await outcome(connect(`/ws/${name}`))).toBe(403);
+});
+
+// 断らずに例外を出すと、サーバーごと止まる。
+test("読めないパスは断って、動き続ける", async () => {
+  expect(await status("//")).toBe(400);
+  for (const path of ["//", "/ws/%", "/ws/%ff"]) {
+    expect(await outcome(connect(path))).toBe(400);
+    expect(await outcome(connect(path, { origin: "http://evil.example.com" }))).toBe(403);
+  }
+  expect(await status("/")).toBe(200);
 });
 
 test("バイト列をそのまま両方向に渡す", async () => {

@@ -60,6 +60,7 @@ export async function startBridge(
   const server = createServer((request, response) => {
     if (!isOurHost(request)) return refuse(response, 403);
     const path = pathOf(request);
+    if (path === "") return refuse(response, 400);
     if (path === "/api/machines") {
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ machines: Object.keys(machines) }));
@@ -75,12 +76,14 @@ export async function startBridge(
   server.on("upgrade", (request, socket, head) => {
     const path = pathOf(request);
     // ほかの WebSocket は、Vite が画面の差し替えに使う。
-    if (!path.startsWith("/ws/")) return;
-    const connect = machines[decodeURIComponent(path.slice("/ws/".length))];
-    if (!isOurHost(request) || request.headers.origin !== `http://${request.headers.host}` || !connect) {
-      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-      return;
-    }
+    if (path !== "" && !path.startsWith("/ws/")) return;
+    const refuseUpgrade = (status: string) => void socket.end(`HTTP/1.1 ${status}\r\n\r\n`);
+    const isOurPage = isOurHost(request) && request.headers.origin === `http://${request.headers.host}`;
+    if (!isOurPage) return refuseUpgrade("403 Forbidden");
+    const name = decode(path.slice("/ws/".length));
+    if (!name) return refuseUpgrade("400 Bad Request");
+    const connect = Object.hasOwn(machines, name) && machines[name];
+    if (!connect) return refuseUpgrade("403 Forbidden");
     sockets.handleUpgrade(request, socket, head, (webSocket) => relay(webSocket, connect));
   });
 
@@ -120,8 +123,18 @@ function relay(webSocket: WebSocket, connect: Connect): void {
   webSocket.on("error", () => webSocket.terminate());
 }
 
+/** 読めれば必ず / で始まる。`//` のように読めないものは空。 */
 function pathOf(request: IncomingMessage): string {
-  return new URL(request.url ?? "/", "http://localhost").pathname;
+  return URL.parse(request.url ?? "/", "http://localhost")?.pathname ?? "";
+}
+
+/** `%` のあとが読めなければ空。 */
+function decode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return "";
+  }
 }
 
 function refuse(response: ServerResponse, status: number): void {
