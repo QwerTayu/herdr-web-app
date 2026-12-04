@@ -19,15 +19,16 @@ export interface Env {
 
 /** 門番の答え。通さなければ、`response` をブラウザに返す。 */
 export type Admission =
-  /** `registration` は、つながっている間も、まだ通してよいかを確かめるのに使う。 */
-  | { readonly kind: "admitted"; readonly registration: string }
+  /** つながっている間も、`registration` があり、`signedInUntil`（1970 年からのミリ秒）を過ぎていないかを確かめる。 */
+  | { readonly kind: "admitted"; readonly registration: string; readonly signedInUntil: number }
   | { readonly kind: "refused"; readonly response: Response };
 
 export type Admit = (request: Request, env: Env) => Promise<Admission>;
 export type Route = (request: Request, env: Env) => Promise<Response>;
 
-/** `Relay` に渡すリクエストで、どの登録で入ったかを伝えるヘッダー。 */
+/** `Relay` に渡すリクエストで、どの登録で入り、いつまでログインしているかを伝えるヘッダー。 */
 export const REGISTRATION_HEADER = "X-Registration";
+export const SIGNED_IN_UNTIL_HEADER = "X-Signed-In-Until";
 
 /**
  * `/api` と `/ws` の入口。`admit` が通さないリクエストには、設定もマシンも触らせない。
@@ -55,6 +56,7 @@ export function createHub(admit: Admit, routes: ReadonlyMap<string, Route> = new
     // 門番だけが読むもの。Relay には要らない。
     for (const name of ["Cookie", "Cf-Access-Jwt-Assertion"]) forwarded.headers.delete(name);
     forwarded.headers.set(REGISTRATION_HEADER, admission.registration);
+    forwarded.headers.set(SIGNED_IN_UNTIL_HEADER, String(admission.signedInUntil));
     return env.RELAY.get(env.RELAY.newUniqueId()).fetch(forwarded);
   };
 

@@ -218,6 +218,21 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("fake>");
   });
 
+  await step("Access の期限が切れると、開いたままの端末も切れ、ログインを頼む", async () => {
+    edge.signedInUntil = Date.now() + 5_000;
+    await page.reload();
+    await shown("fake>");
+    await shown("ログインし直す必要があります。", page, 30_000);
+    const late = Date.now() - edge.signedInUntil;
+    assert.ok(late >= 0);
+    await until("SSH が切れる", () => box.open, (open) => open === 0);
+    await shoot(`${name}-6-signed-out`);
+    await button("ログインする").click();
+    await signIn();
+    await shown("接続中");
+    return `期限から ${late} ms で切れた`;
+  });
+
   await step("ほかのサイトは、この画面を枠に入れることも、登録を外すことも、端末につなぐこともできない", async () => {
     const before = box.accepted;
     const evil = await context.newPage();
@@ -236,7 +251,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     assert.equal(box.accepted, before);
     await evil.close();
     await page.reload();
-    await shown("fake>");
+    await shown("接続中");
   });
 
   await step("登録を外すと登録の画面に戻り、ほかのタブの接続も切れる", async () => {
@@ -245,7 +260,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await page.goto(HUB);
     await button("このブラウザの登録を外す").click();
     await shown("このブラウザの登録を外しますか。");
-    await shoot(`${name}-6-unregister`);
+    await shoot(`${name}-7-unregister`);
     const heights = await page.$$eval(".unregister-ask button", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().height));
     assert.ok(heights.length === 2 && heights.every((height) => height >= 44), String(heights));
     await button("やめる").click();
@@ -269,7 +284,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("このブラウザの登録が切れたか、外されました。", other, 30_000);
     const elapsed = Math.round(performance.now() - startedAt);
     await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
-    await shoot(`${name}-7-other-tab`);
+    await shoot(`${name}-8-other-tab`);
     await button("登録する").click();
     await shown("このブラウザを登録する");
     return `ほかのタブは ${elapsed} ms で切れた`;

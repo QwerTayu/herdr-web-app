@@ -484,17 +484,21 @@ describe("登録を外す", () => {
     expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
   });
 
-  test("つながっている接続も、外すか 30 日たつと終わる。ほかの登録の接続は続く", { timeout: 60_000 }, async () => {
+  test("つながっている接続も、外すか 30 日たつか、Access の期限が切れると終わる。ほかの接続は続く", { timeout: 60_000 }, async () => {
     const leaving = await newBrowser();
     const expiring = await newBrowser();
     const [last] = await sql("SELECT token_hash FROM registrations ORDER BY expires_at DESC LIMIT 1");
     const [left, expired, staying] = [await open(leaving), await open(expiring), await open(mine)];
-    expect(box.open).toBe(3);
+    const soon = Math.floor(Date.now() / 1000) + 3;
+    const signedOut = await open(mine, await access.token({ claims: { exp: soon } }));
+    expect(box.open).toBe(4);
 
     await post("/api/unregister", { cookie: leaving });
     await sql("UPDATE registrations SET expires_at = ? WHERE token_hash = ?", Date.now() - 1, String(last?.token_hash));
-    await waitFor("2 本が閉じる", () => left.closeCode() !== null && expired.closeCode() !== null, 20_000);
-    expect([left.closeCode(), expired.closeCode()]).toEqual([1011, 1011]);
+    const ending = [left, expired, signedOut];
+    await waitFor("3 本が閉じる", () => ending.every(({ closeCode }) => closeCode() !== null), 20_000);
+    expect(Date.now()).toBeGreaterThanOrEqual(soon * 1000);
+    expect(ending.map(({ closeCode }) => closeCode())).toEqual([1011, 1011, 1011]);
     await waitFor("その SSH も切れる", () => box.open === 1);
 
     // 残る 1 本も、同じころに確かめられている。

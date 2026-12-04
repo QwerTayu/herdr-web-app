@@ -16,7 +16,7 @@ const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1"]);
  * 入れるだけなので、外から届いたときに断れるのは、これを偽らない相手まで。外に出さない守りは、127.0.0.1 だけで待つこと。
  */
 const admitLocal: Admit = async (request) => {
-  if (isOurPage(request)) return { kind: "admitted", registration: "local" };
+  if (isOurPage(request)) return { kind: "admitted", registration: "local", signedInUntil: Infinity };
   return { kind: "refused", response: new Response("Forbidden", { status: 403 }) };
 };
 

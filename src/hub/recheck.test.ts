@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Ending } from "./pipe.ts";
-import { RECHECK_MS, whileRegistered } from "./recheck.ts";
+import { RECHECK_MS, whileAdmitted } from "./recheck.ts";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-function start(isRegistered: () => Promise<boolean>) {
+function start(isAdmitted: () => Promise<boolean>) {
   const endings: Ending[] = [];
   let hungUp = 0;
-  const check = vi.fn(isRegistered);
-  const hangUp = whileRegistered(check, () => () => void hungUp++)({
+  const check = vi.fn(isAdmitted);
+  const hangUp = whileAdmitted(check, () => () => void hungUp++)({
     opened() {},
     data() {},
     ended: (ending) => endings.push(ending),

@@ -17,8 +17,8 @@ export const EVIL = "https://evil.example.com";
 const HOP_BY_HOP = /^(host|connection|upgrade|content-length|transfer-encoding|sec-websocket-.*)$/;
 
 export class Edge {
-  /** Access にログインしているか。期限が切れたことにするときは false にする。 */
-  signedIn = false;
+  /** Access のログインが切れる時刻（1970 年からのミリ秒）。 */
+  signedInUntil = 0;
   readonly #access: FakeAccess;
   readonly #hub: LocalHub;
   readonly #sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
@@ -37,6 +37,15 @@ export class Edge {
     this.#server.on("upgrade", (request, socket, head) => {
       this.#upgrade(request, socket, head).catch((error) => socket.destroy(error));
     });
+  }
+
+  get signedIn(): boolean {
+    return Date.now() < this.signedInUntil;
+  }
+
+  /** ログインは 1 時間続く。 */
+  set signedIn(signedIn: boolean) {
+    this.signedInUntil = signedIn ? Date.now() + 3_600_000 : 0;
   }
 
   async listen(): Promise<number> {
@@ -101,6 +110,7 @@ export class Edge {
   async #headers(request: IncomingMessage): Promise<Record<string, string>> {
     const given = Object.entries(request.headers).filter(([name]) => !HOP_BY_HOP.test(name) && !name.startsWith(":"));
     const headers = Object.fromEntries(given.map(([name, value]) => [name, String(value)]));
-    return { ...headers, "cf-access-jwt-assertion": await this.#access.token() };
+    const exp = Math.floor(this.signedInUntil / 1000);
+    return { ...headers, "cf-access-jwt-assertion": await this.#access.token({ claims: { exp } }) };
   }
 }

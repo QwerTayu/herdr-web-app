@@ -1,4 +1,4 @@
-import { readSubject } from "./access.ts";
+import { readSignIn, type SignIn } from "./access.ts";
 import { readGateConfig } from "./config.ts";
 import { cookieFor, EXPIRED_COOKIE, hashOf, newToken, readTokenHash } from "./cookie.ts";
 import { gateOf } from "./gate.ts";
@@ -13,7 +13,7 @@ export const admit: Admit = async (request, env) => {
   if (registration === null || (await gateOf(env).ownerOf(registration)) !== visitor.subject) {
     return { kind: "refused", response: refuse("register") };
   }
-  return { kind: "admitted", registration };
+  return { kind: "admitted", registration, signedInUntil: visitor.until };
 };
 
 /** 1Password の番号を確かめて、このブラウザを登録する。 */
@@ -56,14 +56,14 @@ export const registrationRoutes: ReadonlyMap<string, Route> = new Map([
 ]);
 
 type Visitor =
-  | { readonly kind: "signedIn"; readonly subject: string }
+  | ({ readonly kind: "signedIn" } & SignIn)
   | { readonly kind: "refused"; readonly response: Response };
 
 /** このアプリの画面から、Access でログインした人が送ったものかを確かめる。 */
 async function identify(request: Request, env: Env): Promise<Visitor> {
   if (!isFromOurPage(request)) return { kind: "refused", response: refuse("foreignPage") };
-  const subject = await readSubject(request, readGateConfig(env));
-  return subject === null ? { kind: "refused", response: refuse("signIn") } : { kind: "signedIn", subject };
+  const signIn = await readSignIn(request, readGateConfig(env));
+  return signIn === null ? { kind: "refused", response: refuse("signIn") } : { kind: "signedIn", ...signIn };
 }
 
 /**

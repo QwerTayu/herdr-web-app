@@ -28,19 +28,26 @@ function keysOf(issuer: string): JWTVerifyGetKey {
   return keys;
 }
 
-/** Access でログインした人の ID。ログインし直す必要があれば null。確かめられなければ reject する。 */
-export async function readSubject(request: Request, { issuer, audience }: GateConfig): Promise<string | null> {
+export interface SignIn {
+  /** ログインした人の ID。 */
+  readonly subject: string;
+  /** ログインが切れる時刻（1970 年からのミリ秒）。 */
+  readonly until: number;
+}
+
+/** Access のログイン。ログインし直す必要があれば null。確かめられなければ reject する。 */
+export async function readSignIn(request: Request, { issuer, audience }: GateConfig): Promise<SignIn | null> {
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (token === null) return null;
   try {
-    const { payload } = await jwtVerify(token, keysOf(issuer), {
+    const { payload: { sub, exp } } = await jwtVerify(token, keysOf(issuer), {
       algorithms: ["RS256"],
       issuer,
       audience,
       requiredClaims: ["exp"],
     });
-    // 人ではなく、サービストークンで入ったときは空になる。
-    return typeof payload.sub === "string" && payload.sub !== "" ? payload.sub : null;
+    // sub は、人ではなく、サービストークンで入ったときは空になる。
+    return typeof sub === "string" && sub !== "" && exp !== undefined ? { subject: sub, until: exp * 1000 } : null;
   } catch (error) {
     if (!BAD_TOKEN.some((type) => error instanceof type)) throw error;
     // 「unexpected "aud" claim value」のような文で、JWT の中身は入らない。
