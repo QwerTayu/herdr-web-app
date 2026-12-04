@@ -159,7 +159,7 @@ describe("ファイルを端末のそばに置く", () => {
 
   test("速い回線では、分けて送っても往復に時間を取られない", async () => {
     const connection = await open(new SlowCore(FAST));
-    const { ms } = await finish(connection.put(options(pattern(4 * 1024 * 1024))));
+    const { ms } = await finish(connection.put(options(new Uint8Array(4 * 1024 * 1024))));
     // 送るだけで 0.45 秒かかる大きさ。
     expect(ms).toBeLessThan(2_000);
   });

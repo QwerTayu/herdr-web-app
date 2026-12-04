@@ -5,6 +5,13 @@ import { encodeFrame, type Frame, FrameDecoder, type Terminal } from "../../prot
 const encode = (text: string) => new TextEncoder().encode(text);
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
+function decodeBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 export function terminal(address: string, fields: Partial<Terminal> = {}): Terminal {
   return {
     address,
@@ -69,7 +76,7 @@ export class FakeFiles {
     const put = this.#unfinished.get(params.transfer);
     switch (method) {
       case "terminal.put": {
-        const bytes = Uint8Array.from(atob(params.data), (char) => char.charCodeAt(0));
+        const bytes = decodeBase64(params.data);
         this.received += bytes.length;
         return this.#land(params.terminal, params.name, bytes);
       }
@@ -78,7 +85,7 @@ export class FakeFiles {
         return { result: { transfer: params.transfer } };
       case "terminal.put_chunk": {
         if (!put || put.bytes.length !== params.offset) throw new Error("続きではないかたまりが届いた");
-        const piece = Uint8Array.from(atob(params.data), (char) => char.charCodeAt(0));
+        const piece = decodeBase64(params.data);
         this.received += piece.length;
         const bytes = new Uint8Array(put.bytes.length + piece.length);
         bytes.set(put.bytes);

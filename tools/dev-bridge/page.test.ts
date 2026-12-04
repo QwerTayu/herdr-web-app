@@ -638,12 +638,19 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
 
       test("一覧の上では送らない。落としたファイルを、ブラウザが開くこともない", async () => {
         await openPage(DEVICES.desktop);
-        const channel = await choose("t1");
+        await choose("t1");
         await dropAt(".list", save("a.txt", "a"));
-        await page.keyboard.type("!");
-        await until(() => line.typed(channel) === "!");
-        expect(page.url()).toBe(bridge.url);
-        expect(core.files.received).toBe(0);
+        // 送る順に並ぶので、次に送ったものだけが届いていれば、一覧に落としたものは送っていない。
+        await dropAt(".xterm-screen", save("b.txt", "b"));
+        await landed(1);
+        expect(core.files.landed.map(({ name }) => name)).toEqual(["b.txt"]);
+        // ページが止めなかったファイルを、ブラウザは開く。DevTools から落としても開かないので、止めたかどうかを見る。
+        const stopped = await page.evaluate(`["dragover", "drop"].map((type) => {
+          const dataTransfer = new DataTransfer();
+          dataTransfer.items.add(new File(["a"], "a.txt"));
+          return !document.querySelector(".list").dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+        })`);
+        expect(stopped).toEqual([true, true]);
       });
     });
 
