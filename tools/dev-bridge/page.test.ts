@@ -90,6 +90,30 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel) === "ls");
   });
 
+  test("端末を選ぶまで、Tab で見えない端末に入らない", async () => {
+    await openPage(DEVICES.desktop);
+    await page.waitForSelector('[data-address="t2"]');
+    const visited = async (): Promise<string[]> => {
+      const places: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press("Tab");
+        places.push((await page.evaluate("document.activeElement.dataset.address ?? document.activeElement.className")) as string);
+      }
+      return places;
+    };
+    const before = await visited();
+    expect(before).toContain("t2");
+    expect(before).not.toContain("xterm-helper-textarea");
+
+    const channel = await choose("t1");
+    await page.keyboard.press("Tab");
+    await until(() => line.typed(channel) === "\t");
+    await page.goBack();
+    // 見えなくなった端末から、フォーカスが外れる。
+    await page.waitForFunction("document.activeElement === document.body");
+    expect(await visited()).not.toContain("xterm-helper-textarea");
+  });
+
   test.each([
     { encoding: "SGR", mode: "\x1b[?1003h\x1b[?1006h", click: "\x1b[<0;", move: "\x1b[<35;" },
     { encoding: "古い形", mode: "\x1b[?1003h", click: "\x1b[M ", move: "\x1b[MC" },

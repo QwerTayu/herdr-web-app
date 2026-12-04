@@ -87,8 +87,15 @@ function TerminalTitle({ target, ended, onBack }: TitleProps) {
   );
 }
 
-function ScreenArea({ app }: { app: App }) {
+function ScreenArea({ app: { pane } }: { app: App }) {
   const area = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => (area.current ? app.pane.mount(area.current) : undefined), [app]);
+  useLayoutEffect(() => (area.current ? pane.mount(area.current) : undefined), [pane]);
+  // 選ぶ前の xterm は見えない。Tab で入ると、xterm が Tab を受け取るので出られなくなる。
+  // 描き直しを待たずに変えないと、選んですぐの pane.focus() が効かない。
+  useLayoutEffect(() => {
+    const update = () => area.current?.toggleAttribute("inert", pane.target === null);
+    update();
+    return pane.state.subscribe(update);
+  }, [pane]);
   return <div class="screen" ref={area} />;
 }
