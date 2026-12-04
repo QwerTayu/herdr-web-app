@@ -6,8 +6,12 @@ import { Store } from "./store.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 import { Workspace } from "./workspace.ts";
 
-const block = (address: string) => ({ id: `p-${address}`, type: "block", content: { terminal: address } });
-const tab = (id: string, ...addresses: string[]) => ({ id, name: id, root: { type: "row", children: addresses.map(block) } });
+const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
+const tab = (id: string, ...addresses: string[]) => ({ id, name: id, root: { type: "row", children: addresses.map((address) => block(address)) } });
+/** タブが 1 つだけの並び。 */
+const only = (...children: object[]) => ({ spaces: [{ id: "web", tabs: [{ id: "dev", name: "dev", root: { type: "row", children } }] }] });
+/** t1 と t2 を重ねて、`front` を見せる。 */
+const stacked = (front: string) => ({ type: "stack", active: `p-${front}`, children: [block("t1"), block("t2")] });
 const LAYOUT = {
   spaces: [
     { id: "web", name: "web", tabs: [tab("dev", "t1", "t2"), tab("logs", "t3")] },
@@ -118,6 +122,39 @@ describe("タブを開くと", () => {
     workspace.openSpace("box", notes);
     workspace.openSpace("box", web);
     expect(active()).toBe("t3");
+  });
+
+  describe.each([
+    ["広い画面", true],
+    ["狭い画面", false],
+  ])("重ねた裏と、隠した場所の端末は、人が選ぶまで見せない（%s）", (_, isWide) => {
+    test.each([
+      ["重ねた裏", [stacked("t2"), block("t3")], ["t2", "t3"]],
+      ["隠した場所", [block("t1", { hidden: true }), block("t2"), block("t3")], ["t2", "t3"]],
+      ["見える端末がない", [block("t1", { hidden: true }), { id: "m", type: "block", content: { mod: "files" } }], []],
+    ])("%s", async (_, children, visible) => {
+      wide.set(isWide);
+      await rewrite(only(...children));
+      openTab("dev");
+      await mount();
+      const expected = isWide ? visible : visible.slice(0, 1);
+      expect([shown(), active(), attaches()]).toEqual([expected, expected[0] ?? null, isWide ? expected : expected.map((address) => `${address} chosen`)]);
+
+      openTerminal("t1");
+      await mount();
+      expect([shown(), active(), attaches().at(-1)]).toEqual([["t1"], "t1", "t1 chosen"]);
+    });
+  });
+
+  test("狭い画面では、重ねた裏の端末を選んで見ていたタブに戻ると、またその端末を見せる。広い画面では、アプリと同じ並びに戻る", async () => {
+    await rewrite({ spaces: [...only(stacked("t2"), block("t3")).spaces, { id: "notes", tabs: [tab("draft", "t4")] }] });
+    for (const isWide of [false, true]) {
+      wide.set(isWide);
+      openTerminal("t1");
+      openTab("draft");
+      openTab("dev");
+      expect([shown(), active()]).toEqual(isWide ? [["t2", "t3"], "t2"] : [["t1"], "t1"]);
+    }
   });
 
   test("狭い画面では、打つ先の端末にだけつなぐ。1 つずつ替えると、前の端末から離れる", async () => {
@@ -250,6 +287,34 @@ describe("アプリで並びが変わったら", () => {
     const view = opened();
     expect([view?.kind === "view" && view.view.place?.tab.id, shown(), active()]).toEqual(["draft", ["t4"], null]);
     expect(history.entries).toEqual(["list", { machine: "box", tab: "draft", address: "t1" }]);
+  });
+
+  test("見ているだけのときに重ねた表が替わったら、アプリと同じに見せる。人が選ぶまで、打つ先も大きさも決めない", async () => {
+    await rewrite(only(stacked("t1"), block("t3")));
+    openTab("dev");
+    await mount();
+    expect([shown(), active()]).toEqual([["t1", "t3"], "t1"]);
+    await rewrite(only(stacked("t2"), block("t3")));
+    await mount();
+    expect([shown(), active(), attaches()]).toEqual([["t2", "t3"], null, ["t1", "t3", "t2"]]);
+  });
+
+  test.each([
+    ["打っていた", () => openTab("dev"), (browser?: ScreenInput) => browser?.typed("ls")],
+    ["押した", () => openTab("dev"), (browser?: ScreenInput) => browser?.pressed()],
+    ["一覧から選んだ", () => openTerminal("t1"), () => {}],
+  ])("%s端末は、重ねた裏に回っても、つないだまま見せ続ける", async (_, open, use) => {
+    await rewrite(only(stacked("t1"), block("t3")));
+    open();
+    const [first] = browsers;
+    await mount();
+    use(first);
+    const using = workspace.panes.active;
+    await rewrite(only(stacked("t2"), block("t3")));
+    expect([shown(), active(), workspace.panes.active]).toEqual([["t1"], "t1", using]);
+    // 拡大を戻すと、アプリと同じ並びになる。
+    workspace.toggleZoom(using?.key ?? "");
+    expect([shown(), active()]).toEqual([["t2", "t3"], null]);
   });
 
   test("狭い画面で、打つ先が決まらないまま見せた端末も、左に端末が足されて、ほかに替わらない", async () => {

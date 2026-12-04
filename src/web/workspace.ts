@@ -1,5 +1,5 @@
 import type { Space } from "../protocol/index.ts";
-import { terminalsOf } from "./layout.ts";
+import { terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Machine } from "./machine.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
 import { type ListedTerminal, type Source, sourceOf, type TabPlace } from "./overview.ts";
@@ -36,6 +36,8 @@ export class Workspace {
   #resuming = false;
   /** 全面にした端末の住所。このブラウザの中だけのこと。 */
   #zoomed: string | null = null;
+  /** 一覧から選んだ端末の `key`。`Pane` ができる前から、重ねた裏にあっても見せると決めるため。 */
+  #picked: string | null = null;
   /** space で最後に見ていたタブ。 */
   readonly #lastTabs = new Map<string, string>();
   /** タブで最後に打つ先だった端末の住所。 */
@@ -56,12 +58,14 @@ export class Workspace {
     return this.#state;
   }
 
-  /** 人が一覧かタブの段から、タブを選んだ。前に見ていた端末か、初めの端末を打つ先にする。 */
+  /** 人が一覧かタブの段から、タブを選んだ。前に見ていた端末か、アプリで見えている初めの端末を打つ先にする。 */
   openTab({ machine, tab }: TabPlace): void {
-    const addresses = terminalsOf(tab);
+    const visible = visibleTerminalsOf(tab);
     const last = this.#lastTerminals.get(keyOf(machine, tab.id));
-    const address = last !== undefined && addresses.includes(last) ? last : (addresses[0] ?? null);
-    this.#go({ machine, tab: tab.id, address });
+    // 狭い画面では、重ねた裏の端末も、段から選んで見る。
+    const isOpenable = last !== undefined && (this.wide.get() ? visible : terminalsOf(tab)).includes(last);
+    this.#picked = null;
+    this.#go({ machine, tab: tab.id, address: isOpenable ? last : (visible[0] ?? null) });
     this.#chooseOnly();
   }
 
@@ -72,8 +76,9 @@ export class Workspace {
   }
 
   /** 人が一覧から、端末を 1 つ選んだ。 */
-  openTerminal({ tabs, routes }: ListedTerminal): void {
+  openTerminal({ key, tabs, routes }: ListedTerminal): void {
     const [place] = tabs;
+    this.#picked = key;
     this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address } : { ...routes[0], tab: null });
     this.panes.active?.choose();
   }
@@ -154,7 +159,9 @@ export class Workspace {
       this.panes.show(new Map(), null);
       return null;
     }
-    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed });
+    const used = [...this.panes.shown.values()].filter(({ wasChosen }) => wasChosen).map(({ key }) => key);
+    const picked = new Set(this.#picked === null ? used : [...used, this.#picked]);
+    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked });
     if (!view) {
       this.panes.show(new Map(), null);
       return { kind: "waiting", machine };

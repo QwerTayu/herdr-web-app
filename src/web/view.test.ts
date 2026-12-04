@@ -15,8 +15,8 @@ function box(tabs: Record<string, object>, terminals: readonly Terminal[], name 
   return { name, online: true, terminals, layout: { spaces, core: { id: `id-${name}`, name }, machines: [] } };
 }
 
-const PC = { wide: true, zoomed: null };
-const PHONE = { wide: false, zoomed: null };
+const PC = { wide: true, zoomed: null, picked: new Set<string>() };
+const PHONE = { ...PC, wide: false };
 
 const select = (tab: string | null, address: string | null): Selection => ({ machine: "box", tab, address });
 
@@ -43,14 +43,16 @@ describe("広い画面", () => {
   });
 
   test("全面にした端末だけを見せる。別の端末を打つ先にすると、元の並びに戻る", () => {
-    const options = { wide: true, zoomed: "t1" };
+    const options = { ...PC, zoomed: "t1" };
     expect(summaryOf(viewOf(sources, select("dev", "t1"), options))).toEqual({ tab: "dev", slots: ["t1"], active: "t1", zoomed: true });
     expect(summaryOf(viewOf(sources, select("dev", "t2"), options))?.slots).toEqual(["t1", "t2", "files"]);
   });
 
-  test("重ねた裏や、隠した場所にある端末を選ぶと、それだけを見せる", () => {
+  test("重ねた裏や、隠した場所にある端末は、人が選んだときだけ、それだけを見せる", () => {
     const hidden = [box({ dev: row(block("t1"), { type: "stack", active: "p-t2", children: [block("t2"), block("t3")] }) }, terminals)];
-    expect(summaryOf(viewOf(hidden, select("dev", "t3"), PC))).toEqual({ tab: "dev", slots: ["t3"], active: "t3", zoomed: true });
+    const key = viewOf(hidden, select("dev", "t3"), PC)?.terminals[2]?.key ?? "";
+    expect(summaryOf(viewOf(hidden, select("dev", "t3"), { ...PC, picked: new Set([key]) }))).toEqual({ tab: "dev", slots: ["t3"], active: "t3", zoomed: true });
+    expect(summaryOf(viewOf(hidden, select("dev", "t3"), PC))).toEqual({ tab: "dev", slots: ["t1", "t2"], active: null, zoomed: false });
   });
 
   test("打つ先だった端末が並びから消えたら、人が選ぶまで、打つ先を決めない", () => {
@@ -71,8 +73,10 @@ describe("狭い画面", () => {
     expect(view?.terminals.map(({ address }) => address)).toEqual(["t1", "t2"]);
   });
 
-  test("打つ先が決まっていなければ、初めの端末を見せる", () => {
+  test("打つ先が決まっていなければ、アプリで見えている初めの端末を見せる", () => {
     expect(summaryOf(viewOf(sources, select("dev", null), PHONE))?.slots).toEqual(["t1"]);
+    const hidden = [box({ dev: row(block("t1", { hidden: true }), block("t2")) }, terminals)];
+    expect(summaryOf(viewOf(hidden, select("dev", null), PHONE))?.slots).toEqual(["t2"]);
   });
 
   test("見ていた端末が並びから消えても、別の端末に替えず、最後の画面を見せておく", () => {

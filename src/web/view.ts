@@ -1,5 +1,5 @@
 import type { PaneContent, Terminal } from "../protocol/index.ts";
-import { type AgentStatus, type PlacedPane, placePanes, type Rect, terminalsOf } from "./layout.ts";
+import { type AgentStatus, type PlacedPane, placePanes, type Rect, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Selection } from "./navigation.ts";
 import { findTerminal, type Place, type Source, type TabPlace, terminalKey, type TerminalPlace } from "./overview.ts";
 
@@ -42,10 +42,12 @@ type Options = {
   readonly wide: boolean;
   /** 全面にした端末の住所。 */
   readonly zoomed: string | null;
+  /** 人が選んだか、使った端末の `key`。打つ先なら、重ねた裏や隠した場所にあっても、それだけを見せる。 */
+  readonly picked: ReadonlySet<string>;
 };
 
 /** 並びがまだ読めていなければ、どこにある端末かわからないので null。 */
-export function viewOf(sources: readonly Source[], selection: Selection, { wide, zoomed }: Options): View | null {
+export function viewOf(sources: readonly Source[], selection: Selection, { wide, zoomed, picked }: Options): View | null {
   if (!sources.find(({ name }) => name === selection.machine)?.layout) return null;
   const at = locate(sources, selection);
   const machine = at?.machine ?? selection.machine;
@@ -68,15 +70,17 @@ export function viewOf(sources: readonly Source[], selection: Selection, { wide,
   const terminals = terminalsOf(at.tab).map(describe);
   const chosen = terminals.find((terminal) => terminal.address === address) ?? null;
   const placed = placePanes(at.tab);
+  const visible = visibleTerminalsOf(at.tab);
   if (wide) {
-    const isPlaced = placed.some(({ pane: { content } }) => content.kind === "terminal" && content.address === address);
-    if (chosen && (zoomed === address || !isPlaced)) {
+    const isVisible = chosen !== null && visible.includes(chosen.address);
+    if (chosen && (zoomed === address || (!isVisible && picked.has(chosen.key)))) {
       return { place, terminals, slots: [alone(chosen)], active: chosen, zoomed: true };
     }
-    return { place, terminals, slots: arrange(placed, terminals), active: chosen, zoomed: false };
+    return { place, terminals, slots: arrange(placed, terminals), active: isVisible ? chosen : null, zoomed: false };
   }
   // 見ていた端末が並びから消えても、最後の画面を見せておく。見ていない間に打つ先を替えない。
-  const active = chosen ?? (selection.address === null ? (terminals[0] ?? null) : describe(selection.address));
+  const first = terminals.find((terminal) => terminal.address === visible[0]) ?? null;
+  const active = chosen ?? (selection.address === null ? first : describe(selection.address));
   return { place, terminals, slots: active ? [alone(active)] : arrange(placed, terminals), active, zoomed: false };
 }
 

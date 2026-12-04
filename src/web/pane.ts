@@ -94,6 +94,7 @@ export class Pane {
   #fit: Size | null = null;
   #active = false;
   #focused = false;
+  #wasChosen = false;
   #mounted = false;
   #focusesWhenMounted = false;
   #entered = 0;
@@ -138,6 +139,11 @@ export class Pane {
     return this.#active;
   }
 
+  /** 人がこの端末を選んだか、使った。開いたタブで見えているだけなら false。切れてつなぎ直しても、変わらない。 */
+  get wasChosen(): boolean {
+    return this.#wasChosen;
+  }
+
   /** 打つ先を決めるのは、`Panes` だけ。 */
   setActive(active: boolean): void {
     this.#active = active;
@@ -161,6 +167,7 @@ export class Pane {
 
   /** 人がこの端末を選んだ。並べて見せているだけの端末は、選ぶまで、端末の大きさを変えない。 */
   choose(): void {
+    this.#wasChosen = true;
     const link = this.#link;
     if (link && (!link.acted || !sameSize(link.actual, link.told))) this.takeSize();
     if (link?.acted) this.#tellFocus(link);
@@ -210,6 +217,7 @@ export class Pane {
   takeSize(): void {
     const link = this.#link;
     if (!link || !this.#fit) return;
+    this.#wasChosen = true;
     link.told = this.#fit;
     link.acted = true;
     link.stream.resize(link.told.cols, link.told.rows);
@@ -231,6 +239,7 @@ export class Pane {
     const link = this.#link;
     if (!link) return false;
     if (this.#fit && !sameSize(link.told, this.#fit)) this.takeSize();
+    this.#wasChosen = true;
     link.acted = true;
     this.#tellFocus(link);
     send(link.stream);

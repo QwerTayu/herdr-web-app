@@ -14,6 +14,11 @@ export function terminalsOf(tab: Tab): readonly string[] {
   return [...new Set(panesOf(tab).flatMap(({ content }) => (content.kind === "terminal" ? [content.address] : [])))];
 }
 
+/** そのうち、アプリでいま見えているもの。重ねた裏のものと、隠したものは入らない。 */
+export function visibleTerminalsOf(tab: Tab): readonly string[] {
+  return [...new Set(placePanes(tab).flatMap(({ pane: { content } }) => (content.kind === "terminal" ? [content.address] : [])))];
+}
+
 /** タブの大きさの `share` 倍に `px` を足した長さ。CSS では `calc(100% * share + px)`。 */
 export type Length = { readonly share: number; readonly px: number };
 
