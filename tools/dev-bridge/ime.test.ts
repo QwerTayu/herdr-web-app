@@ -220,12 +220,52 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("あい\x7f");
     });
 
+    describe("決めた文字を変換し直すと、端末でも書き換わる", () => {
+      /** 入力欄の `start` から `end` までを変換し直して、`text` に決める。 */
+      const reconvert = async (text: string, start: number, end: number) => {
+        const caret = { selectionStart: text.length, selectionEnd: text.length };
+        await cdp.send("Input.imeSetComposition", { text, ...caret, replacementStart: start, replacementEnd: end });
+        await commit(text);
+      };
+
+      test("前の方だけが変わったら、変わらない後ろも打ち直す", async () => {
+        await commit("記者が");
+        await reconvert("貴社が", 0, 3);
+        expect(await typedSoFar()).toBe("記者が\x7f\x7f\x7f貴社が");
+      });
+
+      test("途中の文字が減っただけでも、後ろを打ち直す", async () => {
+        await commit("行なう");
+        await reconvert("行う", 0, 3);
+        expect(await typedSoFar()).toBe("行なう\x7f\x7fう");
+      });
+
+      test("決めたあとにほかのキーを打っていたら、そのキーの文字を消さない", async () => {
+        await commit("会");
+        await page.keyboard.type("abc");
+        await reconvert("回", 0, 1);
+        expect(await typedSoFar()).toBe("会abc回");
+      });
+
+      test("間にほかのキーを打っていても、最後に決めた文字だけなら、書き換わる", async () => {
+        await commit("会");
+        await page.keyboard.type("abc");
+        await commit("う");
+        await reconvert("鵜", 1, 2);
+        await reconvert("買う", 0, 2);
+        expect(await typedSoFar()).toBe("会abcう\x7f鵜買う");
+      });
+    });
+
     test("入力欄の途中に入れても、入れた文字だけを送る", async () => {
       await commit("あい");
       // iPhone と iPad では、「空白」を長く押して、入力欄の中のカーソルを動かせる。
       await page.evaluate("document.activeElement.setSelectionRange(1, 1)");
       await commit("う");
-      expect(await typedSoFar()).toBe("あいう");
+      // 入力欄の終わりは「い」、端末の終わりは「う」なので、「い」を変換し直しても、「う」を消さない。
+      await page.evaluate("document.activeElement.setSelectionRange(2, 3)");
+      await commit("胃");
+      expect(await typedSoFar()).toBe("あいう胃");
     });
 
     describe("端末の文字を選んでから打っても、端末に打ってある文字を消さない", () => {

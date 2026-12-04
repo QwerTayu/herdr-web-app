@@ -33,29 +33,35 @@ const DELETE = "\x7f";
 /** 開いた xterm の入力欄に入った文字を、xterm の代わりに、打ったものとして送る。 */
 export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTextAreaElement): void {
   let edit: Edit | null = null;
-  /** 最後に送ったあとの中身。そのあとに、人が打つほかのことで変わったかもしれなければ null。 */
-  let sent: string | null = "";
+  /** 入力欄の終わりの、端末の終わりにも打ってある文字。この中が書き換わったら、端末でも打ち直す。 */
+  let shared = "";
 
   const start = (composing: boolean) => {
     const { value, selectionStart, selectionEnd } = field;
     // 前と同じ所を選び直すと、onSelectionChange は来ない。
-    if (xterm.hasSelection()) sent = null;
-    // 選ばれている文字は、打つと置き換わる。端末に打ったものとは限らなければ、初めからないものとして比べる。
-    edit = { before: sent === null ? value.slice(0, selectionStart) + value.slice(selectionEnd) : value, composing };
+    if (xterm.hasSelection() || !value.endsWith(shared)) shared = "";
+    // 選ばれている文字は、打つと置き換わる。端末の終わりにあるとは限らなければ、初めからないものとして比べる。
+    const replaces = selectionStart < value.length - shared.length;
+    edit = { before: replaces ? value.slice(0, selectionStart) + value.slice(selectionEnd) : value, composing };
   };
   const finish = ({ before }: Edit) => {
     edit = null;
-    const after = field.value;
-    const { removed, inserted } = difference([...before], [...after]);
-    const text = (before === sent ? DELETE.repeat(removed) : "") + inserted;
+    const { removed, inserted, tail } = difference([...before], [...field.value]);
+    const known = before.endsWith(shared) ? [...shared] : [];
+    const back = removed + tail.length;
+    // 途中に入っただけなら、入れた文字だけを打つ。端末のカーソルは、いつも終わりにある。
+    const retypes = back <= known.length && (removed > 0 || tail.length === 0);
+    const typed = (retypes ? [...inserted, ...tail] : inserted).join("");
+    const text = (retypes ? DELETE.repeat(back) : "") + typed;
     if (!text) return;
-    // この中で選択が外れ、sent は null になる。
+    // この中で選択が外れ、shared は空になる。
     xterm.input(text);
-    sent = after;
+    if (retypes) shared = known.slice(0, known.length - back).join("") + typed;
+    else shared = tail.length > 0 ? "" : typed;
   };
   // 端末の文字を選ぶと、xterm は、それを入力欄に置いて選ぶことがある。Cmd+A では、入力欄の中身もすべて選ばれる。
   xterm.onSelectionChange(() => {
-    sent = null;
+    shared = "";
   });
 
   // 入力欄より先に受け取る。
@@ -74,8 +80,11 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
   listen("compositionend", () => {
     if (edit?.composing) finish(edit);
   });
-  // xterm が keypress で送った文字（大文字など）を、入力欄にも入れない。
-  xterm.onKey(({ domEvent }) => domEvent.preventDefault());
+  xterm.onKey(({ domEvent }) => {
+    shared = "";
+    // xterm が keypress で送った文字（大文字など）を、入力欄にも入れない。
+    domEvent.preventDefault();
+  });
   // xterm は charCode の 1 文字だけを送るので、iPhone の「❤️」などが欠ける。入力欄に入れて受け取る。
   listen("keypress", (event) => {
     if (event.key !== String.fromCharCode(event.charCode)) event.stopPropagation();
@@ -93,12 +102,15 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
   helper.keydown = (event) => !event.isComposing && keydown(event);
 }
 
-/** `before` の 1 か所を書き換えて `after` にしたときの、消えた文字の数と、入った文字。 */
-function difference(before: readonly string[], after: readonly string[]): { removed: number; inserted: string } {
+type Difference = { readonly removed: number; readonly inserted: readonly string[]; readonly tail: readonly string[] };
+
+/** `before` の 1 か所を書き換えて `after` にしたときの、消えた文字の数と、入った文字と、その後ろの変わらない文字。 */
+function difference(before: readonly string[], after: readonly string[]): Difference {
   const shorter = Math.min(before.length, after.length);
   let head = 0;
   while (head < shorter && before[head] === after[head]) head++;
   let tail = 0;
   while (tail < shorter - head && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
-  return { removed: before.length - head - tail, inserted: after.slice(head, after.length - tail).join("") };
+  const end = after.length - tail;
+  return { removed: before.length - head - tail, inserted: after.slice(head, end), tail: after.slice(end) };
 }
