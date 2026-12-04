@@ -13,9 +13,13 @@
   // /api と /ws は、同じ名前の画面のファイルがあっても、必ず Worker が受ける
   "assets": { "directory": "./dist/web", "run_worker_first": ["/api/*", "/ws/*"] },
 
-  // つなぎ先のマシン。画面には、書いた順に名前だけが出る。
-  // hostKey は、マシンの /etc/ssh/ssh_host_ed25519_key.pub の中身。合わなければつながない。
   "vars": {
+    // Access のアプリ。この team がこのアプリのために出した JWT だけを通す。
+    // team のドメインは https:// を付けずに書く。AUD は、アプリの画面の「Application Audience (AUD) Tag」。
+    "ACCESS_TEAM_DOMAIN": "example.cloudflareaccess.com",
+    "ACCESS_AUD": "0000000000000000000000000000000000000000000000000000000000000000",
+    // つなぎ先のマシン。画面には、書いた順に名前だけが出る。
+    // hostKey は、マシンの /etc/ssh/ssh_host_ed25519_key.pub の中身。合わなければつながない。
     "MACHINES": {
       "box": {
         "address": "192.0.2.1:22",
@@ -24,14 +28,23 @@
       }
     }
   },
-  // マシンにログインする SSH の秘密鍵。値は `wrangler secret put SSH_KEY < 鍵のファイル` で入れる
-  "secrets": { "required": ["SSH_KEY"] },
+  // SSH_KEY はマシンにログインする秘密鍵。TOTP_SECRET は、ブラウザの登録に使う番号の種（base32）。
+  // 値は README の手順で `wrangler secret put` に標準入力から渡す。ここには書かない。
+  "secrets": { "required": ["SSH_KEY", "TOTP_SECRET"] },
 
   // Cloudflare Mesh のマシンに、Worker から TCP でつなぐ
   "vpc_networks": [{ "binding": "MESH", "network_id": "cf1:network", "remote": true }],
-  // 中継は、ブラウザとの接続 1 本ごとに Durable Object を 1 つ使う
-  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }],
+  // Relay は中継で、ブラウザとの接続 1 本ごとに 1 つ作る。Gate は登録したブラウザの一覧で、全部で 1 つだけ。
+  "durable_objects": {
+    "bindings": [
+      { "name": "RELAY", "class_name": "Relay" },
+      { "name": "GATE", "class_name": "Gate" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Relay"] },
+    { "tag": "v2", "new_sqlite_classes": ["Gate"] }
+  ],
 
   // ssh2 を Workers で動かすための差し替え。わけは AGENTS.md の「Workers で ssh2 を動かす」
   "alias": {

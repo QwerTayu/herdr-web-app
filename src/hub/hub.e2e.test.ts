@@ -1,5 +1,4 @@
-// wrangler.example.jsonc で組み立てた Worker を workerd で動かし、本物の sshd につないで確かめる。
-// 差し替えるのは vars・secret・画面のファイルと、Workers VPC の代わりに 127.0.0.1 へつなぐ MESH だけ。
+// 手元の入口の Worker を workerd で動かし、本物の sshd につないで、中継を確かめる。門番は gate.e2e.test.ts で確かめる。
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -7,8 +6,9 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import ssh2 from "ssh2";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { createTestHarness, experimental_readRawConfig, type TestHarness } from "wrangler";
-import { readConfig } from "./config.ts";
+import type { TestHarness } from "wrangler";
+import { readConfig, readGateConfig } from "./config.ts";
+import { example, startHub, type Vars } from "./testing/local-hub.ts";
 import { Line, makeKey, type Sshd, startSshd, unusedPort, waitFor } from "./testing/local-ssh.ts";
 
 const HELLO = `${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { generation: 1, framed: true } })}\n`;
@@ -23,8 +23,6 @@ const hostKey = makeKey(dir, "host");
 const ecdsaHostKey = makeKey(dir, "host-ecdsa", "ecdsa");
 const otherKey = makeKey(dir, "other");
 const loginKey = makeKey(dir, "login");
-const { rawConfig: example } = experimental_readRawConfig({ config: "wrangler.example.jsonc" });
-type Vars = NonNullable<typeof example.vars>;
 
 const running: { stop(): void }[] = [];
 const keep = <T extends { stop(): void }>(server: T): T => {
@@ -49,26 +47,7 @@ let vars: Vars;
 let hub: TestHarness;
 let origin: string;
 
-/** `main` を渡さなければ、本番の入口を動かす。 */
-async function startHub(vars: Vars, main = example.main): Promise<{ hub: TestHarness; origin: string }> {
-  const { vpc_networks: _, secrets: __, build: ___, ...config } = example;
-  const hub = createTestHarness({
-    workers: [
-      {
-        config: {
-          ...config,
-          ...(main === undefined ? {} : { main }),
-          vars,
-          services: [{ binding: "MESH", service: "mesh" }],
-          assets: { ...config.assets, directory: join(dir, "web") },
-        },
-      },
-      { config: { name: "mesh", main: "src/hub/testing/mesh.ts", compatibility_date: "2026-12-01" } },
-    ],
-  });
-  keep({ stop: () => void hub.close() });
-  return { hub, origin: (await hub.listen()).url.origin };
-}
+const web = join(dir, "web");
 
 const impostorLogins: string[] = [];
 
@@ -161,7 +140,7 @@ beforeAll(async () => {
     },
     SSH_KEY: loginKey.privateKey,
   };
-  ({ hub, origin } = await startHub(vars, "src/hub/testing/entry.ts"));
+  ({ hub, origin } = keep(await startHub({ vars, web, main: "src/hub/testing/entry.ts" })));
 }, 60_000);
 
 afterEach(async () => {
@@ -171,22 +150,6 @@ afterEach(async () => {
 afterAll(() => {
   for (const server of running.reverse()) server.stop();
   rmSync(dir, { recursive: true, force: true });
-});
-
-describe("本番の入口", () => {
-  test("門番が揃うまで、/api と /ws は何が来ても 403 で断る", async () => {
-    const production = await startHub(vars);
-    await withoutSsh(async () => {
-      for (const path of ["/api", "/api/machines", "/api/unknown", "/ws", "/ws/box", "/ws/unknown"]) {
-        for (const headers of [{}, { Origin: production.origin }, { ...UPGRADE, Origin: production.origin }]) {
-          const { status } = await production.hub.fetch(path, { headers });
-          expect({ path, status }).toEqual({ path, status: 403 });
-        }
-      }
-    });
-    expect(await (await production.hub.fetch("/")).text()).toBe("file: index.html");
-    expect((await production.hub.fetch("/unknown")).status).toBe(404);
-  });
 });
 
 describe("手元の入口", () => {
@@ -228,6 +191,7 @@ describe("経路", () => {
 describe("設定", () => {
   test("wrangler.example.jsonc の例は、そのまま読める", () => {
     expect([...readConfig({ ...example.vars, SSH_KEY: "key" }).machines.keys()]).toEqual(["box"]);
+    expect(readGateConfig({ ...example.vars, TOTP_SECRET: "A".repeat(32) }).issuer).toBe("https://example.cloudflareaccess.com");
   });
 
   const cut = { address: "192.0.2.1:22", user: "me", hostKey: "ssh-ed25519 AAAA" };
@@ -237,7 +201,7 @@ describe("設定", () => {
     ["SSH_KEY が公開鍵", (vars) => ({ ...vars, SSH_KEY: loginKey.publicKey }), "SSH_KEY"],
     ["SSH_KEY が鍵でない", (vars) => ({ ...vars, SSH_KEY: "key" }), "SSH_KEY"],
   ])("%sなら、つながずに、場所を書いた 500 を返す", async (_, change, place) => {
-    const broken = await startHub(change(vars), "src/hub/dev.ts");
+    const broken = keep(await startHub({ vars: change(vars), web, main: "src/hub/dev.ts" }));
     await withoutSsh(async () => {
       const response = await broken.hub.fetch("/ws/box", { headers: { ...UPGRADE, Origin: broken.origin } });
       expect(response.status).toBe(500);

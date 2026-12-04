@@ -1,0 +1,522 @@
+// 本番の入口を workerd で動かし、通してはいけないリクエストが、マシンに届く前に断られることを確かめる。
+// 本物と違うのは、Access の公開鍵を testing/access.ts が答えることと、vars・secret・MESH だけ。
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { TestHarness } from "wrangler";
+import { Authenticator, FakeAccess, makeSigningKey, signedWithPublicKey, unsigned } from "./testing/access.ts";
+import { type LocalHub, startHub, type Vars } from "./testing/local-hub.ts";
+import { Line, makeKey, startSshd, waitFor } from "./testing/local-ssh.ts";
+
+const ORIGIN = "https://hub.example.com";
+const EVIL = "https://evil.example.com";
+const COOKIE = "__Host-registration";
+const HELLO = `${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: {} })}\n`;
+const FIFTEEN_MINUTES = 15 * 60_000;
+
+const dir = mkdtempSync(join(tmpdir(), "herdr-gate-"));
+const web = join(dir, "web");
+const access = new FakeAccess();
+const phone = new Authenticator();
+
+const running: { stop(): void }[] = [];
+const keep = <T extends { stop(): void }>(server: T): T => {
+  running.push(server);
+  return server;
+};
+
+/** sshd への回線。つながった数を数える。 */
+let box: Line;
+let vars: Vars;
+let main: LocalHub;
+/** 登録したブラウザの Cookie。 */
+let mine: string;
+
+interface Sent {
+  readonly method?: string;
+  /** Access が付ける JWT。渡さなければ正しいもの、null なら付けない。 */
+  readonly token?: string | null;
+  readonly cookie?: string | null;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: unknown;
+  readonly hub?: TestHarness;
+}
+
+/** 送ったもののうち、ログに出てはいけないもの。 */
+const secrets = new Set<string>();
+
+async function send(path: string, sent: Sent = {}) {
+  const token = sent.token === undefined ? await access.token() : sent.token;
+  const { method = "GET", cookie = null, headers = {}, body, hub = main.hub } = sent;
+  if (token) secrets.add(token);
+  for (const [value] of cookie?.matchAll(/(?<==)[^;]+/g) ?? []) secrets.add(value);
+  // `hub.fetch` は、手元で動かすための中継が、URL の https と Origin を書き換える。Worker に直に渡す。
+  const response = await hub.getWorker().fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(token === null ? {} : { "Cf-Access-Jwt-Assertion": token }),
+      ...(cookie === null ? {} : { Cookie: cookie }),
+      ...headers,
+    },
+    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
+  });
+  if (!response.webSocket) expect(response.headers.get("Cache-Control")).toBe("no-store");
+  return response;
+}
+
+const post = (path: string, sent: Sent = {}) =>
+  send(path, { method: "POST", ...sent, headers: { Origin: ORIGIN, ...sent.headers } });
+
+const upgrade = (path: string, sent: Sent = {}) =>
+  send(path, { ...sent, headers: { Upgrade: "websocket", Origin: ORIGIN, ...sent.headers } });
+
+async function register(code: string, sent: Sent = {}) {
+  secrets.add(code);
+  const response = await post("/api/register", { ...sent, body: { code } });
+  const set = response.headers.get("Set-Cookie");
+  const body = response.status === 204 ? null : await response.json();
+  return { status: response.status, body, set, cookie: set?.split(";")[0] ?? null, response };
+}
+
+/** 登録できることを前提に、新しい登録の Cookie を作る。 */
+async function newBrowser(sent: Sent = {}): Promise<string> {
+  await forgetCodes(sent.hub);
+  const { status, cookie } = await register(phone.code(), sent);
+  if (status !== 204 || cookie === null) throw new Error(`登録できない: ${status}`);
+  return cookie;
+}
+
+async function sql(query: string, ...values: (string | number)[]) {
+  const storage = await main.hub.getWorker().getDurableObjectStorage("GATE", { name: "gate" });
+  return storage.exec(query, ...values);
+}
+
+/** 使われた番号と、間違えた回数を忘れさせる。番号が変わるのを 30 秒待たなくて済む。 */
+async function forgetCodes(hub = main.hub): Promise<void> {
+  const storage = await hub.getWorker().getDurableObjectStorage("GATE", { name: "gate" });
+  await storage.exec("UPDATE codes SET last_step = 0, failures = 0, locked_until = 0");
+}
+
+/** つないで、`hc connect` の返事が届くまで待つ。 */
+async function open(cookie: string, token?: string) {
+  const response = await upgrade("/ws/box", { cookie, ...(token === undefined ? {} : { token }) });
+  const socket = response.webSocket;
+  if (!socket) throw new Error(`WebSocket にならない: ${response.status} ${await response.text()}`);
+  let received = "";
+  let closed: number | null = null;
+  socket.addEventListener("message", ({ data }) => {
+    received += typeof data === "string" ? data : Buffer.from(data).toString();
+  });
+  socket.addEventListener("close", ({ code }) => {
+    closed = code;
+  });
+  socket.accept();
+  socket.send(Buffer.from(HELLO));
+  await waitFor("hello の返事が届く", () => received.includes('"framed":true'));
+  return {
+    close: () => socket.close(),
+    closeCode: () => closed,
+    /** 打ったものが、`hc connect` から返ってくる。 */
+    async echoes(text: string) {
+      received = "";
+      socket.send(Buffer.from(text));
+      await waitFor(`${text} が返る`, () => received === text);
+    },
+  };
+}
+
+/** `act` のあと少し待っても、マシンにつながっていないことを確かめる。 */
+async function withoutSsh(act: () => Promise<void>): Promise<void> {
+  const before = box.accepted;
+  await act();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(box.accepted).toBe(before);
+}
+
+/** マシンの一覧と、マシンへの接続が、どちらも同じ理由で断られる。 */
+async function expectRefused(sent: Sent, status: number, reason: string): Promise<void> {
+  await withoutSsh(async () => {
+    for (const ask of [send, upgrade]) {
+      const response = await ask(ask === send ? "/api/machines" : "/ws/box", sent);
+      expect({ status: response.status, body: await response.json() }).toEqual({ status, body: { reason } });
+    }
+  });
+}
+
+beforeAll(async () => {
+  for (const path of ["web/api", "web/ws"]) mkdirSync(join(dir, path), { recursive: true });
+  // 同じ名前の画面のファイルがあっても、/api と /ws は門番に届く。
+  for (const path of ["index.html", "api/machines", "ws/box"]) writeFileSync(join(web, path), `file: ${path}`);
+  const hostKey = makeKey(dir, "host");
+  const login = makeKey(dir, "login");
+  const command = [process.execPath, join(import.meta.dirname, "testing/fake-hc.mjs"), join(dir, "hc.log")];
+  const sshd = keep(await startSshd({ dir, name: "sshd", hostKeys: [hostKey], login, command }));
+  box = keep(await Line.to(sshd.port));
+  running.push({ stop: access.install() });
+  vars = {
+    ACCESS_TEAM_DOMAIN: access.teamDomain,
+    ACCESS_AUD: access.audience,
+    TOTP_SECRET: phone.secret,
+    MACHINES: {
+      box: { address: `127.0.0.1:${box.port}`, user: userInfo().username, hostKey: hostKey.publicKey },
+    },
+    SSH_KEY: login.privateKey,
+  };
+  secrets.add(phone.secret);
+  main = keep(await startHub({ vars, web }));
+  mine = await newBrowser();
+}, 60_000);
+
+afterEach(async () => {
+  await waitFor("マシンとの接続がすべて閉じる", () => box.open === 0, 5_000).finally(() => box.cut());
+});
+
+afterAll(() => {
+  for (const server of running.reverse()) server.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("通すもの", () => {
+  test("ログインした人の登録したブラウザは、一覧を読めて、マシンにつながる", async () => {
+    const before = box.accepted;
+    const response = await send("/api/machines", { cookie: mine });
+    expect({ status: response.status, body: await response.json() }).toEqual({ status: 200, body: { machines: ["box"] } });
+    const browser = await open(mine);
+    await browser.echoes("typed");
+    expect(box.accepted).toBe(before + 1);
+    browser.close();
+  });
+
+  test("ほかのアプリの Cookie が混ざっていてもよい", async () => {
+    const cookie = `CF_Authorization=x; ${mine}; theme=dark`;
+    expect((await send("/api/machines", { cookie })).status).toBe(200);
+  });
+
+  test("画面のファイルは、門番を通さずに返す。/api と /ws は、同じ名前のファイルがあっても門番に届く", async () => {
+    expect(await (await main.hub.fetch("/")).text()).toBe("file: index.html");
+    expect((await main.hub.fetch("/unknown")).status).toBe(404);
+    for (const path of ["/api", "/api/machines", "/api/unknown", "/ws", "/ws/box"]) {
+      expect((await main.hub.fetch(path)).status).toBe(401);
+    }
+  });
+});
+
+describe("Access の JWT。登録したブラウザでも、正しくなければ 401 で断る", () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  const impostor = makeSigningKey("current");
+  const stranger = makeSigningKey("stranger");
+
+  test.each<[string, () => Promise<string | null>]>([
+    ["ない", async () => null],
+    ["JWT でない", async () => "not-a-jwt"],
+    ["期限切れ", () => access.token({ claims: { exp: now() - 1 } })],
+    ["期限がない", () => access.token({ claims: { exp: undefined } })],
+    ["まだ始まっていない", () => access.token({ claims: { nbf: now() + 600 } })],
+    ["ほかのアプリの aud", () => access.token({ claims: { aud: ["0".repeat(64)] } })],
+    ["aud がない", () => access.token({ claims: { aud: undefined } })],
+    ["ほかの team の発行元", () => access.token({ claims: { iss: "https://evil.cloudflareaccess.com" } })],
+    ["発行元がない", () => access.token({ claims: { iss: undefined } })],
+    ["サービストークン（sub が空）", () => access.token({ claims: { sub: "" } })],
+    ["sub がない", () => access.token({ claims: { sub: undefined } })],
+    ["同じ kid の、別の鍵の署名", () => access.token({ key: impostor })],
+    ["公開鍵の一覧にない鍵の署名", () => access.token({ key: stranger })],
+    ["署名がない（alg none）", async () => unsigned(await access.token())],
+    ["公開鍵を合い言葉にした HS256", async () => signedWithPublicKey(await access.token(), access.key)],
+    ["正しい鍵で、RS256 でない", () => access.token({ key: access.looseKey, alg: "RS512" })],
+    ["中身を書き換えたもの", async () => {
+      const [header, , signature] = (await access.token()).split(".");
+      const [, payload] = (await access.token({ claims: { sub: "someone-else" } })).split(".");
+      return `${header}.${payload}.${signature}`;
+    }],
+  ])("%s", async (_, token) => {
+    await expectRefused({ token: await token(), cookie: mine }, 401, "signIn");
+  });
+
+  test("正しい JWT が、ヘッダーではなく Cookie にあるだけ", async () => {
+    const cookie = `${mine}; CF_Authorization=${await access.token()}`;
+    await expectRefused({ token: null, cookie }, 401, "signIn");
+  });
+
+  test("一覧に alg のない鍵でも、RS256 の署名は通す（上の RS512 は、鍵のせいで断られたのではない）", async () => {
+    const token = await access.token({ key: access.looseKey });
+    expect((await send("/api/machines", { token, cookie: mine })).status).toBe(200);
+  });
+});
+
+describe("Access の公開鍵", () => {
+  test("取れない間は 503 で断り、取れるようになったら通す。取った鍵は使い回す", { timeout: 20_000 }, async () => {
+    const fresh = keep(await startHub({ vars, web }));
+    const failures: (() => Response)[] = [
+      () => new Response("down", { status: 500 }),
+      () => Response.redirect("https://evil.example.com/certs"),
+      () => new Response("<html>"),
+      () => Response.json({ keys: "none" }),
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ];
+    for (const broken of failures) {
+      access.broken = broken;
+      await expectRefused({ hub: fresh.hub, cookie: mine }, 503, "unavailable");
+    }
+    access.broken = null;
+
+    const before = access.asked;
+    const cookie = await newBrowser({ hub: fresh.hub });
+    for (let i = 0; i < 10; i++) expect((await send("/api/machines", { hub: fresh.hub, cookie })).status).toBe(200);
+    expect(access.asked).toBe(before + 1);
+  });
+});
+
+describe("Origin。ログインと登録が揃っていても、ほかのページからなら 403 で断る", () => {
+  const refuses = async (ask: () => ReturnType<typeof send>) =>
+    withoutSsh(async () => {
+      const response = await ask();
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 403,
+        body: { reason: "foreignPage" },
+      });
+    });
+
+  test.each([
+    ["ほかのサイト", { Origin: EVIL }],
+    ["同じドメインの下のほかのサイト", { Origin: "https://other.hub.example.com" }],
+    ["ポートだけが違うページ", { Origin: `${ORIGIN}:8443` }],
+    ["https でない同じ名前のページ", { Origin: "http://hub.example.com" }],
+    ["中身を隔離した iframe", { Origin: "null" }],
+    ["2 つの Origin", { Origin: `${ORIGIN}, ${EVIL}` }],
+    ["空の Origin", { Origin: "" }],
+  ])("%sからの、WebSocket と POST と GET", async (_, headers) => {
+    await refuses(() => upgrade("/ws/box", { cookie: mine, headers }));
+    await refuses(() => post("/api/unregister", { cookie: mine, headers }));
+    await refuses(() => post("/api/register", { cookie: mine, headers, body: { code: phone.code() } }));
+    if (headers.Origin !== "") await refuses(() => send("/api/machines", { cookie: mine, headers }));
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+
+  test("Origin のない WebSocket と POST", async () => {
+    await refuses(() => send("/ws/box", { cookie: mine, headers: { Upgrade: "websocket" } }));
+    await refuses(() => send("/api/unregister", { cookie: mine, method: "POST" }));
+    await refuses(() => send("/api/register", { cookie: mine, method: "POST", body: { code: phone.code() } }));
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+
+  test.each(["cross-site", "same-site"])("Sec-Fetch-Site が %s の GET", (site) =>
+    refuses(() => send("/api/machines", { cookie: mine, headers: { "Sec-Fetch-Site": site } })),
+  );
+
+  test.each([{}, { "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { Origin: ORIGIN }])(
+    "この画面からの GET（%j）は通す",
+    async (headers) => {
+      expect((await send("/api/machines", { cookie: mine, headers })).status).toBe(200);
+    },
+  );
+});
+
+describe("登録の Cookie。ログインしていても、正しくなければ 403 で断る", () => {
+  const unknown = `${COOKIE}=${randomBytes(32).toString("base64url")}`;
+  test.each([
+    ["ない", () => null],
+    ["空", () => `${COOKIE}=`],
+    ["形が違う", () => `${COOKIE}=' OR 1=1 --`],
+    ["登録にない", () => unknown],
+    ["名前が違う", () => mine.replace("__Host-", "")],
+    ["2 つある", () => `${mine}; ${unknown}`],
+  ])("%s", async (_, cookie) => {
+    await expectRefused({ cookie: cookie() }, 403, "register");
+  });
+
+  test("ほかの人が登録したもの", async () => {
+    const token = await access.token({ claims: { sub: "someone-else" } });
+    await expectRefused({ cookie: mine, token }, 403, "register");
+    const theirs = await newBrowser({ token });
+    expect((await send("/api/machines", { cookie: theirs, token })).status).toBe(200);
+    await expectRefused({ cookie: theirs }, 403, "register");
+  });
+
+  test("登録から 30 日たったもの。使っていても延びず、Hub からも消える", async () => {
+    const before = Date.now();
+    const old = await newBrowser();
+    const [row] = await sql("SELECT * FROM registrations ORDER BY expires_at DESC LIMIT 1");
+    const hash = String(row?.token_hash);
+    const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+    expect(Number(row?.expires_at)).toBeGreaterThanOrEqual(before + thirtyDays);
+    expect(Number(row?.expires_at)).toBeLessThanOrEqual(Date.now() + thirtyDays);
+
+    await sql("UPDATE registrations SET expires_at = ? WHERE token_hash = ?", Date.now() + 60_000, hash);
+    expect((await send("/api/machines", { cookie: old })).status).toBe(200);
+    await sql("UPDATE registrations SET expires_at = ? WHERE token_hash = ?", Date.now() - 1, hash);
+    await expectRefused({ cookie: old }, 403, "register");
+    expect(await sql("SELECT * FROM registrations WHERE token_hash = ?", hash)).toEqual([]);
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+});
+
+describe("登録", () => {
+  beforeEach(() => forgetCodes());
+
+  test("正しい番号なら、JavaScript から読めない 30 日の Cookie を渡す。Hub には、そのままでは残さない", async () => {
+    const { status, set, cookie } = await register(phone.code());
+    expect(status).toBe(204);
+    expect(set).toMatch(
+      /^__Host-registration=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/; Secure; HttpOnly; SameSite=Strict$/,
+    );
+    const token = cookie?.split("=")[1] ?? "";
+    expect(JSON.stringify(await sql("SELECT * FROM registrations"))).not.toContain(token);
+  });
+
+  test("間違った番号なら、登録しない", async () => {
+    expect(await register(phone.wrongCode())).toMatchObject({ status: 403, body: { reason: "wrongCode" }, set: null });
+  });
+
+  test.each([{}, { code: 123456 }, { code: "12345" }, { code: "1234567" }, { code: "１２３４５６" }, "not json", "null"])(
+    "番号の形をしていないもの（%j）は、間違いに数えずに断る",
+    async (body) => {
+      const response = await post("/api/register", { body });
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 400,
+        body: { reason: "badRequest" },
+      });
+      expect(await sql("SELECT failures FROM codes")).toEqual([{ failures: 0 }]);
+    },
+  );
+
+  test("使った番号は、もう使えない。その前の番号も使えない", async () => {
+    const [previous, code] = [phone.code(-1), phone.code()];
+    expect(await register(code)).toMatchObject({ status: 204 });
+    expect(await register(code)).toMatchObject({ status: 403, body: { reason: "wrongCode" } });
+    expect(await register(previous)).toMatchObject({ status: 403, body: { reason: "wrongCode" } });
+  });
+
+  test("同じ番号が同時に 20 個届いても、登録できるのは 1 つだけ", async () => {
+    const code = phone.code();
+    const results = await Promise.all(Array.from({ length: 20 }, () => register(code)));
+    expect(results.filter(({ status }) => status === 204)).toHaveLength(1);
+    expect(results.filter(({ set }) => set !== null)).toHaveLength(1);
+  });
+
+  test("5 回間違えたら、正しい番号も 15 分断る。Gate が動き直しても続き、15 分たてば登録できる", async () => {
+    for (let i = 0; i < 4; i++) expect(await register(phone.wrongCode())).toMatchObject({ body: { reason: "wrongCode" } });
+    const fifth = await register(phone.wrongCode());
+    expect(fifth).toMatchObject({ status: 429, body: { reason: "locked", retryAfterSeconds: 900 } });
+    expect(fifth.response.headers.get("Retry-After")).toBe("900");
+    expect(await register(phone.code())).toMatchObject({ status: 429, set: null });
+
+    await main.hub.getWorker().evictDurableObject("GATE", { name: "gate" });
+    expect(await register(phone.code())).toMatchObject({ status: 429, set: null });
+    // 登録したブラウザは、その間も使える。
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+
+    await sql("UPDATE codes SET locked_until = locked_until - ?", FIFTEEN_MINUTES);
+    expect(await register(phone.code())).toMatchObject({ status: 204 });
+  });
+
+  test("同時に試しても、間違いは全部で 5 回までしか調べない", async () => {
+    const results = await Promise.all(Array.from({ length: 30 }, () => register(phone.wrongCode())));
+    expect(results.filter(({ status }) => status === 403)).toHaveLength(4);
+    expect(results.filter(({ status }) => status === 429)).toHaveLength(26);
+    expect(await sql("SELECT failures FROM codes")).toEqual([{ failures: 5 }]);
+  });
+
+  test("ログインしていないか、ほかのページからなら、番号を調べない", async () => {
+    for (let i = 0; i < 6; i++) {
+      expect(await register(phone.wrongCode(), { token: null })).toMatchObject({ status: 401, body: { reason: "signIn" } });
+      expect(await register(phone.wrongCode(), { headers: { Origin: EVIL } })).toMatchObject({ status: 403, body: { reason: "foreignPage" } });
+    }
+    expect(await register(phone.code(), { token: null })).toMatchObject({ status: 401, set: null });
+    expect(await register(phone.code())).toMatchObject({ status: 204 });
+  });
+
+  test("もう登録したブラウザが登録し直すと、前の登録は使えなくなる", async () => {
+    const first = await newBrowser();
+    const second = await newBrowser({ cookie: first });
+    await expectRefused({ cookie: first }, 403, "register");
+    expect((await send("/api/machines", { cookie: second })).status).toBe(200);
+  });
+
+  test.each(["/api/register", "/api/unregister"])("%s は POST だけを受ける", async (path) => {
+    expect((await send(path, { cookie: mine, headers: { Origin: ORIGIN } })).status).toBe(405);
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+});
+
+describe("登録を外す", () => {
+  test("Cookie を消し、その登録では入れなくする。ほかの登録には触らない", async () => {
+    const leaving = await newBrowser();
+    const response = await post("/api/unregister", { cookie: leaving });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Set-Cookie")).toBe(
+      "__Host-registration=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict",
+    );
+    await expectRefused({ cookie: leaving }, 403, "register");
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+    expect((await post("/api/unregister", { cookie: leaving })).status).toBe(204);
+  });
+
+  test("ログインしていなければ、外さない", async () => {
+    expect((await post("/api/unregister", { cookie: mine, token: null })).status).toBe(401);
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+
+  test("つながっている接続も、外すか 30 日たつと終わる。ほかの登録の接続は続く", { timeout: 60_000 }, async () => {
+    const leaving = await newBrowser();
+    const expiring = await newBrowser();
+    const [last] = await sql("SELECT token_hash FROM registrations ORDER BY expires_at DESC LIMIT 1");
+    const [left, expired, staying] = [await open(leaving), await open(expiring), await open(mine)];
+    expect(box.open).toBe(3);
+
+    await post("/api/unregister", { cookie: leaving });
+    await sql("UPDATE registrations SET expires_at = ? WHERE token_hash = ?", Date.now() - 1, String(last?.token_hash));
+    await waitFor("2 本が閉じる", () => left.closeCode() !== null && expired.closeCode() !== null, 20_000);
+    expect([left.closeCode(), expired.closeCode()]).toEqual([1011, 1011]);
+    await waitFor("その SSH も切れる", () => box.open === 1);
+
+    // 残る 1 本も、同じころに確かめられている。
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await staying.echoes("still here");
+    staying.close();
+  });
+});
+
+describe("設定が足りないか間違っていれば、登録したブラウザも断る", () => {
+  test.each<[string, Vars, string]>([
+    ["ACCESS_TEAM_DOMAIN がない", { ACCESS_TEAM_DOMAIN: "" }, "ACCESS_TEAM_DOMAIN"],
+    ["ACCESS_TEAM_DOMAIN が Access のドメインでない", { ACCESS_TEAM_DOMAIN: "evil.example.com" }, "ACCESS_TEAM_DOMAIN"],
+    ["ACCESS_AUD がない", { ACCESS_AUD: "" }, "ACCESS_AUD"],
+    ["TOTP_SECRET がない", { TOTP_SECRET: "" }, "TOTP_SECRET"],
+    ["TOTP_SECRET が短い", { TOTP_SECRET: "GEZDGNBVGY3TQOJQ" }, "TOTP_SECRET"],
+  ])("%s", async (_, change, place) => {
+    const { hub } = keep(await startHub({ vars: { ...vars, ...change }, web }));
+    await withoutSsh(async () => {
+      const asks = [
+        send("/api/machines", { hub, cookie: mine }),
+        upgrade("/ws/box", { hub, cookie: mine }),
+        post("/api/register", { hub, body: { code: phone.code() } }),
+      ];
+      for (const response of await Promise.all(asks)) {
+        expect(response.status).toBe(500);
+        expect(await response.text()).toContain(place);
+      }
+    });
+  });
+
+  test("門番を通ったあとで、マシンの設定が間違っているとわかったとき", async () => {
+    const { hub } = keep(await startHub({ vars: { ...vars, SSH_KEY: "" }, web }));
+    const cookie = await newBrowser({ hub });
+    await withoutSsh(async () => {
+      expect(await (await upgrade("/ws/box", { hub, cookie })).text()).toContain("SSH_KEY");
+      // 断られる人には、マシンの設定のことを何も言わない。
+      expect((await upgrade("/ws/box", { hub })).status).toBe(403);
+    });
+  });
+});
+
+test("ここまでの Hub のログに、JWT・Cookie・番号・種がない", () => {
+  const log = main.hub.getLogs().map(({ level, message }) => `${level}: ${message}`).join("\n");
+  expect(log).toContain("登録を断った: locked");
+  expect(log).not.toMatch(/uncaught|unhandled/i);
+  expect(secrets.size).toBeGreaterThan(20);
+  for (const secret of secrets) expect(log).not.toContain(secret);
+});

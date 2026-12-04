@@ -1,0 +1,24 @@
+/** 断るわけと HTTP の番号。画面は本文の `reason` を見て、次に何をすればよいかを伝える。 */
+const STATUS = {
+  /** Access のログインがないか、切れている。 */
+  signIn: 401,
+  /** ほかのページから来た。 */
+  foreignPage: 403,
+  /** このブラウザの登録がないか、切れている。 */
+  register: 403,
+  /** 番号が違うか、もう使われている。 */
+  wrongCode: 403,
+  badRequest: 400,
+  /** 通してよいかを確かめられない。 */
+  unavailable: 503,
+} as const;
+
+export function refuse(reason: keyof typeof STATUS): Response {
+  return Response.json({ reason }, { status: STATUS[reason] });
+}
+
+/** 番号の間違いが続いたので、正しい番号も断っている。 */
+export function refuseWhileLocked(retryAfterSeconds: number): Response {
+  const headers = { "Retry-After": String(retryAfterSeconds) };
+  return Response.json({ reason: "locked", retryAfterSeconds }, { status: 429, headers });
+}

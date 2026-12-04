@@ -3,4 +3,4 @@ addEventListener("unhandledrejection", (event) => {
   console.error(`unhandled rejection: ${event.reason}`);
 });
 
-export { default, Relay } from "../dev.ts";
+export { default, Gate, Relay } from "../dev.ts";
