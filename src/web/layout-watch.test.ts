@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { LayoutWatch } from "./layout-watch.ts";
 import { Machine } from "./machine.ts";
 import { findTerminal, sourceOf, unplacedTerminals } from "./overview.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
@@ -260,6 +261,21 @@ describe("読めない", () => {
     hub.latest.documentChanged();
     await settle();
     expect(shown()).toEqual(["after"]);
+  });
+
+  test("受け手が例外を出しても、次の知らせでまた読む", async () => {
+    await start();
+    const state = machine.state.get();
+    if (state.kind !== "online") throw new Error("つながっていない");
+    const error = new Error("並びを描けない");
+    const publish = vi.fn(() => {
+      if (publish.mock.calls.length === 1) throw error;
+    });
+    const watch = new LayoutWatch(state.connection, null, publish);
+    await expect(watch.refresh()).rejects.toBe(error);
+    void watch.refresh();
+    await settle();
+    expect(publish).toHaveBeenCalledTimes(2);
   });
 
   test("中身が壊れていても、接続を切らない", async () => {

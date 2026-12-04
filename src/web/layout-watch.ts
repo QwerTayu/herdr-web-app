@@ -33,17 +33,20 @@ export class LayoutWatch {
     this.#latest = { spaces: [], machines: [], ...before, core: connection.hello.core };
   }
 
-  /** 変わったか、変わったかもしれない。 */
+  /** 変わったか、変わったかもしれないときに呼ぶ。受け手が例外を出したら断るが、次に呼べばまた読む。 */
   async refresh(): Promise<void> {
     this.#stale = true;
     if (this.#reading) return;
     this.#reading = true;
-    while (this.#stale) {
-      this.#stale = false;
-      await this.#read();
-      await new Promise((resolve) => setTimeout(resolve, REST_MS));
+    try {
+      while (this.#stale) {
+        this.#stale = false;
+        await this.#read();
+        await new Promise((resolve) => setTimeout(resolve, REST_MS));
+      }
+    } finally {
+      this.#reading = false;
     }
-    this.#reading = false;
   }
 
   /** 文書を知らない古い core でも、端末は使える。並びだけを空にする。 */
