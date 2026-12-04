@@ -391,6 +391,21 @@ describe("attach", () => {
     expect(core.closed).toBe(true);
   });
 
+  test("取っておいたデータを渡した受け手が例外を出しても、続きを渡さずに接続を閉じる", async () => {
+    const { core, connection, stream } = await attachT7();
+    core.deliver(data(1, "a"), data(1, "b"));
+    const error = new Error("画面に書けない");
+    const log: (string | ChannelEnd)[] = [];
+    stream.onClose((end) => log.push(end));
+    stream.onData((bytes) => {
+      log.push(untext(bytes));
+      throw error;
+    });
+    expect(log).toEqual(["a", { kind: "disconnected", error }]);
+    expect(core.closed).toBe(true);
+    expect(await connection.closed).toBe(error);
+  });
+
   test("端末が終わったあとに渡した onClose が例外を出したら、接続を閉じる", async () => {
     const { core, connection, stream } = await attachT7();
     core.deliver(encodeFrame({ channel: 1, kind: "close", reason: EXITED }));

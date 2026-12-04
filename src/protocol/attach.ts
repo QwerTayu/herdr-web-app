@@ -113,7 +113,12 @@ export class AttachChannel implements AttachStream, Channel {
     while (this.#onData) {
       const data = this.#unread.shift();
       if (!data) break;
-      this.#onData(data);
+      try {
+        this.#onData(data);
+      } catch (error) {
+        this.#unread = [];
+        this.#crash(error);
+      }
     }
     if (this.#phase.kind !== "closed" || this.#unread.length > 0 || !this.#onClose) return;
     const listener = this.#onClose;
