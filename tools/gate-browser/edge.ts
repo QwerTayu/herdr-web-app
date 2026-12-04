@@ -13,11 +13,15 @@ import type { LocalHub } from "../../src/hub/testing/local-hub.ts";
 export const HUB = "https://hub.example.com";
 export const EVIL = "https://evil.example.com";
 
+/** Access が、このアプリのドメインに置く Cookie。本物には JWT が入る。 */
+const SESSION = "CF_Authorization=signed-in";
+const SESSION_ATTRIBUTES = "Path=/; Secure; SameSite=None";
+
 /** 中継が自分で付け直すヘッダー。 */
 const HOP_BY_HOP = /^(host|connection|upgrade|content-length|transfer-encoding|sec-websocket-.*)$/;
 
 export class Edge {
-  /** Access のログインが切れる時刻（1970 年からのミリ秒）。 */
+  /** Access のログインが切れる時刻（1970 年からのミリ秒）。ログインしたどのブラウザにも効く。 */
   signedInUntil = 0;
   /** POST を Worker に渡すが、答えをブラウザに返さずに切る。 */
   losesAnswers = false;
@@ -67,20 +71,19 @@ export class Edge {
       response.setHeader("content-type", "text/html");
       return void response.end(`<iframe src="${HUB}/"></iframe>`);
     }
+    if (url.pathname === "/cdn-cgi/access/logout") return this.#signOut(url, response);
     if (url.hostname === this.#access.teamDomain) {
       if (url.pathname === "/enter") {
         this.signedIn = true;
-        return void response.writeHead(302, { location: `${HUB}/` }).end();
+        return void response.writeHead(302, { location: `${HUB}/cdn-cgi/access/authorized` }).end();
       }
       response.setHeader("content-type", "text/html");
       return void response.end('<h1>Access</h1><a id="enter" href="/enter">enter</a>');
     }
-    if (url.pathname === "/cdn-cgi/access/logout") {
-      this.signedIn = false;
-      response.setHeader("content-type", "text/html");
-      return void response.end("<h1>logged out</h1>");
+    if (url.pathname === "/cdn-cgi/access/authorized") {
+      return void response.writeHead(302, { location: "/", "set-cookie": `${SESSION}; ${SESSION_ATTRIBUTES}` }).end();
     }
-    if (!this.signedIn) return void response.writeHead(302, { location: this.#loginPage }).end();
+    if (!this.#admits(request)) return void response.writeHead(302, { location: this.#loginPage }).end();
 
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -96,8 +99,30 @@ export class Edge {
     response.end(Buffer.from(await answer.arrayBuffer()));
   }
 
+  /**
+   * どのブラウザのログインも無効にして、開いたドメインの Cookie を消す。`returnTo` があれば、そこに移す。
+   * 移せるのは、この team と、そのアプリのドメインだけ。`https://` は省ける。
+   * https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/#log-out-as-a-user
+   */
+  #signOut(url: URL, response: ServerResponse): void {
+    const returnTo = url.searchParams.get("returnTo");
+    const target = returnTo === null ? null : URL.parse(/^https?:/.test(returnTo) ? returnTo : `https://${returnTo}`);
+    if (returnTo !== null && target?.origin !== HUB && target?.hostname !== this.#access.teamDomain) {
+      return void response.writeHead(400).end("Invalid redirect URL");
+    }
+    this.signedIn = false;
+    response.setHeader("set-cookie", `CF_Authorization=; Max-Age=0; ${SESSION_ATTRIBUTES}`);
+    if (target) return void response.writeHead(302, { location: target.href }).end();
+    response.setHeader("content-type", "text/html");
+    response.end("<h1>logged out</h1>");
+  }
+
+  #admits({ headers }: IncomingMessage): boolean {
+    return this.signedIn && (headers.cookie ?? "").split("; ").includes(SESSION);
+  }
+
   async #upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-    if (!this.signedIn) return void socket.end(`HTTP/1.1 302 Found\r\nLocation: ${this.#loginPage}\r\n\r\n`);
+    if (!this.#admits(request)) return void socket.end(`HTTP/1.1 302 Found\r\nLocation: ${this.#loginPage}\r\n\r\n`);
     const headers = { ...(await this.#headers(request)), Upgrade: "websocket" };
     const answer = await this.#hub.hub.fetch(new URL(request.url ?? "/", HUB), { headers });
     const remote = answer.webSocket;

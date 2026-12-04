@@ -157,6 +157,7 @@ async function leaveOpen(script = ""): Promise<Page> {
   page = await open(await browser.createBrowserContext(), DEVICES.desktop);
   await page.evaluateOnNewDocument(script);
   await page.goto(HUB);
+  await signIn();
   await forgetCodes();
   assert.equal(await register(phone.code()), 204);
   await useTerminal(DEVICES.desktop, "secret");
@@ -254,7 +255,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     assert.deepEqual([cookie.secure, cookie.httpOnly, cookie.sameSite, cookie.path], [true, true, "Strict", "/"]);
     const days = (cookie.expires - Date.now() / 1000) / 86_400;
     assert.ok(days > 29.9 && days <= 30, String(days));
-    assert.equal(await page.evaluate("document.cookie"), "");
+    assert.doesNotMatch(await page.evaluate("document.cookie").then(String), /registration/);
   });
 
   await step("選んだ画像と 8 MB ちょうどのファイルが、Worker と sshd を通って元のまま届く。重い画像も縮めて送れる", async () => {
@@ -419,6 +420,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     for (const other of [left, resting]) await other.browserContext().close();
     page = here;
     await page.goto(HUB);
+    await signIn();
     await shown("このブラウザを登録する");
     return `置いてきたブラウザは ${elapsed} ms で移った`;
   });
