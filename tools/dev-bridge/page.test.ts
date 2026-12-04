@@ -1420,12 +1420,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
 
       test.each([
         // ソフトキーボードを出した、小さな iPhone。
-        { width: 375, height: 380 },
-        { width: 375, height: 240 },
-        { width: 667, height: 200 },
-      ])("知らせは端末の中に収まり、「閉じる」と帯をいつも押せる（$width x $height）", async (size) => {
+        { width: 375, height: 380, lines: 0 },
+        { width: 375, height: 240, lines: 0 },
+        { width: 667, height: 200, lines: 0 },
+        // 長い文を書いた入力欄は、端末に重なって、上に伸びている。
+        { width: 375, height: 380, lines: 14 },
+        { width: 375, height: 240, lines: 14 },
+        { width: 667, height: 200, lines: 14 },
+      ])("知らせは端末の中に収まり、「閉じる」と帯をいつも押せる（$width x $height、入力欄に $lines 行）", async ({ lines, ...size }) => {
         await openPage({ ...DEVICES.iphone, ...size });
         await choose("t1");
+        if (lines > 0) await press("入力欄");
+        for (let i = 0; i < lines; i++) await page.keyboard.press("Enter");
         core.files.refuse = { kind: "internal", message: "cannot write the file: no space left on device (os error 28)" };
         const big = Buffer.alloc(8 * 1024 * 1024 + 1, 1);
         const empty = [save(long("a", ".txt"), ""), save(long("b", ".txt"), "")];

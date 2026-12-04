@@ -416,11 +416,11 @@ h2 {
   color: var(--error);
 }
 
-/* 端末の大きさが変わらないように、画面に重ねて出す。 */
+/* 端末の大きさが変わらないように、画面に重ねて出す。上に伸びた入力欄（.write）よりも手前に置き、ボタンをいつも押せるようにする。 */
 .notices {
   position: absolute;
   inset: 0 0 auto;
-  z-index: 10;
+  z-index: 16;
   max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
