@@ -1,7 +1,7 @@
-import { useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { Pane, Target } from "../pane.ts";
 import type { Picked } from "../prepare.ts";
-import type { Failure, FileSender } from "../sending.ts";
+import type { Failure } from "../sending.ts";
 import { useStore } from "../store.ts";
 import { focusesTerminal, keepFocus } from "./focus.ts";
 
@@ -47,11 +47,32 @@ export function FileButton({ pane }: { pane: Pane }) {
   );
 }
 
-/** 送っているところと、送れなかったもの。 */
-export function SendingNotice({ files }: { files: FileSender }) {
+/** 送っているところと、送れなかったもの。ボタンを押しても、端末に続けて打てる。 */
+export function SendingNotice({ pane }: { pane: Pane }) {
+  const { files } = pane;
   const state = useStore(files.state);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // xterm は Tab も端末に送るので、ほかのキーで行き来する。
+    const move = (event: KeyboardEvent) => {
+      const button = notice.current?.querySelector("button");
+      const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
+      if (key !== "F6" || shiftKey || ctrlKey || altKey || metaKey || !button?.getClientRects().length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (notice.current?.contains(document.activeElement)) pane.focus();
+      else button.focus();
+    };
+    addEventListener("keydown", move, { capture: true });
+    return () => removeEventListener("keydown", move, { capture: true });
+  }, [pane]);
+  // キーボードで移ったボタンは、押すか送り終えると消える。指とマウスでは、初めからフォーカスは端末にある。
+  const hadFocus = notice.current?.contains(document.activeElement);
+  useLayoutEffect(() => {
+    if (hadFocus && !notice.current?.contains(document.activeElement)) pane.focus();
+  });
   return (
-    <div class="sending" role="status">
+    <div class="sending" role="status" ref={notice} onMouseDown={keepFocus}>
       {state.kind === "waiting" && (
         <p class="notice">
           <span>つながったら、ファイルを送ります。</span>

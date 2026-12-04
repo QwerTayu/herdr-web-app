@@ -473,6 +473,79 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       expect(typed).toBe(mode ? "\x1b[200~/state/files/t1/a_touch_pwned_id_201_touch_pwned.txt \x1b[201~" : "/state/files/t1/a_touch_pwned_id_201_touch_pwned.txt ");
     });
 
+    /** ほかのアプリでコピーしたファイルは、Chrome の中では用意できないので、貼り付けた知らせを作る。 */
+    const pasteFile = (name: string, bytes: Uint8Array | string) =>
+      page.evaluate(`(() => {
+        const bytes = Uint8Array.from(atob("${Buffer.from(bytes).toString("base64")}"), (char) => char.charCodeAt(0));
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([bytes], ${JSON.stringify(name)}));
+        document.querySelector("${TERMINAL}").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      })()`);
+
+    describe("知らせのボタンを押しても", () => {
+      const inTerminal = async () => (await page.$(`${TERMINAL}:focus`)) !== null;
+      const closed = () => page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
+
+      test("PC では、端末からフォーカスが移らず、続けて打てる", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        await pasteFile("empty.txt", "");
+        await page.locator(`${NOTICE} ::-p-text(閉じる)`).click();
+        await closed();
+        expect(await inTerminal()).toBe(true);
+        await page.keyboard.type("ls");
+        await until(() => line.typed(channel) === "ls");
+      });
+
+      test("iPhone では、ソフトキーボードが閉じない。知らせの文を押しても閉じない", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        const { x, y } = await rectOf(".xterm-screen");
+        await page.touchscreen.tap(x + 100, y + 300);
+        core.files.holding = true;
+        await pasteFile("long.bin", Buffer.alloc(300_000, 1));
+        await notice("ファイルを送っています");
+        for (const part of ["span", "button"]) {
+          const { x, y, width, height } = await rectOf(`${NOTICE} ${part}`);
+          await page.touchscreen.tap(x + width / 2, y + height / 2);
+          expect(await inTerminal(), part).toBe(true);
+        }
+        await closed();
+        core.files.release();
+      });
+
+      test("キーボードでは、F6 で知らせに移り、押すと端末に戻る。知らせがなければ、F6 は端末に届く", async () => {
+        await openPage(DEVICES.desktop);
+        const channel = await choose("t1");
+        await pasteFile("empty.txt", "");
+        await notice("「empty.txt」");
+        await page.keyboard.press("F6");
+        expect(await page.evaluate("document.activeElement.textContent")).toBe("閉じる");
+        await page.keyboard.press("F6");
+        expect(await inTerminal()).toBe(true);
+        await page.keyboard.press("F6");
+        await page.keyboard.press("Enter");
+        await closed();
+        expect(await inTerminal()).toBe(true);
+        await page.keyboard.type("ls");
+        await page.keyboard.press("F6");
+        await until(() => line.typed(channel) === "ls\x1b[17~");
+      });
+
+      test("キーボードで移ったボタンが、送り終えて消えても、端末に戻る", async () => {
+        await openPage(DEVICES.desktop);
+        await choose("t1");
+        core.files.holding = true;
+        await pasteFile("long.bin", Buffer.alloc(300_000, 1));
+        await page.waitForFunction(`document.querySelector("${NOTICE} button")?.checkVisibility({ visibilityProperty: true })`);
+        await page.keyboard.press("F6");
+        expect(await page.evaluate("document.activeElement.textContent")).toBe("やめる");
+        core.files.release();
+        await closed();
+        expect(await inTerminal()).toBe(true);
+      });
+    });
+
     test("途中で切れたら、「もう一度送る」で、送っていないものを送れる", async () => {
       await openPage(DEVICES.iphone);
       await choose("t1");

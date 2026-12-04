@@ -74,7 +74,7 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
   };
   return (
     <div class="workspace" data-view={target ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
-      <TerminalList machines={machines} selected={target} notice={<SendingNotice files={pane.files} />} onSelect={select}>
+      <TerminalList machines={machines} selected={target} notice={<SendingNotice pane={pane} />} onSelect={select}>
         <Unregister app={app} />
       </TerminalList>
       <main class="main" aria-label="端末" ref={main}>
@@ -94,7 +94,7 @@ function Workspace({ app, machines, pane }: WorkspaceProps) {
           {!target && <p class="choose">端末を選んでください</p>}
           <div class="notices">
             <PaneNotice state={state} takeSize={() => pane.takeSize()} />
-            <SendingNotice files={pane.files} />
+            <SendingNotice pane={pane} />
           </div>
         </div>
         <KeyBar key={target && `${target.machine.name}/${target.address}`} pane={pane} />
