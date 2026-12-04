@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App, Attempt } from "../app.ts";
 import { type Browsers, signOut } from "../hub.ts";
+import { Reload } from "./Reload.tsx";
 
 /** 1Password の番号で、このブラウザを登録する画面。 */
 export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt }) {
@@ -29,6 +30,7 @@ export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt 
       <button type="submit" disabled={sending}>
         {sending ? "確かめています" : "登録する"}
       </button>
+      <Reload />
       {/* 共用の PC で登録がなくなり、登録し直さずに離れる人のため。 */}
       <button type="button" disabled={sending} onClick={signOut}>
         ログアウトする

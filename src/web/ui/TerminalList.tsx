@@ -6,6 +6,7 @@ import type { Target } from "../pane.ts";
 import { useStore, useWatch } from "../store.ts";
 import { folderOf, listed, nameOf, statusOf } from "../terminals.ts";
 import { MACHINE_LABEL, MachineNotice } from "./messages.tsx";
+import { Reload } from "./Reload.tsx";
 
 type ListProps = {
   readonly machines: readonly Machine[];
@@ -48,6 +49,7 @@ export function TerminalList({ machines, selected, notice, onSelect, children }:
             onSelect={(address) => onSelect({ machine, address })}
           />
         ))}
+        <Reload />
         {children}
       </div>
     </nav>

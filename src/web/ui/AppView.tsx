@@ -10,6 +10,7 @@ import { focusesTerminal } from "./focus.ts";
 import { KeyBar } from "./KeyBar.tsx";
 import { endLabel, PaneNotice } from "./messages.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
+import { Reload } from "./Reload.tsx";
 import { TerminalList } from "./TerminalList.tsx";
 
 export function AppView({ app }: { app: App }) {
@@ -18,7 +19,12 @@ export function AppView({ app }: { app: App }) {
     case "loading":
       return <p class="message">読み込んでいます。</p>;
     case "unreachable":
-      return <p class="message">Hub に届きません。つながるまで試し続けます。</p>;
+      return (
+        <div class="message">
+          <p>Hub に届きません。つながるまで試し続けます。</p>
+          <Reload />
+        </div>
+      );
     case "signInNeeded":
       return (
         <p class="message">

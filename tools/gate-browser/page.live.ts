@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
+import puppeteer, { type Browser, type BrowserContext, type Page, type ResponseForRequest, type Viewport } from "puppeteer-core";
 import { Authenticator, FakeAccess } from "../../src/hub/testing/access.ts";
 import { startHub } from "../../src/hub/testing/local-hub.ts";
 import { Line, makeKey, startSshd } from "../../src/hub/testing/local-ssh.ts";
@@ -49,11 +49,11 @@ const edge = new Edge(dir, access, hub);
 const port = await edge.listen();
 stops.push(() => edge.stop());
 
-async function launch(): Promise<Browser> {
+async function launch(...options: string[]): Promise<Browser> {
   const hosts = `--host-resolver-rules=MAP *.example.com 127.0.0.1:${port}, MAP ${access.teamDomain} 127.0.0.1:${port}`;
   // acceptInsecureCerts だと、Chrome は安全な接続とみなさず、アプリとして入れさせない。
   const certificate = `--ignore-certificate-errors-spki-list=${edge.certificateKey}`;
-  const launched = await puppeteer.launch({ executablePath: CHROME, headless: true, args: [hosts, certificate] });
+  const launched = await puppeteer.launch({ executablePath: CHROME, headless: true, args: [hosts, certificate, ...options] });
   stops.push(() => launched.close());
   return launched;
 }
@@ -84,7 +84,10 @@ async function shoot(name: string): Promise<void> {
 }
 
 async function open(context: BrowserContext, viewport: Viewport): Promise<Page> {
-  const page = await context.newPage();
+  return prepare(await context.newPage(), viewport);
+}
+
+async function prepare(page: Page, viewport: Viewport): Promise<Page> {
   await page.setViewport(viewport);
   page.on("pageerror", (error) => problems.push(String(error)));
   await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
@@ -547,15 +550,101 @@ async function testInstallable(): Promise<void> {
     problems.length = 0;
   });
 
-  await step("service worker がない", async () => {
+  await step("タブには「読み直す」を出さない。service worker もない", async () => {
+    assert.doesNotMatch(await textOf(page), /読み直す/);
     assert.equal(await serviceWorkers(), 0);
   });
   await page.close();
 }
 
+/** ブラウザの帯のない窓で開いたとき。何も入れずに、Chrome の `--app` で開く。 */
+async function testApp(): Promise<void> {
+  console.log("\n# ブラウザの帯のない窓");
+  edge.signedIn = false;
+  await forgetCodes();
+  const [window] = await (await launch(`--app=${HUB}`)).pages();
+  assert.ok(window);
+  page = await prepare(window, DEVICES.iphone);
+  const reloadWith = (label: string) => Promise.all([page.waitForNavigation(), button(label).click()]);
+  const standalone = () => page.evaluate('matchMedia("(display-mode: standalone)").matches');
+  await page.goto(HUB);
+
+  await step("ログインすると窓の中で戻り、登録の画面から読み直せる", async () => {
+    await signIn();
+    await shown("このブラウザを登録する");
+    assert.equal(await standalone(), true);
+    const [reload] = await rectsOf(".reload");
+    assert.ok(reload.height >= 44, JSON.stringify(reload));
+    await shoot("app-1-register");
+    await reloadWith("読み直す");
+    await shown("このブラウザを登録する");
+  });
+
+  await step("一覧の終わりでは、登録を外すボタンの上に「読み直す」がある", async () => {
+    assert.equal(await register(phone.code()), 204);
+    await shown("接続中");
+    const [reload, single] = [...(await rectsOf(".reload")), ...(await rectsOf(".unregister"))];
+    assert.ok(reload.height >= 44 && single.top - reload.bottom >= 16, JSON.stringify([reload, single]));
+    await shoot("app-2-list");
+    await reloadWith("読み直す");
+    await shown("接続中");
+    await useTerminal(DEVICES.iphone, "hello");
+    await shoot("app-3-terminal");
+  });
+
+  await step("一覧を読めないどの画面からも、ページを読み直せる", async () => {
+    let refusal: Partial<ResponseForRequest> | null = null;
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      if (refusal && request.url() === `${HUB}/api/machines`) return void request.respond(refusal);
+      void request.continue();
+    });
+    const screens = [
+      { text: "Hub に届きません。", label: "読み直す", answer: { status: 503 } },
+      { text: "Hub の設定が間違っています。", label: "もう一度試す", answer: { status: 500, body: '{"reason":"misconfigured","problem":"ACCESS_AUD"}' } },
+      { text: "ログインが必要です。", label: "ログインする", answer: { status: 401 } },
+    ];
+    for (const [index, { text, label, answer }] of screens.entries()) {
+      refusal = answer;
+      await page.reload();
+      await shown(text);
+      await shoot(`app-4-stuck-${index + 1}`);
+      await reloadWith(label);
+      await shown(text);
+    }
+    refusal = null;
+    await reloadWith("ログインする");
+    await shown("fake>");
+  });
+
+  await step("登録を外してログアウトしても、窓の中でログインの画面に着き、ログインし直すと戻る", async () => {
+    await button("‹ 一覧").click();
+    const cookies = async () => (await page.browserContext().cookies()).map(({ name }) => name).sort();
+    assert.deepEqual(await cookies(), ["CF_Authorization", "__Host-registration"]);
+    await button("このブラウザの登録を外す").click();
+    await button("外す").click();
+    await page.waitForSelector("#enter");
+    assert.equal(new URL(page.url()).hostname, access.teamDomain);
+    assert.equal(edge.signedIn, false);
+    assert.deepEqual(await cookies(), []);
+    await shoot("app-5-signed-out");
+    await signIn();
+    await shown("このブラウザを登録する");
+    await button("ログアウトする").click();
+    await page.waitForSelector("#enter");
+    assert.equal(edge.signedIn, false);
+    await signIn();
+    await shown("このブラウザを登録する");
+    assert.equal(await standalone(), true);
+    assert.equal(await serviceWorkers(), 0);
+    assert.deepEqual(problems, []);
+  });
+}
+
 try {
   for (const [name, viewport] of Object.entries(DEVICES)) await testDevice(name, viewport);
   await testInstallable();
+  await testApp();
 } catch (error) {
   console.error(error);
   console.error(`止められたもの: ${JSON.stringify(problems)}`);

@@ -372,6 +372,14 @@ h2 {
   overflow: hidden;
 }
 
+/* ブラウザの帯があれば、そこで読み直せる。 */
+@media not (display-mode: standalone) {
+  .reload {
+    display: none;
+  }
+}
+
+.scroll > .reload,
 .unregister {
   width: 100%;
   min-height: 44px;
