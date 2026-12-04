@@ -131,7 +131,7 @@ core の先にある別のマシンの端末（一覧のフォルダに、マシ
 - `ui/` は見た目。状態を読んで描き、人の操作を `App` と `Pane` に渡す。つなぎ直しや大きさの決まりは持たない。
 - `sending.ts` は、選んだファイルを順に送る。`prepare.ts` が送る中身を決め、`records.ts` が、画像から撮った場所などの記録を、描き直さずに除く。
 - `hub.ts` は Hub との約束（`/api` と `/ws` の経路、断られたわけ、WebSocket を閉じる番号）。
-- `screen.ts` は xterm。ほかのファイルは xterm に触らない。
+- `screen.ts` は xterm。`typed-text.ts` は、IME などで xterm の入力欄に入った文字を、決まったときに 1 度だけ送る。ほかのファイルは xterm に触らない。
 - `composition.ts` と `ui/edge-touch.ts` は、iPhone の Safari に合わせるためのもの。変換中にフォーカスが動いたときと、画面の左端から指を動かしたときを受け持つ。
 - `public/_headers` は、画面のファイルに Cloudflare が付けるヘッダー。枠に入れることと、外のホストとのやり取りを禁じる。画面が使うものを増やして動かなければ、ここの `Content-Security-Policy` を見る。
 - `public/manifest.webmanifest` は、アプリとして入れるときの名前・色・アイコン。`touch-icon.ts` は、iOS にだけ、アイコンの中身をページの中で渡す。iOS は、ホーム画面に足すときに Cookie を付けずにアイコンを取りに行くので、Access の内側からは取れない。

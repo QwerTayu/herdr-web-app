@@ -1,0 +1,269 @@
+// 日本語入力などで決めた文字が、core に 1 度だけ届くこと。公開するものと同じ画面を、headless の Chrome で確かめる。
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core";
+import { build } from "vite";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { type Bridge, builtPage, startBridge } from "./bridge.ts";
+import { CHROME, DEVICES } from "./chrome.ts";
+
+const ROOT = join(import.meta.dirname, "../..");
+/** dist/web は、同時に動くほかのテストが読む。 */
+const BUILT = "dist/ime-test";
+const TRACES = join(import.meta.dirname, "ime-traces");
+
+/** ほかのブラウザで記録した、打っている間のイベント。`turn` が同じものは、間に setTimeout の関数が動かずに続けて届いた。 */
+type Trace = {
+  readonly name: string;
+  /** core に届くはずの文字。同じことを普通の入力欄ですると入る文字に、Enter などのキーを足したもの。 */
+  readonly typed: string;
+  readonly events: readonly RecordedEvent[];
+};
+type RecordedEvent = {
+  readonly turn: number;
+  readonly type: string;
+  readonly prevented: boolean;
+  /** イベントが届いたときの、入力欄の中身。 */
+  readonly value: string;
+  readonly selection: readonly [number, number];
+  /** 端末ではなく、ページのほかの欄に起きた。 */
+  readonly other?: true;
+  readonly [field: string]: unknown;
+};
+type TraceFile = { readonly from: string; readonly traces: readonly Trace[] };
+
+/**
+ * 入力欄の中身をブラウザの代わりに変えながら、記録したイベントを順に起こす。
+ * 記録と違う止め方をしたイベントと、記録と違う中身にした所を返す。その先は、記録したブラウザで起きることと違う。
+ */
+const REPLAY = `async (events) => {
+  const field = document.activeElement;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const differences = [];
+  const elsewhere = document.body.appendChild(document.createElement("textarea"));
+  let turn = events[0].turn;
+  let before = field.value;
+  for (const { turn: now, type, value, selection, prevented, other, ...init } of events) {
+    if (now !== turn) await wait(5);
+    turn = now;
+    if (field.value !== before && field.value !== value) differences.push(type + " の前の中身 " + field.value);
+    if (field.value !== value) field.value = value;
+    before = value;
+    const target = other ? elsewhere : field;
+    if (type === "focus" || type === "blur") {
+      target[type]();
+      continue;
+    }
+    if (type === "pointerdown") {
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true }));
+      continue;
+    }
+    field.setSelectionRange(...selection);
+    const Type = type.startsWith("key") ? KeyboardEvent : type.startsWith("composition") ? CompositionEvent : InputEvent;
+    const event = new Type(type, { bubbles: true, composed: true, cancelable: type !== "input", ...init });
+    field.dispatchEvent(event);
+    if (event.defaultPrevented !== prevented) differences.push(type + " " + (init.key ?? init.inputType));
+  }
+  await wait(50);
+  return differences;
+}`;
+
+describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () => {
+  let bridge: Bridge;
+  let browser: Browser;
+  let page: Page;
+  let line: FakeSocket;
+  let channel: number;
+
+  beforeAll(async () => {
+    await build({
+      configFile: join(ROOT, "vite.config.ts"),
+      root: join(ROOT, "src/web"),
+      build: { outDir: join(ROOT, BUILT) },
+      logLevel: "warn",
+    });
+    const core = { silent: false, refuseHello: null, terminals: [terminal("t1")], files: new FakeFiles() };
+    const box = (receive: (bytes: Uint8Array) => void, closed: (code: number) => void) => {
+      const socket = new FakeSocket("ws://core/ws/box", core);
+      socket.addEventListener("message", (event) => receive(new Uint8Array((event as MessageEvent).data)));
+      socket.addEventListener("close", () => closed(1011));
+      socket.open();
+      line = socket;
+      return { write: (bytes: Uint8Array) => socket.send(bytes), end() {} };
+    };
+    bridge = await startBridge(0, { box }, () => builtPage(BUILT));
+    browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    await bridge?.close();
+  });
+
+  beforeEach(() => openTerminal());
+  afterEach(() => page.browserContext().close());
+
+  async function openTerminal(platform = "MacIntel"): Promise<void> {
+    page = await (await browser.createBrowserContext()).newPage();
+    page.setDefaultTimeout(10_000);
+    await page.setViewport(DEVICES.desktop);
+    await page.setUserAgent({ platform });
+    await page.goto(bridge.url);
+    await page.locator('[data-address="t1"]').click();
+    const attach = await until(() => line.attaches[0]);
+    attach.accept();
+    channel = attach.channel;
+    line.data(channel, "$ ");
+    await until(() => line.credit(channel) > 0);
+    await page.waitForSelector(".xterm-helper-textarea:focus");
+  }
+
+  const until = <T>(read: () => T) => vi.waitUntil(read, { timeout: 10_000 });
+
+  /** 打ち終わってから「!」を打ち、それが届くまでに届いた文字。遅れて 2 度めが届かないことも見る。 */
+  async function typedSoFar(): Promise<string> {
+    await page.evaluate("new Promise((resolve) => setTimeout(resolve, 50))");
+    await page.focus(".xterm-helper-textarea");
+    await page.keyboard.type("!");
+    await until(() => line.typed(channel).endsWith("!"));
+    return line.typed(channel).slice(0, -1);
+  }
+
+  const files = readdirSync(TRACES).map((file): TraceFile => JSON.parse(readFileSync(join(TRACES, file), "utf8")));
+  describe.each(files)("$from", ({ traces }) => {
+    test.each(traces)("$name", async ({ events, typed }) => {
+      const differences = await page.evaluate(`(${REPLAY})(${JSON.stringify(events)})`);
+      expect(await typedSoFar()).toBe(typed);
+      // 違えば、直した画面で記録し直す。
+      expect(differences).toEqual([]);
+    });
+  });
+
+  describe("この Chrome が起こす本物のイベント", () => {
+    let cdp: CDPSession;
+    const connect = async () => {
+      cdp = await page.createCDPSession();
+    };
+    beforeEach(connect);
+
+    /** 変換中の文字を見せる。 */
+    const compose = (text: string) =>
+      cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    /** 変換中ならその文字を決め、変換中でなければそのまま入れる。 */
+    const commit = (text: string) => cdp.send("Input.insertText", { text });
+    /** IME が受け取ったキー。 */
+    const imeKey = async (code: string) => {
+      for (const type of ["rawKeyDown", "keyUp"] as const) {
+        await cdp.send("Input.dispatchKeyEvent", { type, code, key: "Process", windowsVirtualKeyCode: type === "keyUp" ? 13 : 229 });
+      }
+    };
+
+    test("Enter で決める。間を空けずに次の Enter を打っても、決めた文字が欠けない", async () => {
+      await imeKey("KeyA");
+      await compose("しんちょくを");
+      await compose("進捗を");
+      // ページが忙しい間に届いたものを、ブラウザは、setTimeout の関数を間に動かさずに続けて処理する。
+      const busy = page.evaluate("for (const end = performance.now() + 300; performance.now() < end; );");
+      const enter = () => page.keyboard.press("Enter");
+      await Promise.all([busy, commit("進捗を"), enter(), compose("か"), compose("確認"), commit("確認"), enter()]);
+      expect(await typedSoFar()).toBe("進捗を\r確認\r");
+    });
+
+    test("続けて打って決める", async () => {
+      await compose("赤");
+      await Promise.all([commit("赤"), compose("あ"), compose("青"), commit("青")]);
+      expect(await typedSoFar()).toBe("赤青");
+    });
+
+    test("変換をやめる。1 文字ずつ消して、すべて消す", async () => {
+      await compose("あい");
+      await compose("");
+      await compose("あい");
+      await compose("あ");
+      await compose("");
+      await page.keyboard.press("Backspace");
+      expect(await typedSoFar()).toBe("\x7f");
+    });
+
+    test("変換中に、IME が受け取らないキーを押す", async () => {
+      await compose("あいう");
+      // 「英数」を左の Command に割り当てていると、変換中にこのキーが届いてから決まる。
+      await page.keyboard.press("F7");
+      await page.keyboard.press("Meta");
+      await commit("あいう");
+      expect(await typedSoFar()).toBe("あいう");
+    });
+
+    test("変換しないで入る、記号・絵文字・音声入力の文字", async () => {
+      await imeKey("Comma");
+      await commit("、");
+      await commit("👨‍👩‍👧");
+      await commit("音声で入れた文");
+      expect(await typedSoFar()).toBe("、👨‍👩‍👧音声で入れた文");
+    });
+
+    test("日本語入力を使わずに、大文字と、Windows のアクセントのキーを打つ", async () => {
+      await page.keyboard.type("Ab");
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Dead", code: "Quote", windowsVirtualKeyCode: 222 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Dead", code: "Quote", windowsVirtualKeyCode: 222 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "é", text: "é", code: "KeyE", windowsVirtualKeyCode: 69 });
+      await page.keyboard.press("ArrowLeft");
+      expect(await typedSoFar()).toBe("Abé\x1b[D");
+    });
+
+    test("IME が、決めた文字を 1 文字消す", async () => {
+      await commit("あい");
+      const key = { code: "Backspace", key: "Process", windowsVirtualKeyCode: 229 };
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, commands: ["DeleteBackward"] });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+      expect(await typedSoFar()).toBe("あい\x7f");
+    });
+
+    test("入力欄の途中に入れても、入れた文字だけを送る", async () => {
+      await commit("あい");
+      // iPhone と iPad では、「空白」を長く押して、入力欄の中のカーソルを動かせる。
+      await page.evaluate("document.activeElement.setSelectionRange(1, 1)");
+      await commit("う");
+      expect(await typedSoFar()).toBe("あいう");
+    });
+
+    test("Linux で端末の文字を選んでから打っても、選んだ文字を消そうとしない", async () => {
+      await page.browserContext().close();
+      await openTerminal("Linux x86_64");
+      await connect();
+      line.data(channel, "word");
+      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("word")');
+      const { x, y, height } = await page.$eval(".xterm-cursor", (node) => node.getBoundingClientRect().toJSON());
+      await page.mouse.click(x - 10, y + height / 2, { count: 2 });
+      // xterm は、まん中のボタンで貼り付けられるように、選んだ文字を入力欄に置く。
+      await page.waitForFunction('document.activeElement.value === "word"');
+      await commit("あ");
+      expect(await typedSoFar()).toBe("あ");
+    });
+
+    test("変換中の文字がカーソルの場所に見え、決まると消える", async () => {
+      const shown = () =>
+        page.$eval(".composition-view.active", (view) => {
+          const { left, top } = view.getBoundingClientRect();
+          return { text: view.textContent, left: Math.round(left), top: Math.round(top) };
+        });
+      await compose("あ");
+      await compose("あい");
+      const cursor = await page.$eval(".xterm-cursor", (node) => node.getBoundingClientRect().toJSON());
+      expect(await shown()).toEqual({ text: "あい", left: Math.round(cursor.left), top: Math.round(cursor.top) });
+      // IME は、入力欄の場所に候補の窓を出す。
+      const field = await page.$eval(".xterm-helper-textarea", (node) => node.getBoundingClientRect().toJSON());
+      expect([Math.round(field.left), Math.round(field.top)]).toEqual([Math.round(cursor.left), Math.round(cursor.top)]);
+      await commit("愛");
+      expect(await page.$(".composition-view.active")).toBeNull();
+    });
+
+    test("変換中にほかの場所を押すと、打った文字は 1 度だけ届く", async () => {
+      await compose("あい");
+      await page.evaluate("document.activeElement.blur()");
+      await page.focus(".xterm-helper-textarea");
+      expect(await typedSoFar()).toBe("あい");
+    });
+  });
+});
