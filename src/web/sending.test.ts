@@ -51,7 +51,8 @@ function open(address: string): Promise<Opened> {
 
 async function reconnect(address: string): Promise<Opened> {
   const before = hub.latest;
-  await vi.waitUntil(() => hub.latest !== before);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(hub.latest).not.toBe(before);
   hub.latest.open();
   await settle();
   return accept(address);

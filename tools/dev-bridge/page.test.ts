@@ -447,7 +447,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       expect(pdf).toMatchObject({ terminal: "t1", name: "final.pdf" });
       expect(Buffer.from(pdf?.bytes ?? [])).toEqual(PDF);
       await until(() => line.typed(channel) === pathsOf());
-      await page.waitForFunction(`document.querySelector("${NOTICE}").innerText === ""`);
+      await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
     });
 
     test("日本語の名前の文字のファイルは、日本語を除いた名前で、元のまま届く", async () => {
@@ -484,7 +484,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       expect(core.files.received).toBe(2);
       expect(line.typed(channel)).toBe("/state/files/t1/ok.txt ");
       await page.locator(`${NOTICE} button`).click();
-      await page.waitForFunction(`document.querySelector("${NOTICE}").innerText === ""`);
+      await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
     });
 
     describe("画像は", () => {
@@ -695,7 +695,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       test("「やめる」を押すと、何も貼り付けない", async () => {
         const channel = await startSending(DEVICES.iphone);
         await page.locator(`${NOTICE} button`).click();
-        await page.waitForFunction(`document.querySelector("${NOTICE}").innerText === ""`);
+        await page.waitForFunction(`document.querySelector("${NOTICE}").textContent === ""`);
         core.files.release();
         await until(() => core.files.unfinished === 0);
         await page.locator('.keys [aria-label="Ctrl+C"]').click();
