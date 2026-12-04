@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ConfigError, readConfig } from "./config.ts";
+import { ConfigError, readConfig, readGateConfig } from "./config.ts";
 
 /** 鍵の中身は 0 から 31 までの並び。 */
 const ED25519 = "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
@@ -64,5 +64,54 @@ describe("readConfig", () => {
     for (const machines of broken) {
       expect(() => readConfig({ MACHINES: machines, SSH_KEY: "secret-key" })).toThrow(/^(?!.*(192|secret-|c2VjcmV0))/s);
     }
+  });
+});
+
+describe("readGateConfig", () => {
+  /** 20 バイトの "12345678901234567890"。RFC 6238 の例の種。 */
+  const SEED = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const GATE = { ACCESS_TEAM_DOMAIN: "my-team.cloudflareaccess.com", ACCESS_AUD: "0a".repeat(32), TOTP_SECRET: SEED };
+
+  test("team のドメインを JWT の発行元に、種をバイト列に直す", () => {
+    expect(readGateConfig(GATE)).toEqual({
+      issuer: "https://my-team.cloudflareaccess.com",
+      audience: "0a".repeat(32),
+      totpSeed: new TextEncoder().encode("12345678901234567890"),
+    });
+  });
+
+  test("種は、20 バイトより長くても、末尾に = や改行が付いていてもよい", () => {
+    const { totpSeed } = readGateConfig({ ...GATE, TOTP_SECRET: `${SEED}GE======\n` });
+    expect(new TextDecoder().decode(totpSeed)).toBe("123456789012345678901");
+  });
+
+  test.each([
+    ["ACCESS_TEAM_DOMAIN", undefined],
+    ["ACCESS_TEAM_DOMAIN", ""],
+    ["ACCESS_TEAM_DOMAIN", "https://my-team.cloudflareaccess.com"],
+    ["ACCESS_TEAM_DOMAIN", "my-team.cloudflareaccess.com/"],
+    ["ACCESS_TEAM_DOMAIN", "evil.example.com"],
+    ["ACCESS_TEAM_DOMAIN", "evil.example.com/.cloudflareaccess.com"],
+    ["ACCESS_TEAM_DOMAIN", "evil.example.com#.cloudflareaccess.com"],
+    ["ACCESS_TEAM_DOMAIN", "me@my-team.cloudflareaccess.com"],
+    ["ACCESS_TEAM_DOMAIN", "my-team.cloudflareaccess.com.example.com"],
+    ["ACCESS_TEAM_DOMAIN", ".cloudflareaccess.com"],
+    ["ACCESS_AUD", undefined],
+    ["ACCESS_AUD", ""],
+    ["ACCESS_AUD", "0a"],
+    ["ACCESS_AUD", ["0a".repeat(32)]],
+    ["TOTP_SECRET", undefined],
+    ["TOTP_SECRET", ""],
+    ["TOTP_SECRET", SEED.slice(0, 31)],
+    ["TOTP_SECRET", SEED.toLowerCase()],
+    ["TOTP_SECRET", `${SEED}1`],
+    ["TOTP_SECRET", `${SEED}G`],
+    ["TOTP_SECRET", `otpauth://totp/x?secret=${SEED}`],
+    ["TOTP_SECRET", "31323334353637383930313233343536373839"],
+  ])("%s が %j なら、その名前だけを書いた ConfigError になる", (name, value) => {
+    const read = () => readGateConfig({ ...GATE, [name]: value });
+    expect(read).toThrow(ConfigError);
+    expect(read).toThrow(name);
+    expect(read).toThrow(/^(?!.*(evil|my-team|GEZDGNBV|gezdgnbv))/s);
   });
 });

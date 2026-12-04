@@ -15,6 +15,16 @@ export interface HubConfig {
   readonly sshKey: string;
 }
 
+/** 門番の設定。 */
+export interface GateConfig {
+  /** Access の JWT を出す team。`https://<team 名>.cloudflareaccess.com`。 */
+  readonly issuer: string;
+  /** Access のアプリの AUD。 */
+  readonly audience: string;
+  /** 登録の番号を作る種。ログにも返事にも出さない。 */
+  readonly totpSeed: Uint8Array;
+}
+
 /** 設定の間違い。文には項目の場所だけを書き、値は入れない。 */
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
@@ -23,6 +33,12 @@ export class ConfigError extends Error {
 // 数字だけのキーは、書いた順に関係なく先頭に並ぶので、名前の先頭は英字にする。
 const NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const ADDRESS = /^[A-Za-z0-9.-]+:([0-9]{1,5})$/;
+const TEAM_DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/;
+const AUDIENCE = /^[0-9a-f]{64}$/;
+
+/** RFC 4226 が勧める、種の長さ。 */
+const MIN_SEED_BYTES = 20;
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /** 公開鍵の先頭。種類の長さ、種類、鍵の長さが並ぶ。 */
 const ED25519_HEADER = Uint8Array.of(0, 0, 0, 11, ...new TextEncoder().encode("ssh-ed25519"), 0, 0, 0, 32);
@@ -33,6 +49,30 @@ export function readConfig(vars: { readonly MACHINES?: unknown; readonly SSH_KEY
   const machines = Object.entries(readRecord(vars.MACHINES, "MACHINES")).map(([name, value]) => readMachine(name, value));
   if (machines.length === 0) throw new ConfigError("MACHINES にマシンがない");
   return { machines: new Map(machines.map((machine) => [machine.name, machine])), sshKey: vars.SSH_KEY };
+}
+
+/** 門番の vars と secret を確かめて型に直す。1 か所でも間違っていれば ConfigError にする。 */
+export function readGateConfig(vars: {
+  readonly ACCESS_TEAM_DOMAIN?: unknown;
+  readonly ACCESS_AUD?: unknown;
+  readonly TOTP_SECRET?: unknown;
+}): GateConfig {
+  const { ACCESS_TEAM_DOMAIN: teamDomain, ACCESS_AUD: audience } = vars;
+  if (typeof teamDomain !== "string" || !TEAM_DOMAIN.test(teamDomain)) {
+    throw new ConfigError("ACCESS_TEAM_DOMAIN を「<team 名>.cloudflareaccess.com」の形で書く");
+  }
+  if (typeof audience !== "string" || !AUDIENCE.test(audience)) {
+    throw new ConfigError("ACCESS_AUD に、Access のアプリの AUD（64 桁の 16 進数）を書く");
+  }
+  return { issuer: `https://${teamDomain}`, audience, totpSeed: readSeed(vars.TOTP_SECRET) };
+}
+
+function readSeed(value: unknown): Uint8Array {
+  const seed = typeof value === "string" ? decodeBase32(value.trim()) : null;
+  if (seed === null || seed.length < MIN_SEED_BYTES) {
+    throw new ConfigError(`secret の TOTP_SECRET を、${MIN_SEED_BYTES} バイト以上の base32 で入れる`);
+  }
+  return seed;
 }
 
 function readMachine(name: string, value: unknown): Machine {
@@ -67,6 +107,24 @@ function decodeBase64(value: string): Uint8Array | null {
   } catch {
     return null;
   }
+}
+
+/** RFC 4648 の base32。途中で切れたものは読まない。 */
+function decodeBase32(value: string): Uint8Array | null {
+  const bytes: number[] = [];
+  let bits = 0;
+  let length = 0;
+  for (const char of value.replace(/=+$/, "")) {
+    const digit = BASE32.indexOf(char);
+    if (digit < 0) return null;
+    bits = ((bits << 5) | digit) & 0xfff;
+    length += 5;
+    if (length >= 8) {
+      length -= 8;
+      bytes.push((bits >> length) & 0xff);
+    }
+  }
+  return length < 5 ? Uint8Array.from(bytes) : null;
 }
 
 function readRecord(value: unknown, path: string): Record<string, unknown> {
