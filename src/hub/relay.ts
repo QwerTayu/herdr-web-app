@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { ConfigError } from "./config.ts";
 import { gateOf } from "./gate.ts";
 import { type Env, findMachine, REGISTRATION_HEADER, withConfig } from "./hub.ts";
 import { pipe } from "./pipe.ts";
@@ -13,7 +14,9 @@ export class Relay extends DurableObject<Env> {
       if (!machine) return new Response("Not Found", { status: 404 });
       const registration = request.headers.get(REGISTRATION_HEADER);
       if (registration === null) return new Response("Forbidden", { status: 403 });
-      const dial = await prepareHcConnect({ machine, sshKey: config.sshKey, mesh: this.env.MESH });
+      const mesh = this.env.MESH;
+      if (!mesh) throw new ConfigError("wrangler.jsonc の vpc_networks に、binding が MESH のものがない");
+      const dial = await prepareHcConnect({ machine, sshKey: config.sshKey, mesh });
 
       const { 0: browser, 1: server } = new WebSocketPair();
       server.accept();

@@ -264,6 +264,15 @@ describe("設定", () => {
       expect(await response.text()).toContain(place);
     });
   });
+
+  test("MESH のバインディングがなければ、つながずに、場所を書いた 500 を返す", async () => {
+    const broken = keep(await startHub({ vars, web, main: "src/hub/dev.ts", mesh: false }));
+    await withoutSsh(async () => {
+      const response = await broken.hub.fetch("/ws/box", { headers: { ...UPGRADE, Origin: broken.origin } });
+      expect(response.status).toBe(500);
+      expect(await response.text()).toMatch(/vpc_networks.*MESH/);
+    });
+  });
 });
 
 describe("中継", () => {

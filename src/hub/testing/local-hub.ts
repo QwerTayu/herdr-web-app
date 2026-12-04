@@ -16,6 +16,8 @@ export async function startHub(options: {
   readonly vars: Vars;
   readonly web: string;
   readonly main?: string;
+  /** false なら、MESH のバインディングを付けない。 */
+  readonly mesh?: boolean;
 }): Promise<LocalHub> {
   const { vpc_networks: _, secrets: __, build: ___, ...config } = example;
   const hub = createTestHarness({
@@ -25,7 +27,7 @@ export async function startHub(options: {
           ...config,
           ...(options.main === undefined ? {} : { main: options.main }),
           vars: options.vars,
-          services: [{ binding: "MESH", service: "mesh" }],
+          services: options.mesh === false ? [] : [{ binding: "MESH", service: "mesh" }],
           assets: { ...config.assets, directory: options.web },
         },
       },

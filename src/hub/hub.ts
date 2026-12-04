@@ -12,7 +12,7 @@ export interface Env {
   readonly SSH_KEY?: unknown;
   readonly TOTP_SECRET?: unknown;
   /** Workers VPC。マシンの sshd に届く。 */
-  readonly MESH: Fetcher;
+  readonly MESH?: Fetcher;
   readonly RELAY: DurableObjectNamespace<Relay>;
   readonly GATE: DurableObjectNamespace<Gate>;
 }
