@@ -9,7 +9,7 @@ export interface Registering {
   /** Access でログインした人。登録は、この人だけが使える。 */
   readonly subject: string;
   readonly tokenHash: string;
-  /** このブラウザが前に持っていた登録。新しい登録と入れ替える。 */
+  /** このブラウザが前に持っていた登録。同じ人のものなら、新しい登録と入れ替える。 */
   readonly replaces: string | null;
 }
 
@@ -67,14 +67,15 @@ export class Gate extends DurableObject<Env> {
       console.warn(`登録を断った: ${result.kind}、続けて ${next.failures} 回目の間違い`);
       return result;
     }
-    if (replaces !== null) this.unregister(replaces);
+    if (replaces !== null) this.unregister(replaces, subject);
     const expiresAt = now + REGISTRATION_SECONDS * 1000;
     this.#sql.exec("INSERT INTO registrations VALUES (?, ?, ?)", tokenHash, subject, expiresAt);
     return result;
   }
 
-  unregister(tokenHash: string): void {
-    this.#sql.exec("DELETE FROM registrations WHERE token_hash = ?", tokenHash);
+  /** ほかの人の登録は、そのままにする。 */
+  unregister(tokenHash: string, subject: string): void {
+    this.#sql.exec("DELETE FROM registrations WHERE token_hash = ? AND subject = ?", tokenHash, subject);
   }
 }
 

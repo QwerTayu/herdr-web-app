@@ -40,12 +40,12 @@ const register: Route = async (request, env) => {
   }
 };
 
-/** このブラウザの登録を外す。つながっている接続は、Relay が気づいて切る。 */
+/** このブラウザの登録を外す。ほかの人の登録でも、Cookie は消す。つながっている接続は、Relay が気づいて切る。 */
 const unregister: Route = async (request, env) => {
   const visitor = await identify(request, env);
   if (visitor.kind !== "signedIn") return visitor.response;
   const registration = readTokenHash(request);
-  if (registration !== null) await gateOf(env).unregister(registration);
+  if (registration !== null) await gateOf(env).unregister(registration, visitor.subject);
   return new Response(null, { status: 204, headers: { "Set-Cookie": EXPIRED_COOKIE } });
 };
 

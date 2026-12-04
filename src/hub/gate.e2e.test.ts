@@ -506,6 +506,17 @@ describe("登録を外す", () => {
     expect((await post("/api/unregister", { cookie: leaving })).status).toBe(204);
   });
 
+  test("ほかの人がログインしたブラウザでは、Cookie だけを消し、登録は持ち主のために残す", async () => {
+    const token = await access.token({ claims: { sub: "someone-else" } });
+    const response = await post("/api/unregister", { cookie: mine, token });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Set-Cookie")).toMatch(/^__Host-registration=; Max-Age=0;/);
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+
+    await newBrowser({ cookie: mine, token });
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+
   test("ログインしていなければ、外さない", async () => {
     expect((await post("/api/unregister", { cookie: mine, token: null })).status).toBe(401);
     expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
