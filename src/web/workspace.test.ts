@@ -232,6 +232,22 @@ test("画面の広さが変わると、見えなくなった端末から離れ�
   expect([shown(), workspace.panes.active, attaches()]).toEqual([["t1", "t2"], typing, ["t1", "t2 chosen", "t1"]]);
 });
 
+test("画面が隠れて休んでいる間は、どの端末にもつながず、見えたら、見えていたすべてに resumed で戻る", async () => {
+  openTerminal("t2");
+  await mount();
+  const [machine] = workspace.machines;
+  machine?.pause();
+  await vi.advanceTimersByTimeAsync(60 * 60_000);
+  expect([socket.closedByPage, hub.latest]).toEqual([true, socket]);
+  machine?.wake();
+  socket = hub.latest;
+  socket.open();
+  await settle();
+  await mount();
+  expect([active(), attaches()]).toEqual(["t2", ["t1", "t2"]]);
+  expect([...workspace.panes.shown.values()].map(({ state }) => state.get().kind)).toEqual(["open", "open"]);
+});
+
 test("開き直したページでは、並びを読むまで待ってから、前と同じ端末を resumed で開く", async () => {
   socket.drop();
   await vi.advanceTimersByTimeAsync(1_000);

@@ -357,6 +357,31 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       }
     });
 
+    test("並んだ端末のそれぞれに、送れなかったファイルの知らせが出る。F6 は、打つ先の知らせに移る", async () => {
+      await openSplit(DEVICES.desktop);
+      await untilShown("server");
+      const pasteEmpty = (name: string) =>
+        page.evaluate(`(() => {
+          const clipboardData = new DataTransfer();
+          clipboardData.items.add(new File([], "${name}"));
+          document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+        })()`);
+      await pasteEmpty("one.txt");
+      await page.locator(screenOf("server")).click();
+      await untilActive("server");
+      await pasteEmpty("three.txt");
+      for (const [title, name] of [["直す", "one.txt"], ["server", "three.txt"]] as const) {
+        await page.waitForFunction(`document.querySelector(${JSON.stringify(`${slotOf(title)} .sending`)}).innerText.includes("「${name}」")`);
+      }
+      await page.keyboard.press("F6");
+      expect(await page.evaluate('document.activeElement.closest("button") && document.activeElement.closest(".slot").getAttribute("aria-label")')).toBe("server");
+      await page.keyboard.press("Enter");
+      await until(async () => (await focused()) === "server");
+      await page.keyboard.type("ls");
+      await until(async () => (await typed("t3")) === "ls");
+      expect(await typed("t1")).toBe("");
+    });
+
     test("打っている端末がアプリで閉じられたら、続けて打っても、隣の端末に入らない", async () => {
       await openSplit(DEVICES.desktop);
       await page.keyboard.type("exit");
