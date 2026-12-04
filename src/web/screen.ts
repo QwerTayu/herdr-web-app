@@ -208,20 +208,22 @@ export class Screen {
         if (!touch || event.touches.length > 1) return;
         event.preventDefault();
         const { clientX, clientY } = touch;
-        const deltaY = lastY - clientY;
+        const rowHeight = element.clientHeight / this.#xterm.rows;
+        unscrolled += (lastY - clientY) / rowHeight;
         lastY = clientY;
+        const lines = Math.trunc(unscrolled);
+        unscrolled -= lines;
+        if (lines === 0) return;
 
         if (this.#xterm.buffer.active.type === "normal" && this.#xterm.modes.mouseTrackingMode === "none") {
-          const rowHeight = element.clientHeight / this.#xterm.rows;
-          unscrolled += deltaY / rowHeight;
-          const lines = Math.trunc(unscrolled);
-          unscrolled -= lines;
-          if (lines !== 0) this.#xterm.scrollLines(lines);
-        } else {
-          // 全画面のプログラムには、ホイールとして渡す。矢印とマウスの報告のどちらにするかは xterm が選ぶ。
-          const wheel = { deltaY, clientX, clientY, bubbles: true, cancelable: true };
-          event.target?.dispatchEvent(new WheelEvent("wheel", wheel));
+          this.#xterm.scrollLines(lines);
+          return;
         }
+        // 全画面のプログラムには、ホイールとして渡す。矢印とマウスの報告のどちらにするかは xterm が選ぶ。
+        // xterm は、ピクセルで渡した小さな動きを 3 割に縮め、1 つのイベントから 1 行分しか送らない。
+        const deltaMode = WheelEvent.DOM_DELTA_LINE;
+        const wheel = { deltaY: Math.sign(lines), deltaMode, clientX, clientY, bubbles: true, cancelable: true };
+        for (let i = 0; i < Math.abs(lines); i++) event.target?.dispatchEvent(new WheelEvent("wheel", wheel));
       },
       { passive: false },
     );

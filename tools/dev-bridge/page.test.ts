@@ -107,6 +107,36 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel).includes(move));
   });
 
+  test.each([
+    { program: "マウスなし", mode: "\x1b[?1049h", up: "\x1b[A", down: "\x1b[B" },
+    { program: "マウスあり", mode: "\x1b[?1049h\x1b[?1000h\x1b[?1006h", up: "\x1b[<64;", down: "\x1b[<65;" },
+  ])("全画面のプログラムを指でなぞると、指の動いた行数だけ動く（$program）", async ({ mode, up, down }) => {
+    await openPage(DEVICES.iphone);
+    const channel = await choose("t1");
+    line.data(channel, `${mode}ready`);
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    const { height } = (await page.$eval(".xterm", (node) => node.getBoundingClientRect().toJSON())) as { height: number };
+    const rowHeight = height / (line.attaches[0]?.rows ?? 0);
+
+    /** `step` ピクセルずつ、`rows` 行分なぞる。 */
+    const drag = async (from: number, rows: number, step: number) => {
+      const distance = rows * rowHeight;
+      const steps = Math.ceil(Math.abs(distance) / step);
+      await page.touchscreen.touchStart(150, from);
+      for (let i = 1; i <= steps; i++) await page.touchscreen.touchMove(150, from + (distance * i) / steps);
+      await page.touchscreen.touchEnd();
+    };
+    const count = (part: string) => line.typed(channel).split(part).length - 1;
+    // 半行を足して、端数の丸めで 1 行ずれないようにする。
+    await drag(600, -8.5, 5);
+    await until(() => count(down) >= 8);
+    await drag(600, -20.5, 80);
+    await until(() => count(down) >= 28);
+    await drag(200, 8.5, 20);
+    await until(() => count(up) >= 8);
+    expect([count(up), count(down)]).toEqual([8, 28]);
+  });
+
   describe("PC の Ctrl+C と Ctrl+V", () => {
     /** headless の Chrome のクリップボードは、動かしているマシンのものとは別。 */
     const clipboard = {
