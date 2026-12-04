@@ -24,6 +24,8 @@ npm run dev                                  # 画面と Worker を手元で動�
 
 `npm run test:browser` は、公開するものと同じ画面を組み立て、headless の Google Chrome で開いて、iPhone・iPad・PC の大きさで操作する。`hc run` で使い捨ての端末を 1 つ始めて、最後に消す。ほかの端末につなぐ呼び出しは、core に届く前に止める。`npm run test:browser -- <フォルダ>` で画面の写しを残せるが、ほかの端末の題が写るので git に入れない。
 
+`npm run test:gate` は、ログインからブラウザの登録と、登録を外すまでを、headless の Google Chrome で iPhone・PC の大きさで操作する。本番の Worker を workerd で動かし、Access・1Password・端末は偽物を使うので、herdr-core は要らない。
+
 ## フォルダ
 
 | フォルダ | 中身 | 使える API |
@@ -32,6 +34,7 @@ npm run dev                                  # 画面と Worker を手元で動�
 | `src/hub` | Cloudflare の Worker | Workers と、`nodejs_compat` で使える Node.js の API |
 | `src/web` | Preact の画面 | ブラウザ |
 | `tools/dev-bridge` | 手元で画面を動かす、Hub の代わりのサーバーと確かめ。公開するものには入らない | Node.js |
+| `tools/gate-browser` | 登録の画面を、偽の Access と偽の端末で動かす確かめ。公開するものには入らない | Node.js |
 
 `src` のフォルダごとに `tsconfig.json` があり、ほかの環境の API を使うと `npm run typecheck` で落ちる。
 
@@ -39,12 +42,32 @@ npm run dev                                  # 画面と Worker を手元で動�
 
 - `app.ts`・`machine.ts`・`pane.ts` は動き。マシンごとの接続とつなぎ直し、選んだ端末、打鍵と貼り付けを受け持ち、状態を `Readable` で伝える。
 - `ui/` は見た目。状態を読んで描き、人の操作を `App` と `Pane` に渡す。つなぎ直しや大きさの決まりは持たない。
-- `hub.ts` は Hub との約束（`/api/machines`、`/ws/<マシン名>`、WebSocket を閉じる番号）。
+- `hub.ts` は Hub との約束（`/api` と `/ws` の経路、断られたわけ、WebSocket を閉じる番号）。
 - `screen.ts` は xterm。ほかのファイルは xterm に触らない。
+- `public/_headers` は、画面のファイルに Cloudflare が付けるヘッダー。枠に入れることと、外のホストとのやり取りを禁じる。画面が使うものを増やして動かなければ、ここの `Content-Security-Policy` を見る。
 
 ## Hub
 
-`src/hub` の Worker は、ブラウザの WebSocket とマシンの `hc connect` の間で、バイト列を中身を見ずに中継する。マシンには Workers VPC で届き、SSH でログインする。本番の入口（`src/hub/index.ts`）は、門番ができるまで `/api` と `/ws` をすべて 403 で断る。
+`src/hub` の Worker は、ブラウザの WebSocket とマシンの `hc connect` の間で、バイト列を中身を見ずに中継する。マシンには Workers VPC で届き、SSH でログインする。
+
+### 門番
+
+本番の入口（`src/hub/index.ts`）は、次の 3 つが揃ったリクエストだけを通す。1 つでも欠けるか、確かめられなければ、マシンにつなぐ前に断る。
+
+1. **この画面から送られたこと。** WebSocket と POST は、`Origin` がこのアプリと同じでなければ断る。GET は、違う `Origin` か、ほかのサイトからだと示す `Sec-Fetch-Site` が付いていれば断る。
+2. **Cloudflare Access にログインしていること。** `Cf-Access-Jwt-Assertion` の JWT を、設定した team の公開鍵で確かめる。RS256 だけを認め、発行元・AUD・期限・利用者を見る。
+3. **登録したブラウザであること。** ログインしたあとで、1Password に出る 6 桁の番号を 1 度入れると、そのブラウザに Cookie が入る。
+
+登録の決まり:
+
+- 登録は 30 日で切れる。使っていても延びない。ほかの利用者のログインでは使えない。
+- 1 度使った番号と、それより前の番号は使えない。2 台を続けて登録するときは、次の番号を待つ。
+- 続けて 5 回間違えると、正しい番号も 15 分断る。そのあとは、正しい番号が入るまで、1 回間違えるごとにまた 15 分断る。数は、すべてのブラウザで合わせて数える。
+- 番号をでたらめに当てる見込みは、1 回につき 100 万分の 3（前後 1 回の番号も通すため）。休まず試されても 1 日に調べるのは 100 回までなので、1 日で 0.03%、1 年続けて 10%。試すには、先に Access にログインしなければならない。
+- 登録を外すには、端末の一覧の終わりにある「このブラウザの登録を外す」を押す。ほかのタブなどのつながっている接続も、15 秒ほどで切れる。30 日たったときも同じ。
+- Access のログインは、つなぐときにだけ確かめる。つながっている間に期限が切れても、その接続は切れず、次につなぐときにログインが要る。
+
+登録したブラウザの一覧と間違えた回数は、Durable Object の `Gate` が 1 つだけ持つ。Cookie の中身は残さず、SHA-256 だけを残す。
 
 ### 設定する
 
@@ -74,6 +97,33 @@ npm run dev                                  # 画面と Worker を手元で動�
    npx wrangler secret put SSH_KEY < <鍵のファイル>
    ```
 
+5. Cloudflare Access に、このアプリのドメインのアプリケーション（self-hosted）を作り、自分だけを通すポリシーを付ける。`wrangler.jsonc` に次の値を書く。
+
+   | 項目 | 値 |
+   |---|---|
+   | `ACCESS_TEAM_DOMAIN` | `<team 名>.cloudflareaccess.com`。`https://` は付けない |
+   | `ACCESS_AUD` | アプリケーションの「Application Audience (AUD) Tag」。64 桁の 16 進数 |
+
+   値が違うと、Access にログインしても「ログインが必要です」が続く。`npx wrangler tail` のログに、JWT を断ったわけが出る。
+
+6. 登録に使う番号の種を作り、Worker の secret と 1Password に入れる。種を知っている人は番号を作れるので、コマンドの引数に書かず、画面にも出さない。
+
+   ```sh
+   seed="$(mktemp)"        # 自分だけが読めるファイル
+   python3 -c 'import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())' > "$seed"
+   npx wrangler secret put TOTP_SECRET < "$seed"
+   pbcopy < "$seed"        # 次の手順で 1Password に貼り付ける
+   ```
+
+   1Password でログインの項目を作り、Web サイトにこのアプリの URL を入れる。「ワンタイムパスワード」の欄を足して貼り付けると、6 桁の番号が出る。出たら、クリップボードとファイルを消す。クリップボードの履歴を残すアプリを使っていれば、そこからも消す。
+
+   ```sh
+   pbcopy < /dev/null
+   rm "$seed"
+   ```
+
+   種を入れ替えても、もう登録したブラウザはそのまま使える。
+
 ### 手元で動かす
 
 ```sh
@@ -83,16 +133,30 @@ SSH_KEY="$(cat <鍵のファイル>)" npm run dev
 
 `http://127.0.0.1:8787` を、同じ Mac のブラウザで開く。つながるのは `wrangler.jsonc` に書いた本物のマシン。
 
-`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。本番の設定からは読まない。
+`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。本番の設定からは読まない。Access と登録は使わないので、`TOTP_SECRET` は要らず、「このブラウザの登録を外す」は失敗する。
 
 ### 経路
 
-| 経路 | 返すもの |
-|---|---|
-| `GET /api/machines` | `{"machines":["box"]}` |
-| `GET /ws/<名前>` | WebSocket。メッセージの中身は、両方向とも `hc connect` の標準入出力のバイト列 |
+| 経路 | 要るもの | 返すもの |
+|---|---|---|
+| `GET /api/machines` | Origin・JWT・登録 | `{"machines":["box"]}` |
+| `GET /ws/<名前>` | Origin・JWT・登録 | WebSocket。メッセージの中身は、両方向とも `hc connect` の標準入出力のバイト列 |
+| `POST /api/register` | Origin・JWT | 本文の `{"code":"123456"}` が正しければ、204 と登録の Cookie |
+| `POST /api/unregister` | Origin・JWT | 204。このブラウザの登録をなくし、Cookie を消す。登録がなくても 204 |
 
-門番が断ると 403、設定にない名前は 404、WebSocket でなければ 426、設定が間違っていれば場所を書いた 500 を返す。どれも、マシンにはつながない。
+門番が断るときは、わけを `{"reason":"signIn"}` の形で返す。
+
+| 番号 | `reason` | わけ |
+|---|---|---|
+| 401 | `signIn` | Access の JWT がないか、正しくない。ページを開き直すとログインできる |
+| 403 | `register` | このブラウザの登録がないか、切れている |
+| 403 | `foreignPage` | ほかのページから来た |
+| 403 | `wrongCode` | 番号が違うか、もう使われている |
+| 429 | `locked` | 間違いが続いたので、登録を止めている。`retryAfterSeconds` に、あと何秒かが入る |
+| 400 | `badRequest` | 登録の本文に 6 桁の番号がない。間違いには数えない |
+| 503 | `unavailable` | Access の公開鍵を取れないなどで、通してよいかを確かめられない |
+
+門番を通ったあとは、設定にない名前は 404、WebSocket でなければ 426 を返す。設定が間違っていれば、場所を書いた 500 を返す。門番の設定は、通すかを決める前に確かめる。どれも、マシンにはつながない。WebSocket のほかは、どの答えも `Cache-Control: no-store` を付ける。
 
 WebSocket は、SSH の準備ができる前から送ってよい。閉じるときのコードは次のとおり。
 
@@ -102,11 +166,11 @@ WebSocket は、SSH の準備ができる前から送ってよい。閉じると
 | 4001 | 相手が、設定のホスト鍵の持ち主だと示せなかった。ログインは試みていない |
 | 4002 | SSH のログインを断られた |
 | 4003 | マシンに届かなかった |
-| 1011 | そのほか。途中で切れた、`hc connect` が失敗した、送りきれないデータが 16 MiB を超えた |
+| 1011 | そのほか。途中で切れた、`hc connect` が失敗した、送りきれないデータが 16 MiB を超えた、ブラウザの登録がなくなった |
 
 ### 確かめる
 
-`npm test` は、`wrangler.example.jsonc` から組み立てた Worker を workerd で動かし、127.0.0.1 に立てた使い捨ての sshd につなぐ。`/usr/sbin/sshd` と `ssh-keygen` を使う。sshd は自分の権限で動き、`~/.ssh` と `/etc/ssh` には触らない。
+`npm test` は、`wrangler.example.jsonc` から組み立てた Worker を workerd で動かし、127.0.0.1 に立てた使い捨ての sshd につなぐ。`/usr/sbin/sshd` と `ssh-keygen` を使う。sshd は自分の権限で動き、`~/.ssh` と `/etc/ssh` には触らない。門番のテストも本番の入口を動かし、Access の公開鍵だけを、Worker の外でテストが答える。
 
 `npm run test:slow` は、時間切れと 30 秒ごとの合図も確かめる。3 分ほどかかる。
 
