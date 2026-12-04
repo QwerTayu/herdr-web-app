@@ -277,6 +277,36 @@ describe("画面に戻ったとき、ネットワークが戻ったとき", () =
     expect(hub.sockets[0]?.closedByPage).toBe(true);
   });
 
+  describe("大きなファイルを 1 度に送っていて、返事が来ない間は", () => {
+    /** core の先のマシンの端末に送り始め、core はまだ読み終えていない。 */
+    async function startPutting(): Promise<Machine> {
+      const machine = await startOnline();
+      const state = machine.state.get();
+      if (state.kind !== "online") throw new Error("つながっていない");
+      const file = { terminal: "box2/t1", name: "a", bytes: new Uint8Array(9), signal: { aborted: false }, onProgress() {} };
+      hub.silent = true;
+      state.connection.put(file).catch(() => {});
+      return machine;
+    }
+
+    test("画面に戻っても、数秒で切れたとみなさない", async () => {
+      const machine = await startPutting();
+      await vi.advanceTimersByTimeAsync(5 * SECOND);
+      machine.wake();
+      await vi.advanceTimersByTimeAsync(5 * SECOND);
+      hub.latest.heartbeat();
+      await vi.advanceTimersByTimeAsync(40 * SECOND);
+      expect(hub.sockets).toHaveLength(1);
+    });
+
+    test("core からの合図も 45 秒来なければ、切れたとみなす", async () => {
+      const machine = await startPutting();
+      machine.wake();
+      await vi.advanceTimersByTimeAsync(51 * SECOND);
+      expect(hub.sockets).toHaveLength(2);
+    });
+  });
+
   test("長く止まっていたページの接続は、確かめずにつなぎ直す", async () => {
     const machine = await startOnline();
     // 止まっている間は、時計だけが進み、タイマーは動かない。

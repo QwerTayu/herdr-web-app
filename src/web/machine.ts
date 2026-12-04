@@ -95,7 +95,8 @@ export class Machine {
     const wokeAt = Date.now();
     const limit = state.kind === "online" ? SILENCE_LIMIT_MS : WAKE_LIMIT_MS;
     if (wokeAt - line.lastHeardAt >= limit) return this.#connect();
-    if (state.kind !== "online") return;
+    // 大きなファイルを 1 度に送っていると、答えはその後ろに並ぶ。切れていれば、SILENCE_LIMIT_MS でわかる。
+    if (state.kind !== "online" || state.connection.isClogged) return;
     ping(state.connection);
     setTimeout(() => {
       if (line === this.#line && line.lastHeardAt < wokeAt) this.#connect();

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import puppeteer, { type Browser, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
@@ -13,7 +13,7 @@ const ROOT = join(import.meta.dirname, "../..");
 /** dist/web は、同時に動くほかのテストが読む。 */
 const BUILT = "dist/page-test";
 
-const core = { silent: false, refuseHello: null, terminals: [terminal("t1"), terminal("t2")] };
+const core = { silent: false, refuseHello: null, terminals: [terminal("t1"), terminal("t2")], files: new FakeFiles() };
 /** 画面と core の、今の接続。 */
 let line: FakeSocket;
 const box: Connect = (receive, closed) => {
