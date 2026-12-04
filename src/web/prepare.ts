@@ -1,6 +1,6 @@
 import { MAX_PUT_BYTES } from "../protocol/index.ts";
 import { safeName, stampOf } from "./file-name.ts";
-import { withoutRecords } from "./records.ts";
+import { isTurnedPng, withoutRecords } from "./records.ts";
 
 /** 人が選んだか、貼り付けたか、落としたもの。 */
 export type Picked = { readonly file: File; readonly isFolder: boolean };
@@ -60,8 +60,10 @@ function imageTypeOf(head: Uint8Array): ImageType | null {
 
 /** 記録のない画像を作る。HEIC などを開けないブラウザでは、できずに null になることがある。 */
 async function remake(file: File, type: ImageType): Promise<Blob | null> {
-  const strip = async () => withoutRecords(type, new Uint8Array(await file.arrayBuffer()));
-  const keepsQuality = file.size <= SMALL_BYTES && (type === "png" || type === "gif");
+  const read = async () => new Uint8Array(await file.arrayBuffer());
+  const strip = async () => withoutRecords(type, await read());
+  const isSmall = file.size <= SMALL_BYTES;
+  const keepsQuality = isSmall && (type === "gif" || (type === "png" && !isTurnedPng(await read())));
   return (keepsQuality ? await strip() : null) ?? (await redraw(file, type).catch(strip));
 }
 

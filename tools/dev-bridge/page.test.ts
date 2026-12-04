@@ -631,6 +631,19 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         expect(Buffer.from(core.files.landed[0]?.bytes ?? [])).toEqual(makePng(300, 200, noise));
       });
 
+      test("回して見る印のある PNG は、小さくても描き直し、見えるとおりの向きで送る", async () => {
+        // 左が赤、右が青。右に 90 度回して見るので、上が赤、下が青に見える。
+        const halves = (x: number) => (x < 40 ? ([220, 0, 0] as const) : ([0, 0, 220] as const));
+        const eXIf = "MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        const turned = makePng(80, 40, halves, { records: { eXIf } });
+        const seen = { width: 40, height: 80, colors: ["red", "red", "blue", "blue"] };
+        expect(await look(turned)).toEqual(seen);
+        await pick(save("turned.png", turned));
+        expect(await nameOfFirst()).toMatch(SHOT);
+        expect(await look(core.files.landed[0]?.bytes)).toEqual(seen);
+        expect(Buffer.from(core.files.landed[0]?.bytes ?? []).includes("eXIf")).toBe(false);
+      });
+
       test("重い PNG は、長い辺を 2000 にし、軽くなれば PNG のまま送る", async () => {
         const stripes = (x: number) => (x < 1500 ? ([200, 0, 0] as const) : ([0, 0, 200] as const));
         await pick(save("wide.png", makePng(3000, 600, stripes, { compressed: false })));

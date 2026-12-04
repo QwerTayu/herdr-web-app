@@ -19,20 +19,31 @@ const uint16 = (bytes: Bytes, at: number) => ((bytes[at] ?? 0) << 8) | (bytes[at
 /** 絵と色と動きに要るもの。 */
 const PNG_CHUNKS = /^(IHDR|PLTE|IDAT|IEND|tRNS|cHRM|gAMA|iCCP|sBIT|sRGB|cICP|pHYs|acTL|fcTL|fdAT)$/;
 
-/** [長さ u32 BE][種類 4 文字][中身][CRC] の並び。 */
 function png(image: Bytes): Bytes[] | null {
+  const chunks = chunksOf(image);
   // Apple だけの形（CgBI）は、印を除くと開けなくなる。
-  if (text(image, 12, 16) !== "IHDR") return null;
-  const view = new DataView(image.buffer, image.byteOffset);
-  const kept = [image.subarray(0, 8)];
+  if (chunks[0]?.type !== "IHDR") return null;
+  return [image.subarray(0, 8), ...chunks.filter(({ type }) => PNG_CHUNKS.test(type)).map(({ bytes }) => bytes)];
+}
+
+/** 回すか裏返して見る印のある PNG。印は記録の中にあるので、記録を除くと、見え方が変わる。 */
+export function isTurnedPng(image: Bytes): boolean {
+  const exif = chunksOf(image).find(({ type }) => type === "eXIf");
+  return exif !== undefined && orientationIn(exif.bytes.subarray(8)) !== 1;
+}
+
+/** [長さ u32 BE][種類 4 文字][中身][CRC] の並び。 */
+function chunksOf(png: Bytes): { readonly type: string; readonly bytes: Bytes }[] {
+  const view = new DataView(png.buffer, png.byteOffset);
+  const chunks = [];
   let type = "";
-  for (let at = 8; type !== "IEND" && at + 12 <= image.length; ) {
+  for (let at = 8; type !== "IEND" && at + 12 <= png.length; ) {
     const end = at + 12 + view.getUint32(at);
-    type = text(image, at + 4, at + 8);
-    if (PNG_CHUNKS.test(type)) kept.push(image.subarray(at, end));
+    type = text(png, at + 4, at + 8);
+    chunks.push({ type, bytes: png.subarray(at, end) });
     at = end;
   }
-  return kept;
+  return chunks;
 }
 
 const JPEG = { app0: 0xe0, app15: 0xef, comment: 0xfe, scan: 0xda, end: 0xd9 } as const;
