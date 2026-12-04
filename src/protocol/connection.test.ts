@@ -417,6 +417,19 @@ describe("attach", () => {
     expect(await connection.closed).toBe(error);
   });
 
+  test("取っておいたデータを受け取る途中で接続を閉じても、受け手を入れ子で呼ばず、残りのデータのあとに終わりを伝える", async () => {
+    const { core, connection, stream } = await attachT7();
+    core.deliver(data(1, "a"), data(1, "b"));
+    const log: string[] = [];
+    stream.onClose((end) => log.push(end.kind));
+    stream.onData((bytes) => {
+      log.push(`${untext(bytes)} を受け取る`);
+      connection.close();
+      log.push(`${untext(bytes)} を受け取った`);
+    });
+    expect(log).toEqual(["a を受け取る", "a を受け取った", "b を受け取る", "b を受け取った", "disconnected"]);
+  });
+
   test("端末が終わったあとに渡した onClose が例外を出したら、接続を閉じる", async () => {
     const { core, connection, stream } = await attachT7();
     core.deliver(encodeFrame({ channel: 1, kind: "close", reason: EXITED }));
@@ -583,6 +596,23 @@ describe("subscribe", () => {
       ),
     );
     expect(events.slice(1)).toEqual([{ kind: "update", address: "t7", fields: { title: "next" } }]);
+  });
+
+  test("受け手が接続を閉じたら、同じかたまりの残りのイベントを渡さず、CREDIT も送らない", async () => {
+    const { core, connection } = await openConnection();
+    const events: TerminalEvent[] = [];
+    const subscribing = connection.subscribe((event) => {
+      events.push(event);
+      if (event.kind === "update") connection.close();
+    });
+    core.deliver(reply(core.takeRequest(), { channel: 1, seq: 10, terminals: [] }));
+    await subscribing;
+    core.deliver(
+      data(1, event(11, "title", "t7", { title: "a" }) + event(12, "title", "t7", { title: "b" })),
+      data(1, event(13, "title", "t7", { title: "c" })),
+    );
+    expect(events.slice(1)).toEqual([{ kind: "update", address: "t7", fields: { title: "a" } }]);
+    expect(core.takeFrames()).toEqual([]);
   });
 
   test("購読の返事より先にイベントの channel が閉じていたら、購読を断り、接続を閉じる", async () => {

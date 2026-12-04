@@ -56,6 +56,7 @@ export class EventChannel implements Channel {
   readonly #consumed: (bytes: number) => void;
   /** 手元の一覧がどこまでのイベントを含むか。 */
   #seq: number;
+  #ended = false;
 
   constructor(seq: number, listener: (event: TerminalEvent) => void, consumed: (bytes: number) => void) {
     this.#seq = seq;
@@ -67,6 +68,8 @@ export class EventChannel implements Channel {
     let found = this.#lines.push(data);
     while (found) {
       this.#notify(readRecord(parseJson(found.line), "イベント"));
+      // 受け手が接続を閉じた。
+      if (this.#ended) return;
       found = this.#lines.push(found.rest);
     }
     this.#consumed(data.length);
@@ -75,6 +78,7 @@ export class EventChannel implements Channel {
   end(end: ChannelEnd): void {
     // 一覧が黙って古くなるので、接続ごとやり直す。
     if (end.kind !== "disconnected") throw new ProtocolError("イベントの channel だけが閉じた");
+    this.#ended = true;
   }
 
   #notify(message: Record<string, unknown>): void {

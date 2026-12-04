@@ -83,9 +83,12 @@ export class HcConnection {
           resolve(connection);
           return receive(found.rest);
         }
-        case "framed":
-          for (const frame of state.decoder.push(bytes)) state.connection.#receive(frame);
+        case "framed": {
+          // 受け手が接続を閉じると、繰り返しの途中で state が変わる。
+          const { decoder, connection } = state;
+          for (const frame of decoder.push(bytes)) connection.#receive(frame);
           return;
+        }
         case "closed":
           return;
       }

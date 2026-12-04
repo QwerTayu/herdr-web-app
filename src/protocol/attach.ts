@@ -46,6 +46,7 @@ export class AttachChannel implements AttachStream, Channel {
   #phase: Phase = { kind: "open" };
   /** まだ受け手に渡していないもの。CREDIT を返すまで core が止まるので、256 KiB を超えない。 */
   #unread: Uint8Array[] = [];
+  #delivering = false;
   #onData: ((data: Uint8Array) => void) | null = null;
   #onClose: ((end: ChannelEnd) => void) | null = null;
 
@@ -110,6 +111,9 @@ export class AttachChannel implements AttachStream, Channel {
   }
 
   #deliver(): void {
+    // onData の中から接続を閉じるなどして、また呼ばれた。続きは、onData から戻ったあとに外側が渡す。
+    if (this.#delivering) return;
+    this.#delivering = true;
     while (this.#onData) {
       const data = this.#unread.shift();
       if (!data) break;
@@ -120,6 +124,7 @@ export class AttachChannel implements AttachStream, Channel {
         this.#crash(error);
       }
     }
+    this.#delivering = false;
     if (this.#phase.kind !== "closed" || this.#unread.length > 0 || !this.#onClose) return;
     const listener = this.#onClose;
     this.#onClose = null;
