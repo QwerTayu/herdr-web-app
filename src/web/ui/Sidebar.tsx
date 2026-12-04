@@ -30,15 +30,17 @@ export function Sidebar({ workspace, go, notice, children }: SidebarProps) {
   const [picked, pick] = useState<"spaces" | "agents">("spaces");
   const view = opened?.kind === "view" ? opened.view : null;
   const groups = agentGroups(sources);
+  const unplaced = Map.groupBy(unplacedTerminals(sources), ({ routes }) => routes[0].machine);
   const hasLayout = sources.some(({ layout }) => (layout?.spaces.length ?? 0) > 0);
+  const choice: Choice = { selected: view?.active?.key ?? null, open: (terminal) => go(() => workspace.openTerminal(terminal)) };
 
-  const spaces = hasLayout && <Spaces sources={sources} view={view} workspace={workspace} go={go} />;
-  const agents = hasLayout && (
-    <Agents groups={groups} sources={sources} selected={view?.active?.key ?? null} open={(agent) => go(() => workspace.openTerminal(agent))} />
-  );
+  const spaces = hasLayout && <Spaces sources={sources} view={view} open={(machine, space) => go(() => workspace.openSpace(machine, space))} />;
+  const agents = hasLayout && <Agents groups={groups} sources={sources} {...choice} />;
   const rest = (
     <>
-      <Machines machines={workspace.machines} sources={sources} selected={view?.active?.key ?? null} open={(terminal) => go(() => workspace.openTerminal(terminal))} />
+      {workspace.machines.map((machine) => (
+        <MachineGroup key={machine.name} machine={machine} terminals={unplaced.get(machine.name) ?? []} {...choice} />
+      ))}
       <Reload />
       {children}
     </>
@@ -81,9 +83,13 @@ export function Sidebar({ workspace, go, notice, children }: SidebarProps) {
   );
 }
 
-type SpacesProps = { readonly sources: readonly Source[]; readonly view: View | null; readonly workspace: Workspace; readonly go: Go };
+type SpacesProps = {
+  readonly sources: readonly Source[];
+  readonly view: View | null;
+  readonly open: (machine: string, space: Space) => void;
+};
 
-function Spaces({ sources, view, workspace, go }: SpacesProps) {
+function Spaces({ sources, view, open }: SpacesProps) {
   return (
     <section aria-label="Spaces">
       <h2 class="caption">Spaces</h2>
@@ -91,7 +97,6 @@ function Spaces({ sources, view, workspace, go }: SpacesProps) {
         {sources.flatMap(({ name: machine, online, terminals, layout }) =>
           (layout?.spaces ?? []).map((space) => {
             const name = spaceName(space, terminals);
-            const isCurrent = view?.place?.machine === machine && view.place.space.id === space.id;
             return (
               <li key={`${machine}/${space.id}`}>
                 <button
@@ -99,16 +104,16 @@ function Spaces({ sources, view, workspace, go }: SpacesProps) {
                   class="row"
                   data-space={space.id}
                   data-online={online}
-                  aria-current={isCurrent}
+                  aria-current={view?.place?.machine === machine && view.place.space.id === space.id}
                   disabled={space.tabs.length === 0}
                   onMouseDown={keepFocus}
-                  onClick={() => go(() => workspace.openSpace(machine, space))}
+                  onClick={() => open(machine, space)}
                 >
                   <span class="avatar" aria-hidden="true">
                     {initialOf(name)}
                   </span>
                   <span class="name">{name}</span>
-                  <small>{placeOf(space, name, machine, sources.length > 1)}</small>
+                  <small>{sources.length > 1 ? machine : folderBeside(name, space)}</small>
                 </button>
               </li>
             );
@@ -122,103 +127,91 @@ function Spaces({ sources, view, workspace, go }: SpacesProps) {
 /** 名前の頭の、並べるための記号（├── など）は飛ばす。 */
 const initialOf = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? name.slice(0, 1)).toUpperCase();
 
-/** 名前の右に出すもの。マシンがいくつもあれば、マシンの名前。1 つなら、名前と違うときだけ、フォルダ。 */
-function placeOf(space: Space, name: string, machine: string, isOneOfMany: boolean): string {
-  if (isOneOfMany) return machine;
-  const folder = space.folder.match(/[^/]+(?=\/*$)/)?.[0] ?? "";
-  return name.includes(folder) ? "" : folder;
+/** space のフォルダの名前。space の名前からわかるなら空。 */
+function folderBeside(name: string, { folder }: Space): string {
+  const last = folder.match(/[^/]+(?=\/*$)/)?.[0] ?? "";
+  return name.includes(last) ? "" : last;
 }
 
-type AgentsProps = {
-  readonly groups: readonly AgentGroup[];
-  readonly sources: readonly Source[];
-  readonly selected: string | null;
-  readonly open: (terminal: ListedTerminal) => void;
+/** 一覧から端末を 1 つ選ぶ。 */
+type Choice = { readonly selected: string | null; readonly open: (terminal: ListedTerminal) => void };
+
+type RowProps = Choice & {
+  readonly listed: ListedTerminal;
+  readonly name: string;
+  readonly detail: string;
+  readonly isOnline: boolean;
+  /** 右へずらす段の数。 */
+  readonly depth?: number;
 };
 
-function Agents({ groups, sources, selected, open }: AgentsProps) {
+function Row({ listed, name, detail, isOnline, depth = 0, selected, open }: RowProps) {
   return (
-    <section class="agents" aria-label="Agents">
-      <h2 class="caption">Agents</h2>
-      {groups.length === 0 && <p class="notice">タブにエージェントはいません。</p>}
-      {groups.map(({ kind, agents }) => (
-        <section key={kind} aria-label={kind === "pinned" ? "ピン留め" : STATUS_LABEL[kind]}>
-          <h3 class={`caption ${kind}`}>
-            <b>{kind === "pinned" ? "ピン留め" : STATUS_LABEL[kind]}</b> {agents.length}
-          </h3>
-          <ul>
-            {agents.map((agent) => (
-              <li key={agent.key}>
-                <AgentRow agent={agent} sources={sources} selected={selected} open={open} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-    </section>
-  );
-}
-
-function AgentRow({ agent, sources, selected, open }: Omit<AgentsProps, "groups"> & { readonly agent: Agent }) {
-  const [place] = agent.tabs;
-  const source = sources.find(({ name }) => name === place?.machine);
-  // タブのないものは、マシンごとのまとまりに出す。
-  const helpers = agent.helpers.filter(({ tabs }) => tabs.length > 0);
-  const row = (terminal: Agent | Helper, name: string, detail: string, depth: number) => (
     <button
       type="button"
       class="row"
       style={{ "--depth": depth }}
-      data-address={terminal.routes[0].address}
-      data-online={sources.find(({ name }) => name === terminal.routes[0].machine)?.online}
-      aria-current={terminal.key === selected}
+      data-address={listed.routes[0].address}
+      data-online={isOnline}
+      aria-current={listed.key === selected}
       onMouseDown={keepFocus}
-      onClick={() => open(terminal)}
+      onClick={() => open(listed)}
     >
-      <ProgramIcon isAgent={terminal.status !== null} />
+      <ProgramIcon isAgent={listed.status !== null} />
       <span class="name">{name}</span>
       <small>{detail}</small>
-      <StatusMark status={terminal.status} idle />
+      <StatusMark status={listed.status} idle />
     </button>
   );
+}
+
+type AgentsProps = Choice & { readonly groups: readonly AgentGroup[]; readonly sources: readonly Source[] };
+
+function Agents({ groups, sources, ...choice }: AgentsProps) {
+  const sourceOf = (machine: string | undefined) => sources.find(({ name }) => name === machine);
+  const row = (listed: Agent | Helper, name: string, detail: string, depth: number) => (
+    <li key={listed.key}>
+      <Row {...choice} listed={listed} name={name} detail={detail} depth={depth} isOnline={sourceOf(listed.routes[0].machine)?.online ?? false} />
+    </li>
+  );
+  const rowsOf = (agent: Agent) => {
+    const [place] = agent.tabs;
+    const space = place ? spaceName(place.space, sourceOf(place.machine)?.terminals ?? []) : "";
+    // どのタブにもないものは、マシンごとのまとまりに出す。
+    const helpers = agent.helpers.filter(({ tabs }) => tabs.length > 0);
+    return [
+      // タブに名前がなければ、アプリと同じに、そのエージェントの題を出す。
+      row(agent, space, place?.tab.name || shortNameOf(agent.terminal), 0),
+      ...helpers.map((helper) => row(helper, nameOf(helper.terminal), "", helper.depth)),
+    ];
+  };
   return (
-    <>
-      {/* タブに名前がなければ、アプリと同じに、そのエージェントの題を出す。 */}
-      {place && source && row(agent, spaceName(place.space, source.terminals), place.tab.name || shortNameOf(agent.terminal), 0)}
-      {helpers.map((helper) => (
-        <div key={helper.key}>{row(helper, nameOf(helper.terminal), "", helper.depth)}</div>
-      ))}
-    </>
+    <section class="agents" aria-label="Agents">
+      <h2 class="caption">Agents</h2>
+      {groups.length === 0 && <p class="notice">タブにエージェントはいません。</p>}
+      {groups.map(({ kind, agents }) => {
+        const label = kind === "pinned" ? "ピン留め" : STATUS_LABEL[kind];
+        return (
+          <section key={kind} aria-label={label}>
+            <h3 class={`caption ${kind}`}>
+              <b>{label}</b> {agents.length}
+            </h3>
+            <ul>{agents.flatMap(rowsOf)}</ul>
+          </section>
+        );
+      })}
+    </section>
   );
 }
 
-type MachinesProps = {
-  readonly machines: readonly Machine[];
-  readonly sources: readonly Source[];
-  readonly selected: string | null;
-  readonly open: (terminal: ListedTerminal) => void;
-};
-
-/** マシンごとの、つながっているかどうかと、どのタブにもない端末。 */
-function Machines({ machines, sources, selected, open }: MachinesProps) {
-  const unplaced = Map.groupBy(unplacedTerminals(sources), ({ routes }) => routes[0].machine);
-  return (
-    <>
-      {machines.map((machine) => (
-        <MachineGroup key={machine.name} machine={machine} terminals={unplaced.get(machine.name) ?? []} selected={selected} open={open} />
-      ))}
-    </>
-  );
-}
-
-type GroupProps = {
+type MachineProps = Choice & {
   readonly machine: Machine;
+  /** どのタブにもない端末。 */
   readonly terminals: readonly ListedTerminal[];
-  readonly selected: string | null;
-  readonly open: (terminal: ListedTerminal) => void;
 };
 
-function MachineGroup({ machine, terminals, selected, open }: GroupProps) {
+/** マシンとつながっているかどうかと、どのタブにもない端末。 */
+function MachineGroup({ machine, terminals, ...choice }: MachineProps) {
   const { kind } = useStore(machine.state);
   const isEmpty = kind === "online" && machine.layout.get() !== null && !machine.terminals.get().some(({ state }) => state === "live");
   return (
@@ -233,19 +226,7 @@ function MachineGroup({ machine, terminals, selected, open }: GroupProps) {
         <ul aria-label="どのタブにもない端末">
           {terminals.map((listed) => (
             <li key={listed.key}>
-              <button
-                type="button"
-                class="row"
-                data-address={listed.routes[0].address}
-                aria-current={listed.key === selected}
-                onMouseDown={keepFocus}
-                onClick={() => open(listed)}
-              >
-                <ProgramIcon isAgent={listed.status !== null} />
-                <span class="name">{nameOf(listed.terminal)}</span>
-                <small>{folderOf(listed.terminal)}</small>
-                <StatusMark status={listed.status} idle />
-              </button>
+              <Row {...choice} listed={listed} name={nameOf(listed.terminal)} detail={folderOf(listed.terminal)} isOnline={kind === "online"} />
             </li>
           ))}
         </ul>

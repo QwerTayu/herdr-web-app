@@ -97,10 +97,10 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
 
   const terminalsOf = (machine: string | undefined) => sources.find(({ name }) => name === machine)?.terminals ?? [];
   const isSplit = view?.place ? placePanes(view.place.tab).length > 1 : false;
-  const leftNotices = left.map((files, index) => <SendingNotice key={index} files={files} back={active} />);
+  const leftNotices = () => left.map((files, index) => <SendingNotice key={index} files={files} back={active} />);
   return (
     <div class="workspace" data-wide={wide} data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
-      <Sidebar workspace={workspace} go={go} notice={leftNotices}>
+      <Sidebar workspace={workspace} go={go} notice={leftNotices()}>
         <Unregister app={app} />
       </Sidebar>
       <main class="main" aria-label="端末">
@@ -134,7 +134,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           {view?.slots.length === 0 && <p class="choose">このタブには何もありません</p>}
           <div class="notices left">
             {opened?.kind === "waiting" && <Waiting machine={opened.machine} online="開いています。" />}
-            {leftNotices}
+            {leftNotices()}
           </div>
         </div>
         {wide && <Foot machines={workspace.machines} view={view} />}

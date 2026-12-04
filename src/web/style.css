@@ -391,8 +391,7 @@ small {
 }
 
 /* 切れているマシンのものは、切れる前のもの。 */
-.row[data-online="false"],
-.machine:not([data-state="online"]) > ul {
+.row[data-online="false"] {
   opacity: 0.55;
 }
 
