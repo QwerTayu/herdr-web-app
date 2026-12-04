@@ -6,5 +6,5 @@
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo"
   },
-  "include": ["*.config.ts", "src/protocol/**/*.test.ts"]
+  "include": ["*.config.ts", "src/protocol/**/*.test.ts", "src/protocol/**/*.live.ts"]
 }
