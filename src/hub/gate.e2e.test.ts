@@ -135,13 +135,16 @@ async function withoutSsh(act: () => Promise<void>): Promise<void> {
   expect(box.accepted).toBe(before);
 }
 
+async function expectRefusal(response: Awaited<ReturnType<typeof send>>, status: number, reason: string): Promise<void> {
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ reason });
+}
+
 /** マシンの一覧と、マシンへの接続が、どちらも同じ理由で断られる。 */
 async function expectRefused(sent: Sent, status: number, reason: string): Promise<void> {
   await withoutSsh(async () => {
-    for (const ask of [send, upgrade]) {
-      const response = await ask(ask === send ? "/api/machines" : "/ws/box", sent);
-      expect({ status: response.status, body: await response.json() }).toEqual({ status, body: { reason } });
-    }
+    await expectRefusal(await send("/api/machines", sent), status, reason);
+    await expectRefusal(await upgrade("/ws/box", sent), status, reason);
   });
 }
 
@@ -271,14 +274,8 @@ describe("Access の公開鍵", () => {
 });
 
 describe("Origin。ログインと登録が揃っていても、ほかのページからなら 403 で断る", () => {
-  const refuses = async (ask: () => ReturnType<typeof send>) =>
-    withoutSsh(async () => {
-      const response = await ask();
-      expect({ status: response.status, body: await response.json() }).toEqual({
-        status: 403,
-        body: { reason: "foreignPage" },
-      });
-    });
+  const refuses = (ask: () => ReturnType<typeof send>) =>
+    withoutSsh(async () => expectRefusal(await ask(), 403, "foreignPage"));
 
   test.each([
     ["ほかのサイト", { Origin: EVIL }],
@@ -376,11 +373,7 @@ describe("登録", () => {
   test.each([{}, { code: 123456 }, { code: "12345" }, { code: "1234567" }, { code: "１２３４５６" }, "not json", "null"])(
     "番号の形をしていないもの（%j）は、間違いに数えずに断る",
     async (body) => {
-      const response = await post("/api/register", { body });
-      expect({ status: response.status, body: await response.json() }).toEqual({
-        status: 400,
-        body: { reason: "badRequest" },
-      });
+      await expectRefusal(await post("/api/register", { body }), 400, "badRequest");
       expect(await sql("SELECT failures FROM codes")).toEqual([{ failures: 0 }]);
     },
   );
