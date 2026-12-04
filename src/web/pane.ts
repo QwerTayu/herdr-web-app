@@ -229,11 +229,12 @@ export class Pane {
     const link: Link = { stream, told, actual: stream.terminal };
     choice.link = link;
     this.#screen.show(stream);
+    if (!resumed && this.#focused) stream.focus(true);
+    this.#settleSize(choice, link);
+    // 返事と同じかたまりで終わりも届いていると、渡したその場で呼ばれるので、最後に渡す。
     stream.onClose((end) => {
       if (choice === this.#choice) this.#closed(choice, end);
     });
-    if (!resumed && this.#focused) stream.focus(true);
-    this.#settleSize(choice, link);
   }
 
   #closed(choice: Choice, end: ChannelEnd): void {

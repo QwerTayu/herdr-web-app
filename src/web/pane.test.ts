@@ -140,6 +140,48 @@ describe("つなぐ", () => {
   });
 });
 
+describe("つないだ返事と同じかたまりで", () => {
+  /** 返事のすぐあとに `next` が届いてから、画面が返事を読む。 */
+  async function openWith(next: (socket: FakeSocket, channel: number) => void) {
+    browser.fitted(PHONE);
+    pane.open({ machine, address: "t1" });
+    const socket = hub.latest;
+    const { accept, channel } = attachTo(socket, "t1");
+    accept();
+    next(socket, channel);
+    await settle();
+    return { socket, channel };
+  }
+
+  test("プログラムの終わりが届いたら、最後の画面を残して、わけを伝える", async () => {
+    await openWith((socket, channel) => {
+      socket.data(channel, "bye");
+      socket.end(channel, { reason: "exited", exitCode: 0, signal: null });
+    });
+    expect(pane.state.get()).toMatchObject({ kind: "ended", reason: { exitCode: 0 } });
+    expect(shown()).toBe("bye");
+  });
+
+  test("core が中継をやめたら、少し待ってつなぎ直す", async () => {
+    const { socket } = await openWith((socket, channel) => socket.end(channel, null));
+    expect(pane.state.get().kind).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1_000);
+    attachTo(socket, "t1").accept();
+    await settle();
+    expect(socket.attaches).toHaveLength(2);
+    expect(pane.state.get().kind).toBe("open");
+  });
+
+  test("接続が切れたら、同じ端末につなぎ直す", async () => {
+    await openWith((socket) => socket.drop());
+    expect(pane.state.get().kind).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1_000);
+    hub.latest.open();
+    await settle();
+    expect(hub.latest.attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+  });
+});
+
 describe("端末を切り替える", () => {
   test("前の端末から離れ、前の画面は残らない", async () => {
     const { socket, channel } = await openT1();
