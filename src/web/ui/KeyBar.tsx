@@ -14,7 +14,7 @@ import { WriteField } from "./WriteField.tsx";
 /** 「貼り付け」で何もできなかったことを、これだけ見せる。 */
 const HINT_MS = 8_000;
 
-/** ソフトキーボードにないキーと、長い文を書く入力欄と、ファイルを選ぶところ。 */
+/** ソフトキーボードにないキーと、入力欄と、ファイルを選ぶところ。 */
 export function KeyBar({ pane }: { pane: Pane }) {
   const state = useStore(pane.state);
   const terminal = state.kind === "empty" ? null : `${state.target.machine.name}/${state.target.address}`;
@@ -50,22 +50,51 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     drafts.shown.set(true);
   };
 
+  /** 入力欄を閉じて、端末に打つほうに戻る。 */
   const closeField = async () => {
     // 先にフォーカスを移さないと、欄と一緒にソフトキーボードも消える。
-    if (typing && document.activeElement === field.current) {
-      await finishComposing(field.current, () => pane.focus());
-      pane.focus();
-    }
+    await finishComposing(field.current, () => pane.focus());
+    pane.focus();
     drafts.shown.set(false);
   };
 
-  const toggleKeyboard = () => {
+  /** 変換中の文字を決めてから、入力欄の中身を変える。フォーカスは変えない。 */
+  const editField = async (edit: (area: HTMLTextAreaElement) => void) => {
+    const area = field.current;
+    const focused = document.activeElement === area;
+    await finishComposing(area, () => pane.focus());
+    // 待つ間に別の端末に移っていたら、この欄はもうない。
+    if (!area || field.current !== area) return;
+    edit(area);
+    area.dispatchEvent(new Event("input"));
+    if (focused && document.activeElement !== area) area.focus();
+  };
+  const insert = (text: string) =>
+    editField((area) => area.setRangeText(text, area.selectionStart, area.selectionEnd, "end"));
+
+  /** 文があれば、端末に入れるだけ。なければ Enter なので、同じボタンを 2 度押すと、入れて動かせる。 */
+  const send = () =>
+    editField((area) => {
+      if (area.value === "") keys.press("enter");
+      else if (pane.sendDraft()) area.value = "";
+    });
+
+  /** 端末か入力欄か、今打っているほうのボタンをもう 1 度押した。ソフトキーボードだけを、しまうか出す。 */
+  const toggleFocus = (focus: () => void) => {
     // キーボードがなくても、欄がフォーカスされたままのことがある。そのままフォーカスしても、何も起きない。
     if (isTextArea(document.activeElement)) document.activeElement.blur();
-    if (typing) return;
-    if (writing) field.current?.focus();
-    else pane.focus();
+    if (!typing) focus();
   };
+
+  // 端末を触ると、端末に打つほうに戻る。
+  useEffect(() => {
+    if (!writing) return;
+    const touched = ({ target }: Event) => {
+      if (target instanceof Element && target.closest(".xterm")) void closeField();
+    };
+    document.addEventListener("click", touched);
+    return () => document.removeEventListener("click", touched);
+  }, [writing]);
 
   // 次にどこかを触るまで見せる。
   useEffect(() => {
@@ -79,30 +108,34 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     };
   }, [nothingToPaste]);
 
-  const paste = () => {
+  /** 押したその場でクリップボードを読み、文字なら `use` に渡す。画像なら、押したときの端末に送る。 */
+  const paste = (use: (text: string) => unknown) => {
     const { target } = pane;
-    const putInField = (text: string) => {
-      if (!target || !field.current) return;
-      drafts.write(target, drafts.read(target) + text);
-      field.current.value = drafts.read(target);
-      openField();
-    };
     readClipboard().then(
       (clip) => {
         if (clip.kind === "image") return pane.files.send([{ file: clip.file, isFolder: false }], target);
         // 確認を待つ間に別の端末に移っていたら、そこには貼り付けない。
         if (pane.target !== target) return;
         if (clip.kind === "neither") setNothingToPaste(true);
-        else if (!pane.paste(clip.text)) putInField(clip.text);
+        else use(clip.text);
       },
-      () => pane.target === target && putInField(""),
+      // 読ませてもらえなければ、入力欄に貼り付けてもらう。
+      () => pane.target === target && openField(),
     );
   };
 
   return (
     <>
-      <div class="write" ref={write} hidden={!writing} onMouseDown={(event) => event.target !== field.current && keepFocus(event)}>
-        <WriteField pane={pane} field={field} offline={offline} onFocus={() => setArrows(false)} />
+      <div class="write" ref={write} hidden={!writing}>
+        <WriteField
+          pane={pane}
+          field={field}
+          offline={offline}
+          onFocus={() => setArrows(false)}
+          send={send}
+          paste={() => paste(insert)}
+          leave={closeField}
+        />
       </div>
       <div
         class="keys"
@@ -127,8 +160,13 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
               <Key label="矢印" face={<Icon name="arrows" />} aria-expanded={arrows} press={() => setArrows(!arrows)} />
             </div>
             <div class="page">
-              <Key label="貼り付け" face="貼付" disabled={offline} press={paste} />
-              <Key label="ファイル" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
+              <Key label="貼り付け" face="貼付" disabled={offline} press={() => paste((text) => pane.paste(text))} />
+              <Key
+                label="入力欄"
+                face={<Icon name="write" />}
+                aria-pressed={writing}
+                press={writing ? () => toggleFocus(openField) : openField}
+              />
               <Key label="Alt" disabled={offline} aria-pressed={alt} press={() => keys.toggle("alt")} />
               <Key label="Ctrl+D" face="^D" disabled={offline} press={() => keys.pressControl("d")} />
               <Key label="PageUp" face="PgUp" disabled={offline} press={() => keys.press("pageUp")} />
@@ -144,17 +182,17 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
           {arrows && <ArrowPad keys={keys} disabled={offline} close={() => setArrows(false)} />}
         </div>
         <div class="hint" role="status">
-          {nothingToPaste && <p>クリップボードに文字がありません。画像は、隣の「ファイル」から送ってください。</p>}
+          {nothingToPaste && <p>クリップボードに文字がありません。画像は、右の「ファイル」から送ってください。</p>}
         </div>
         <div class="fixed">
-          <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />
+          {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
           <Key
             label="キーボード"
-            face={<Icon name={typing ? "hideKeyboard" : "keyboard"} />}
-            aria-pressed={typing}
-            press={toggleKeyboard}
+            face={<Icon name={typing && !writing ? "hideKeyboard" : "keyboard"} />}
+            aria-pressed={typing && !writing}
+            press={writing ? closeField : () => toggleFocus(() => pane.focus())}
           />
-          <Key label="入力欄" face={<Icon name="write" />} aria-expanded={writing} press={writing ? closeField : openField} />
+          <Key label="ファイル" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
         </div>
       </div>
     </>

@@ -112,7 +112,6 @@ h2 {
 
 .message button,
 .notice button,
-.write button,
 .registration button {
   flex: none;
   min-height: 44px;
@@ -497,9 +496,10 @@ h2 {
 }
 
 .keys {
-  /* 右の 3 つの幅と、3 つを合わせた幅。 */
+  /* 右に並ぶボタンの幅と、数と、すべてを合わせた幅。 */
   --key: clamp(34px, 10.6vw, 60px);
-  --fixed: calc(3 * var(--key) + 19px);
+  --count: 1;
+  --fixed: calc(var(--count) * (var(--key) + 4px) + 7px);
   flex: none;
   position: relative;
   z-index: 20;
@@ -510,6 +510,14 @@ h2 {
   border-top: 1px solid var(--line);
   /* 帯の上で指を動かしても、ページは動かない。めくるところだけ、横に動く。 */
   touch-action: none;
+}
+
+.keys:has(.fixed > :nth-child(2)) {
+  --count: 2;
+}
+
+.keys:has(.fixed > :nth-child(3)) {
+  --count: 3;
 }
 
 .keys button {
@@ -536,7 +544,7 @@ h2 {
 }
 
 /* 次のキーに付く Ctrl と Alt。 */
-.page [aria-pressed="true"] {
+.page :is([aria-label="Ctrl"], [aria-label="Alt"])[aria-pressed="true"] {
   background: var(--accent);
   color: var(--bg);
   box-shadow: none;
@@ -545,12 +553,13 @@ h2 {
 
 /* 押せないボタンは mousedown を出さない。下の帯で受けて keepFocus が働くようにし、ソフトキーボードを閉じない。 */
 .keys button:disabled,
-.write button:disabled {
+.card button:disabled {
   opacity: 0.4;
   pointer-events: none;
 }
 
-.keys svg {
+.keys svg,
+.card svg {
   width: 21px;
   height: 21px;
   fill: none;
@@ -662,7 +671,7 @@ h2 {
   width: var(--key);
 }
 
-.fixed button:first-child {
+.fixed [aria-label="Enter"] {
   color: var(--accent);
 }
 
@@ -744,15 +753,12 @@ h2 {
   grid-area: right;
 }
 
+/* 入力欄の場所。長い文は、ここからはみ出して、端末に重ねて上に伸びる。端末を低くすると、行が増えるたびにプログラムが描き直す。 */
 .write {
   flex: none;
   position: relative;
   z-index: 15;
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  height: 87px;
-  padding: 6px calc(6px + var(--right)) 0 calc(6px + var(--left));
+  height: 94px;
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
@@ -765,26 +771,66 @@ h2 {
   border-top-color: transparent;
 }
 
-/* 長い文は、端末に重ねて上に伸びる。端末を低くすると、行が増えるたびにプログラムが描き直す。 */
-.write textarea {
-  flex: 1;
-  min-width: 0;
-  min-height: 80px;
+.card {
+  position: absolute;
+  inset: auto calc(6px + var(--right)) 0 calc(6px + var(--left));
+  display: grid;
+  grid-template: "field field" auto "paste enter" 44px / 44px 1fr;
+  padding: 2px 5px 4px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--bg);
+}
+
+.card:focus-within {
+  border-color: var(--accent);
+}
+
+.card textarea {
+  grid-area: field;
+  min-height: 36px;
   max-height: 45cqh;
   field-sizing: content;
   resize: none;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
+  padding: 8px 10px 4px;
+  border: 0;
+  outline: none;
+  background: none;
   color: var(--fg);
   /* 16px より小さいと、iPhone の Safari がフォーカスのときに画面を拡大する。 */
-  font: 16px/1.4 var(--sans);
+  font: 16px/1.5 var(--sans);
 }
 
-.write textarea:focus {
-  outline: none;
-  border-color: var(--accent);
+.card button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--sub);
+  -webkit-touch-callout: none;
+}
+
+.card .paste {
+  grid-area: paste;
+}
+
+.card .enter {
+  grid-area: enter;
+  justify-self: end;
+  background: var(--accent);
+  color: var(--bg);
+}
+
+/* 中身に合わせて伸びないブラウザでは、初めから 3 行にする。 */
+@supports not (field-sizing: content) {
+  .write {
+    height: 142px;
+  }
+
+  .card textarea {
+    height: 84px;
+  }
 }
 
 /* 小さな iPhone でソフトキーボードを出したときなど。入力欄は 1 行、矢印は 1 列にして、上が切れないようにする。 */
@@ -793,8 +839,16 @@ h2 {
     height: 51px;
   }
 
-  .write textarea {
+  .card {
+    grid-template: "paste field enter" auto / 44px 1fr 44px;
+    align-items: end;
+    padding: 2px;
+  }
+
+  .card textarea {
+    height: auto;
     min-height: 44px;
+    padding: 10px 4px;
   }
 
   .main:has(> .write:not([hidden])) > .bar {
@@ -816,6 +870,10 @@ h2 {
 @container workspace (max-height: 180px) {
   .main > .bar {
     display: none;
+  }
+
+  .card textarea {
+    max-height: 44px;
   }
 
   .pad {

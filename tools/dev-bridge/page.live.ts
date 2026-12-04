@@ -250,7 +250,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await untilShown(/^pasted-1\npasted-2$/m);
     });
 
-    await step("クリップボードを読めなければ、入力欄を開く。「送る」だけでは動かない", async () => {
+    await step("クリップボードを読めなければ、入力欄を開く。1 度押すと入るだけで、もう 1 度押すと動く", async () => {
       await context.clearPermissionOverrides();
       const cdp = await page.createCDPSession();
       const browserContextId = context.id ?? "";
@@ -266,12 +266,12 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await page.keyboard.press("Enter");
       await page.keyboard.type("echo from-field-$((2+2))");
       await shoot(`${name}-4-field`);
-      await page.locator(".write button").click();
+      await page.locator(".card .enter").click();
       const shown = await untilShown("echo from-field-$((2+2))");
       assert.ok(!shown.includes("from-field-3"), "Enter の前に動いた");
-      await button("Enter").click();
+      await page.locator(".card .enter").click();
       await untilShown(/^from-field-3\nfrom-field-4$/m);
-      await button("入力欄").click();
+      await button("キーボード").click();
       await until("端末に戻る", () => page.evaluate("document.activeElement.className"), (focused) => focused === "xterm-helper-textarea");
     });
   }
