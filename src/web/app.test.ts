@@ -698,7 +698,8 @@ describe("画面が隠れている間", () => {
     expect(boxSocket.closedByPage).toBe(false);
   });
 
-  test("見えている間は、使っていなくても切らない", async () => {
+  // 24 時間分のタイマーを動かすので、込み合ったマシンでは 5 秒を超える。
+  test("見えている間は、使っていなくても切らない", { timeout: 60_000 }, async () => {
     const { boxSocket } = await startReady();
     await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
     expect(boxSocket.closedByPage).toBe(false);
