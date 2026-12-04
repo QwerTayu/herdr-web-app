@@ -1,0 +1,15 @@
+@import "@xterm/xterm/css/xterm.css";
+
+/* 指で動かしている間に行が描き直されると、触れた要素が消えて touchmove が届かなくなる。 */
+.xterm .xterm-rows {
+  pointer-events: none;
+}
+
+.xterm {
+  touch-action: none;
+}
+
+/* 16px より小さいと、iPhone の Safari がフォーカスのときに画面を拡大する。 */
+.xterm .xterm-helper-textarea {
+  font-size: 16px;
+}

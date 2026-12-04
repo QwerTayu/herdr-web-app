@@ -1,0 +1,195 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { Terminal as Xterm } from "@xterm/xterm";
+import type { AttachStream, Display } from "../protocol/index.ts";
+import "./screen.css";
+
+export type Size = { readonly cols: number; readonly rows: number };
+
+/** 人が画面にしたこと。 */
+export interface ScreenInput {
+  /** キーや IME で打った。特別なキーは、端末に送る形の文字列になっている。 */
+  typed(text: string): void;
+  /** テキストではないバイト列を送る（古い形のマウスの報告）。 */
+  typedBytes(bytes: Uint8Array): void;
+  pasted(text: string): void;
+  focused(focused: boolean): void;
+  /** 今の表示の大きさに入る文字数が変わった。隠れていて測れなければ null。 */
+  fitted(size: Size | null): void;
+}
+
+const THEME = {
+  background: "#101a1c",
+  foreground: "#d9e6e3",
+  cursor: "#63d2b8",
+  cursorAccent: "#101a1c",
+  selectionBackground: "#2e454a",
+};
+
+/** プログラムの色の問い合わせに、core がこの色で答える。 */
+export const DISPLAY: Display = { fg: THEME.foreground, bg: THEME.background, cursor: THEME.cursor, cell: null };
+
+/** 画面より前の行を、どれだけ遡れるか。つないだときに core からもらう行数も同じにする。 */
+export const HISTORY_LINES = 1000;
+
+/** 途中で終わった制御の並びを打ち切り（CAN）、端末を初めの状態に戻す（RIS）。遡れる行も消える。 */
+const RESET = "\x18\x1bc";
+
+/** xterm は、フォーカスの報告（1004）を応答と同じ口から出す。 */
+const FOCUS_REPORTS = ["\x1b[I", "\x1b[O"];
+
+/** 窓の端をつまんでいる間などは、大きさが落ち着くのを待つ。 */
+const FIT_DELAY_MS = 60;
+
+/**
+ * xterm の公開の API には、人の入力と、プログラムの問い合わせへの自動の応答を見分ける方法がない。
+ * 中では、人の入力のときだけ `onData` の直前に `onUserInput` が呼ばれる。
+ * package.json で版を固定し、screen.test.ts で確かめる。
+ */
+type XtermInternals = { readonly _core: { readonly coreService: { onUserInput(listener: () => void): unknown } } };
+
+/** 端末を 1 つ写す画面。つなぎ先を替えても同じものを使い続けるので、ソフトキーボードが閉じない。 */
+export class Screen {
+  readonly #input: ScreenInput;
+  readonly #xterm = new Xterm({
+    // Unicode の表を替える API に要る。
+    allowProposedApi: true,
+    fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", "Hiragino Sans", "Noto Sans CJK JP", monospace',
+    fontSize: 13,
+    scrollback: HISTORY_LINES,
+    theme: THEME,
+  });
+  readonly #fit = new FitAddon();
+  /** xterm が今読んでいるバイト列の出どころ。xterm は遅れて読むので、つなぎ先を替えた直後は前の端末のことがある。 */
+  #source: AttachStream | null = null;
+
+  constructor(input: ScreenInput) {
+    this.#input = input;
+    this.#xterm.loadAddon(this.#fit);
+    // xterm の初めの表は、絵文字の多くを 1 桁に数える。core は 2 桁に数えるので、行の続きがずれる。
+    this.#xterm.loadAddon(new Unicode11Addon());
+    this.#xterm.unicode.activeVersion = "11";
+
+    let byUser = false;
+    (this.#xterm as unknown as XtermInternals)._core.coreService.onUserInput(() => {
+      byUser = true;
+    });
+    this.#xterm.onData((data) => {
+      const typed = byUser;
+      byUser = false;
+      if (typed) input.typed(data);
+      // フォーカスは FOCUS のフレームで core に伝える。プログラムへの報告は core がする。
+      else if (!FOCUS_REPORTS.includes(data)) this.#source?.reply(new TextEncoder().encode(data));
+    });
+    this.#xterm.onBinary((data) => input.typedBytes(Uint8Array.from(data, (char) => char.charCodeAt(0))));
+  }
+
+  /** プログラムが頼んでいる、打鍵の形。 */
+  get modes(): { readonly applicationCursor: boolean; readonly bracketedPaste: boolean } {
+    const { applicationCursorKeysMode, bracketedPasteMode } = this.#xterm.modes;
+    return { applicationCursor: applicationCursorKeysMode, bracketedPaste: bracketedPasteMode };
+  }
+
+  /** 今の中身を消して、`stream` に届くものを写す。 */
+  show(stream: AttachStream): void {
+    this.#xterm.write(RESET, () => {
+      this.#source = stream;
+    });
+    this.resize(stream.terminal);
+    stream.onData((data) => this.#xterm.write(data, () => stream.consumed(data.length)));
+  }
+
+  clear(): void {
+    this.#xterm.write(RESET);
+  }
+
+  /** core が決めた大きさに合わせる。それまでに届いた分を、前の大きさで書き終えてから変える。 */
+  resize({ cols, rows }: Size): void {
+    this.#xterm.write("", () => this.#xterm.resize(cols, rows));
+  }
+
+  focus(): void {
+    this.#xterm.focus();
+  }
+
+  scrollToBottom(): void {
+    this.#xterm.scrollToBottom();
+  }
+
+  /** `container` の中に画面を置き、その大きさに入る文字数を伝え続ける。返した関数を呼ぶと止まる。 */
+  mount(container: HTMLElement): () => void {
+    if (this.#xterm.element) container.append(this.#xterm.element);
+    else this.#open(container);
+
+    let visible = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fit = () => this.#input.fitted((visible && this.#fit.proposeDimensions()) || null);
+    const observer = new ResizeObserver(() => {
+      const wasVisible = visible;
+      visible = container.clientWidth > 0 && container.clientHeight > 0;
+      clearTimeout(timer);
+      if (visible && wasVisible) timer = setTimeout(fit, FIT_DELAY_MS);
+      else fit();
+    });
+    observer.observe(container);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      this.#input.fitted(null);
+    };
+  }
+
+  #open(container: HTMLElement): void {
+    this.#xterm.open(container);
+    const { element, textarea } = this.#xterm;
+    if (!element || !textarea) throw new Error("xterm が画面を作れない");
+    textarea.addEventListener("focus", () => this.#input.focused(true));
+    textarea.addEventListener("blur", () => this.#input.focused(false));
+    // xterm に任せると、貼り付けた中の ESC を落とさずに送る。
+    const paste = (event: ClipboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.#input.pasted(event.clipboardData?.getData("text/plain") ?? "");
+    };
+    element.addEventListener("paste", paste, { capture: true });
+    this.#scrollByTouch(element);
+  }
+
+  /** xterm 6 は、指でのスクロールを扱わない。 */
+  #scrollByTouch(element: HTMLElement): void {
+    let lastY = 0;
+    let unscrolled = 0;
+    element.addEventListener(
+      "touchstart",
+      ({ touches }) => {
+        lastY = touches[0]?.clientY ?? 0;
+        unscrolled = 0;
+      },
+      { passive: true },
+    );
+    element.addEventListener(
+      "touchmove",
+      (event) => {
+        const touch = event.touches[0];
+        if (!touch || event.touches.length > 1) return;
+        event.preventDefault();
+        const { clientX, clientY } = touch;
+        const deltaY = lastY - clientY;
+        lastY = clientY;
+
+        if (this.#xterm.buffer.active.type === "normal" && this.#xterm.modes.mouseTrackingMode === "none") {
+          const rowHeight = element.clientHeight / this.#xterm.rows;
+          unscrolled += deltaY / rowHeight;
+          const lines = Math.trunc(unscrolled);
+          unscrolled -= lines;
+          if (lines !== 0) this.#xterm.scrollLines(lines);
+        } else {
+          // 全画面のプログラムには、ホイールとして渡す。矢印とマウスの報告のどちらにするかは xterm が選ぶ。
+          const wheel = { deltaY, clientX, clientY, bubbles: true, cancelable: true };
+          event.target?.dispatchEvent(new WheelEvent("wheel", wheel));
+        }
+      },
+      { passive: false },
+    );
+  }
+}

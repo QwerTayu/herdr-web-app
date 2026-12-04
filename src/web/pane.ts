@@ -1,0 +1,307 @@
+import {
+  type AttachStream,
+  type ChannelEnd,
+  type CloseReason,
+  DisconnectedError,
+  type TerminalEvent,
+} from "../protocol/index.ts";
+import { controlCharacter, encodeKey, encodePaste, type NamedKey } from "./keys.ts";
+import type { Machine } from "./machine.ts";
+import { DISPLAY, HISTORY_LINES, Screen, type ScreenInput, type Size } from "./screen.ts";
+import { type Readable, Store } from "./store.ts";
+
+/** 人が選んだ端末。 */
+export type Target = { readonly machine: Machine; readonly address: string };
+
+export type PaneState =
+  | { readonly kind: "empty" }
+  /** 選んでから、初めて写るまで。マシンとつながるのを待っていることもある。 */
+  | { readonly kind: "opening"; readonly target: Target }
+  /** `fitted` でなければ、ほかの画面が最後に操作していて、その大きさで写っている。 */
+  | { readonly kind: "open"; readonly target: Target; readonly fitted: boolean }
+  /** 切れた。切れる前の画面を見せたまま、つなぎ直すのを待っている。 */
+  | { readonly kind: "reconnecting"; readonly target: Target }
+  /** プログラムが終わった。最後の画面が残っている。 */
+  | { readonly kind: "ended"; readonly target: Target; readonly reason: CloseReason }
+  | { readonly kind: "refused"; readonly target: Target; readonly error: Error };
+
+/** 選んでから別の端末を選ぶまで。前の choice に遅れて届いたものは、すべて捨てる。 */
+type Choice = {
+  readonly target: Target;
+  readonly stopWatching: () => void;
+  attaching: boolean;
+  /** 1 度でもつながったら、次からはつなぎ直し。人が操作するまで端末の大きさを変えない。 */
+  resumed: boolean;
+  link: Link | null;
+};
+
+type Link = {
+  readonly stream: AttachStream;
+  /** core に伝えた、この画面に入る大きさ。 */
+  told: Size;
+  /** 端末の今の大きさ。core が決める。 */
+  actual: Size;
+};
+
+const REATTACH_MS = 1_000;
+
+const encoder = new TextEncoder();
+
+const sameSize = (a: Size, b: Size) => a.cols === b.cols && a.rows === b.rows;
+
+/** 端末を 1 つ写して、打つところ。つなぐのは人が選んだ端末だけで、切れたら同じ端末につなぎ直す。 */
+export class Pane {
+  readonly #state = new Store<PaneState>({ kind: "empty" });
+  readonly #ctrl = new Store(false);
+  readonly #screen: Screen;
+  #choice: Choice | null = null;
+  #fit: Size | null = null;
+  #focused = false;
+
+  constructor(createScreen = (input: ScreenInput) => new Screen(input)) {
+    this.#screen = createScreen({
+      typed: (text) => this.type(text),
+      typedBytes: (bytes) => this.#act((stream) => stream.write(bytes)),
+      pasted: (text) => this.paste(text),
+      focused: (focused) => this.#setFocused(focused),
+      fitted: (size) => this.#setFit(size),
+    });
+  }
+
+  get state(): Readable<PaneState> {
+    return this.#state;
+  }
+
+  /** 次に打つ 1 文字か、次に押す矢印に、Ctrl が付く。 */
+  get ctrl(): Readable<boolean> {
+    return this.#ctrl;
+  }
+
+  /** `container` に画面を置く。返した関数を呼ぶと外れる。つなぐのは、置いて大きさが決まってから。 */
+  mount(container: HTMLElement): () => void {
+    return this.#screen.mount(container);
+  }
+
+  focus(): void {
+    this.#screen.focus();
+  }
+
+  /** 人が端末を選んだ。`resumed` は、ページを開き直す前に選んでいた端末に戻るとき。 */
+  open(target: Target, resumed = false): void {
+    const state = this.#state.get();
+    if (
+      (state.kind === "opening" || state.kind === "open" || state.kind === "reconnecting") &&
+      state.target.machine === target.machine &&
+      state.target.address === target.address
+    ) {
+      return;
+    }
+    this.#leave();
+    const { machine } = target;
+    const unwatchState = machine.state.subscribe(() => this.#attach(choice));
+    const unwatchEvents = machine.onEvent((event) => this.#receive(choice, event));
+    const choice: Choice = {
+      target,
+      stopWatching() {
+        unwatchState();
+        unwatchEvents();
+      },
+      attaching: false,
+      resumed,
+      link: null,
+    };
+    this.#choice = choice;
+    this.#state.set({ kind: "opening", target });
+    this.#attach(choice);
+  }
+
+  /** 見るのをやめる。端末は動き続ける。 */
+  close(): void {
+    this.#leave();
+    this.#state.set({ kind: "empty" });
+  }
+
+  /** 文字を打つ。ソフトキーボードで打ったものと同じに扱うので、別に置いた入力欄からも使える。 */
+  type(text: string): void {
+    this.#write(this.#ctrl.get() ? this.#withCtrl(text) : text);
+  }
+
+  press(key: NamedKey): void {
+    const ctrl = this.#ctrl.get();
+    this.#ctrl.set(false);
+    this.#write(encodeKey(key, ctrl, this.#screen.modes.applicationCursor));
+  }
+
+  /** Ctrl と 1 文字を 1 度に押す。`c` なら Ctrl+C。 */
+  pressControl(character: string): void {
+    this.#ctrl.set(true);
+    this.type(character);
+  }
+
+  toggleCtrl(): void {
+    this.#ctrl.set(!this.#ctrl.get());
+  }
+
+  paste(text: string): void {
+    if (text !== "") this.#write(encodePaste(text, this.#screen.modes.bracketedPaste));
+  }
+
+  /** ほかの画面の大きさで写っている端末を、この画面の大きさにする。 */
+  takeSize(): void {
+    const link = this.#choice?.link;
+    if (!link || !this.#fit) return;
+    link.told = this.#fit;
+    link.stream.resize(link.told.cols, link.told.rows);
+  }
+
+  #withCtrl(text: string): string {
+    // マウスの報告や矢印。Ctrl は次の文字のために残す。
+    if (text.startsWith("\x1b")) return text;
+    this.#ctrl.set(false);
+    return controlCharacter(text) ?? text;
+  }
+
+  #write(text: string): void {
+    this.#act((stream) => stream.write(encoder.encode(text)));
+    this.#screen.scrollToBottom();
+  }
+
+  /** 人の操作を送る。core は最後に操作した画面に大きさを合わせるので、先に今の大きさを伝える。 */
+  #act(send: (stream: AttachStream) => void): void {
+    const link = this.#choice?.link;
+    if (!link) return;
+    this.#tellSize(link);
+    send(link.stream);
+  }
+
+  #tellSize(link: Link): void {
+    if (this.#fit && !sameSize(link.told, this.#fit)) this.takeSize();
+  }
+
+  #setFocused(focused: boolean): void {
+    this.#focused = focused;
+    if (focused) this.#act((stream) => stream.focus(true));
+    else this.#choice?.link?.stream.focus(false);
+  }
+
+  #setFit(size: Size | null): void {
+    this.#fit = size;
+    if (!this.#choice) return;
+    if (this.#choice.link) this.#settleSize(this.#choice, this.#choice.link);
+    else this.#attach(this.#choice);
+  }
+
+  /** つなげるときだけつなぐ。つなげなければ、マシンの状態か画面の大きさが変わったときに、また呼ばれる。 */
+  #attach(choice: Choice): void {
+    const machine = choice.target.machine.state.get();
+    const size = this.#fit;
+    const { kind } = this.#state.get();
+    if (kind !== "opening" && kind !== "reconnecting") return;
+    if (machine.kind !== "online" || !size || choice.attaching || choice.link) return;
+
+    choice.attaching = true;
+    machine.connection
+      .attach({
+        terminal: choice.target.address,
+        ...size,
+        history: HISTORY_LINES,
+        resumed: choice.resumed,
+        display: DISPLAY,
+      })
+      .then(
+        (stream) => {
+          choice.attaching = false;
+          if (choice === this.#choice) this.#attached(choice, stream, size);
+          else stream.close();
+        },
+        (error: Error) => {
+          choice.attaching = false;
+          if (choice === this.#choice) this.#refused(choice, error);
+        },
+      );
+  }
+
+  #attached(choice: Choice, stream: AttachStream, told: Size): void {
+    const link: Link = { stream, told, actual: stream.terminal };
+    choice.link = link;
+    this.#screen.show(stream);
+    stream.onClose((end) => {
+      if (choice === this.#choice) this.#closed(choice, end);
+    });
+    if (!choice.resumed && this.#focused) stream.focus(true);
+    choice.resumed = true;
+    this.#settleSize(choice, link);
+  }
+
+  #closed(choice: Choice, end: ChannelEnd): void {
+    const { target } = choice;
+    choice.link = null;
+    if (end.kind === "ended") return this.#state.set({ kind: "ended", target, reason: end });
+    this.#state.set({ kind: "reconnecting", target });
+    // 接続は生きたまま core が中継をやめた。つなぎ直すと、使える機能を決め直せる。
+    if (end.kind === "detached") setTimeout(() => choice === this.#choice && this.#attach(choice), REATTACH_MS);
+  }
+
+  #refused(choice: Choice, error: Error): void {
+    const { target } = choice;
+    if (error instanceof DisconnectedError) this.#state.set({ kind: "reconnecting", target });
+    else this.#state.set({ kind: "refused", target, error });
+  }
+
+  #receive(choice: Choice, event: TerminalEvent): void {
+    const { target, link } = choice;
+    const size = sizeIn(event, target.address);
+    if (link && size) {
+      if (!sameSize(link.actual, size)) this.#screen.resize(size);
+      link.actual = size;
+      this.#settleSize(choice, link);
+    }
+    // 終わった端末が、新しいシェルで戻ってきた。
+    const { kind } = this.#state.get();
+    if (!link && (kind === "ended" || kind === "refused") && isBack(event, target.address)) {
+      this.#state.set({ kind: "reconnecting", target });
+      this.#attach(choice);
+    }
+  }
+
+  /**
+   * 画面の大きさが変わったら core に伝える。ただし、ほかの画面の大きさで写っている間は、
+   * 人がこの画面を操作するまで伝えない。伝えると、ほかの人が使っている端末の大きさが変わる。
+   */
+  #settleSize(choice: Choice, link: Link): void {
+    if (sameSize(link.actual, link.told)) this.#tellSize(link);
+    const fitted = !this.#fit || sameSize(link.actual, this.#fit);
+    const state = this.#state.get();
+    if (state.kind === "open" && state.fitted === fitted) return;
+    this.#state.set({ kind: "open", target: choice.target, fitted });
+  }
+
+  #leave(): void {
+    const choice = this.#choice;
+    this.#choice = null;
+    this.#ctrl.set(false);
+    choice?.stopWatching();
+    choice?.link?.stream.close();
+    this.#screen.clear();
+  }
+}
+
+function sizeIn(event: TerminalEvent, address: string): Size | null {
+  switch (event.kind) {
+    case "snapshot":
+      return event.terminals.find((terminal) => terminal.address === address) ?? null;
+    case "put":
+      return event.terminal.address === address ? event.terminal : null;
+    case "update": {
+      const { cols, rows } = event.fields;
+      return event.address === address && cols !== undefined && rows !== undefined ? { cols, rows } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function isBack(event: TerminalEvent, address: string): boolean {
+  const terminals = event.kind === "snapshot" ? event.terminals : event.kind === "put" ? [event.terminal] : [];
+  return terminals.some((terminal) => terminal.address === address && terminal.state === "live");
+}
