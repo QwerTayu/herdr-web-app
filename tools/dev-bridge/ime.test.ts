@@ -220,6 +220,15 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("Abé\x1b[D");
     });
 
+    test.each(["Dead", "AltGraph"])("%s のキーのあとに、キーを通さずに文字が入っても、次のキーが届く", async (key) => {
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: "Quote", windowsVirtualKeyCode: 222 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: "Quote", windowsVirtualKeyCode: 222 });
+      await commit("é");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowLeft");
+      expect(await typedSoFar()).toBe("é\r\x1b[D");
+    });
+
     test("IME が、決めた文字を 1 文字消す", async () => {
       await commit("あい");
       const key = { code: "Backspace", key: "Process", windowsVirtualKeyCode: 229 };

@@ -11,6 +11,8 @@ import type { Terminal as Xterm } from "@xterm/xterm";
  */
 type XtermInternals = {
   readonly _core: {
+    /** アクセントなどのキーを押した。true の間、次のキーを送らずに、文字が入るのを待つ。 */
+    _unprocessedDeadKey: boolean;
     /** フォーカスが離れたときに、入力欄を空にし、カーソルの形を変える。 */
     _handleTextAreaBlur(): void;
     /** 変換中の文字を見せ、決まった文字を送る。 */
@@ -32,6 +34,7 @@ const DELETE = "\x7f";
 
 /** 開いた xterm の入力欄に入った文字を、xterm の代わりに、打ったものとして送る。 */
 export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTextAreaElement): void {
+  const core = (xterm as unknown as XtermInternals)._core;
   let edit: Edit | null = null;
   /** 入力欄の終わりの、端末の終わりにも打ってある文字。この中が書き換わったら、端末でも打ち直す。 */
   let shared = "";
@@ -46,6 +49,7 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
   };
   const finish = ({ before }: Edit) => {
     edit = null;
+    core._unprocessedDeadKey = false;
     const { removed, inserted, tail } = difference([...before], [...field.value]);
     const known = before.endsWith(shared) ? [...shared] : [];
     const back = removed + tail.length;
@@ -93,7 +97,6 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
     if (event.key !== String.fromCharCode(event.charCode)) event.stopPropagation();
   });
 
-  const core = (xterm as unknown as XtermInternals)._core;
   const blur = core._handleTextAreaBlur;
   // iPad の Safari は、フォーカスが離れても変換をやめない。欄を空にすると、変換中の文字も、次のキーも消えるので、
   // 変換中は、xterm に別のものを空にさせる。
