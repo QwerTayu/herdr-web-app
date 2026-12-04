@@ -124,8 +124,11 @@ function Spaces({ sources, view, open }: SpacesProps) {
   );
 }
 
-/** 名前の頭の、並べるための記号（├── など）は飛ばす。 */
-const initialOf = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? name.slice(0, 1)).toUpperCase();
+/** 名前の頭の、並べるための記号（├── など）は飛ばす。文字がなければ、初めの絵文字を、つないだものや旗も 1 つのまま出す。 */
+export function initialOf(name: string): string {
+  const [first] = new Intl.Segmenter().segment(name);
+  return (name.match(/[\p{L}\p{N}]/u)?.[0] ?? first?.segment ?? "").toUpperCase();
+}
 
 /** space のフォルダの名前。space の名前からわかるなら空。 */
 function folderBeside(name: string, { folder }: Space): string {
