@@ -30,6 +30,17 @@ export function AppView({ app }: { app: App }) {
           </button>
         </p>
       );
+    case "misconfigured":
+      return (
+        <div class="message">
+          <p>Hub の設定が間違っています。</p>
+          <p class="problem">{state.problem}</p>
+          <p>README の「設定する」を見て、wrangler.jsonc か secret を直してください。</p>
+          <button type="button" onClick={() => location.reload()}>
+            もう一度試す
+          </button>
+        </div>
+      );
     case "registrationNeeded":
       return <RegistrationForm app={app} attempt={state.attempt} />;
     case "ready":

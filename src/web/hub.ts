@@ -3,14 +3,17 @@ import { DisconnectedError, type Transport, type TransportReceiver } from "../pr
 // Hub と画面の間の約束。`GET /api/machines`、`GET /ws/<マシン名>`、`POST /api/register`、`POST /api/unregister`。
 
 /** Hub が WebSocket を閉じるときの番号。ほかに 1000（向こうが終わった）、1011 と 1006（そのほか）がある。 */
-export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4003 } as const;
+export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4003, misconfigured: 4004 } as const;
 
 /** Access にログインする必要がある。ページを開き直すと、ログインの画面が出る。 */
 type SignInNeeded = { readonly kind: "signInNeeded" };
+/** Hub の設定が間違っている。`problem` は、直すところ。 */
+type Misconfigured = { readonly kind: "misconfigured"; readonly problem: string };
 
 /** Hub に入れてもらえないわけ。どれも、人が何かするまで変わらない。 */
 export type Barred =
   | SignInNeeded
+  | Misconfigured
   /** ログインはできているが、このブラウザの登録が要る。 */
   | { readonly kind: "registrationNeeded" };
 
@@ -19,31 +22,33 @@ export type MachinesReply = { readonly kind: "ok"; readonly machines: readonly s
 export type RegisterReply =
   | { readonly kind: "ok" }
   | SignInNeeded
+  | Misconfigured
   /** 番号が違うか、もう使われている。 */
   | { readonly kind: "wrongCode" }
   /** 間違いが続いたので、この秒数の間は、正しい番号も断られる。 */
   | { readonly kind: "locked"; readonly seconds: number };
 
-export type UnregisterReply = { readonly kind: "ok" } | SignInNeeded;
+export type UnregisterReply = { readonly kind: "ok" } | SignInNeeded | Misconfigured;
 
 // 次の 3 つは、Hub に届かないときと、ほかの答えのときは reject する。
 
 export async function fetchMachines(): Promise<MachinesReply> {
   const response = await ask("/api/machines");
+  if (response.ok) return { kind: "ok", machines: readMachines(await response.json()) };
   if (needsSignIn(response)) return { kind: "signInNeeded" };
-  if (response.status === 403) {
-    const { reason } = await readRefusal(response);
-    return { kind: reason === "register" ? "registrationNeeded" : "signInNeeded" };
-  }
-  if (!response.ok) throw new Error(`/api/machines が ${response.status} を返した`);
-  return { kind: "ok", machines: readMachines(await response.json()) };
+  const { reason, problem } = await readRefusal(response);
+  if (reason === "register") return { kind: "registrationNeeded" };
+  if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
+  if (response.status === 403) return { kind: "signInNeeded" };
+  throw new Error(`/api/machines が ${response.status} を返した`);
 }
 
 export async function registerBrowser(code: string): Promise<RegisterReply> {
   const response = await ask("/api/register", { method: "POST", body: JSON.stringify({ code }) });
   if (response.ok) return { kind: "ok" };
   if (needsSignIn(response)) return { kind: "signInNeeded" };
-  const { reason, retryAfterSeconds } = await readRefusal(response);
+  const { reason, problem, retryAfterSeconds } = await readRefusal(response);
+  if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
   if (reason === "wrongCode") return { kind: "wrongCode" };
   if (reason === "locked" && typeof retryAfterSeconds === "number") return { kind: "locked", seconds: retryAfterSeconds };
   throw new Error(`/api/register が ${response.status} を返した`);
@@ -53,6 +58,8 @@ export async function unregisterBrowser(): Promise<UnregisterReply> {
   const response = await ask("/api/unregister", { method: "POST" });
   if (response.ok) return { kind: "ok" };
   if (needsSignIn(response)) return { kind: "signInNeeded" };
+  const { reason, problem } = await readRefusal(response);
+  if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
   throw new Error(`/api/unregister が ${response.status} を返した`);
 }
 
@@ -71,7 +78,9 @@ function needsSignIn({ type, status }: Response): boolean {
 }
 
 /** 断った答えの本文。読めなければ、わけはわからないままにする。 */
-async function readRefusal(response: Response): Promise<{ readonly reason?: unknown; readonly retryAfterSeconds?: unknown }> {
+async function readRefusal(
+  response: Response,
+): Promise<{ readonly reason?: unknown; readonly problem?: unknown; readonly retryAfterSeconds?: unknown }> {
   try {
     const body: unknown = await response.json();
     return typeof body === "object" && body !== null ? body : {};

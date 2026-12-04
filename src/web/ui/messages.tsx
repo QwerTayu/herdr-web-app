@@ -7,6 +7,7 @@ import { useStore } from "../store.ts";
 const STOPPED: Record<StopReason, string> = {
   hostKeyMismatch: "ホスト鍵が登録した値と違うので、つなぐのをやめました。",
   loginRefused: "SSH のログインを断られました。",
+  misconfigured: "Hub の設定が間違っています。secret の SSH_KEY と、wrangler.jsonc の vpc_networks を確かめてください。",
   unsupportedCore: "herdr-core の版が合わないので、つなげません。",
 };
 

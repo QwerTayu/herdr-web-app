@@ -1,6 +1,6 @@
 import { ConfigError, type HubConfig, type Machine, readConfig } from "./config.ts";
 import type { Gate } from "./gate.ts";
-import { refuse } from "./refusal.ts";
+import { refuse, refuseMisconfigured } from "./refusal.ts";
 import type { Relay } from "./relay.ts";
 
 export interface Env {
@@ -73,28 +73,12 @@ export function createHub(admit: Admit, routes: ReadonlyMap<string, Route> = new
 
 /** 途中で失敗したリクエストは、通さない。 */
 function explainFailure(error: unknown): Response {
-  if (error instanceof ConfigError) return explainConfig(error);
   console.error(`リクエストに答えられない: ${error}`);
-  return refuse("unavailable");
-}
-
-function explainConfig(error: ConfigError): Response {
-  console.error(error.message);
-  return new Response(`Hub の設定が間違っている: ${error.message}`, { status: 500 });
+  return error instanceof ConfigError ? refuseMisconfigured(error.message) : refuse("unavailable");
 }
 
 /** `/ws/<マシン名>` が指すマシン。 */
 export function findMachine(request: Request, config: HubConfig): Machine | undefined {
   const name = /^\/ws\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1];
   return name === undefined ? undefined : config.machines.get(name);
-}
-
-/** 設定が間違っていれば、`respond` の代わりに、どこが間違いかを返す。 */
-export async function withConfig(env: Env, respond: (config: HubConfig) => Promise<Response>): Promise<Response> {
-  try {
-    return await respond(readConfig(env));
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    return explainConfig(error);
-  }
 }

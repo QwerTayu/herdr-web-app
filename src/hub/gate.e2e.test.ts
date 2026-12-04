@@ -525,7 +525,7 @@ describe("設定が足りないか間違っていれば、登録したブラウ�
       ];
       for (const response of await Promise.all(asks)) {
         expect(response.status).toBe(500);
-        expect(await response.text()).toContain(place);
+        expect(await response.json()).toEqual({ reason: "misconfigured", problem: expect.stringContaining(place) });
       }
     });
   });

@@ -17,6 +17,11 @@ export function refuse(reason: keyof typeof STATUS): Response {
   return Response.json({ reason }, { status: STATUS[reason] });
 }
 
+/** Hub の設定が間違っている。`problem` には、直すところだけを書き、値を入れない。 */
+export function refuseMisconfigured(problem: string): Response {
+  return Response.json({ reason: "misconfigured", problem }, { status: 500 });
+}
+
 /** 番号の間違いが続いたので、正しい番号も断っている。 */
 export function refuseWhileLocked(retryAfterSeconds: number): Response {
   const headers = { "Retry-After": String(retryAfterSeconds) };

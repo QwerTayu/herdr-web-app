@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
 import { readConfig, readGateConfig } from "./config.ts";
 import { rushing } from "./testing/fake-sshd.ts";
-import { example, startHub, type Vars } from "./testing/local-hub.ts";
+import { example, type LocalHub, startHub, type Vars } from "./testing/local-hub.ts";
 import { Line, makeKey, type Sshd, startSshd, unusedPort, waitFor } from "./testing/local-ssh.ts";
 
 const HELLO = `${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { generation: 1, framed: true } })}\n`;
@@ -258,28 +258,45 @@ describe("設定", () => {
     expect(readGateConfig({ ...example.vars, TOTP_SECRET: "A".repeat(32) }).issuer).toBe("https://example.cloudflareaccess.com");
   });
 
+  /** 開いてから、Hub の設定のせいだと伝えて閉じる。 */
+  async function expectMisconfigured(broken: LocalHub, place: RegExp): Promise<void> {
+    await withoutSsh(async () => {
+      const response = await broken.hub.fetch("/ws/box", { headers: { ...UPGRADE, Origin: broken.origin } });
+      let code = 0;
+      response.webSocket?.addEventListener("close", (event) => {
+        code = event.code;
+      });
+      response.webSocket?.accept();
+      await waitFor("閉じる", () => code !== 0);
+      expect(code).toBe(4004);
+    });
+    expect(broken.hub.getLogs().map(({ message }) => message).join("\n")).toMatch(place);
+  }
+
   const cut = { address: "192.0.2.1:22", user: "me", hostKey: "ssh-ed25519 AAAA" };
   test.each<[string, (vars: Vars) => Vars, string]>([
     ["ホスト鍵が途中で切れている", (vars) => ({ ...vars, MACHINES: { box: cut } }), "MACHINES.box.hostKey"],
     ["SSH_KEY がない", ({ MACHINES }) => (MACHINES === undefined ? {} : { MACHINES }), "SSH_KEY"],
-    ["SSH_KEY が公開鍵", (vars) => ({ ...vars, SSH_KEY: loginKey.publicKey }), "SSH_KEY"],
-    ["SSH_KEY が鍵でない", (vars) => ({ ...vars, SSH_KEY: "key" }), "SSH_KEY"],
   ])("%sなら、つながずに、場所を書いた 500 を返す", async (_, change, place) => {
     const broken = keep(await startHub({ vars: change(vars), web, main: "src/hub/dev.ts" }));
     await withoutSsh(async () => {
       const response = await broken.hub.fetch("/ws/box", { headers: { ...UPGRADE, Origin: broken.origin } });
       expect(response.status).toBe(500);
-      expect(await response.text()).toContain(place);
+      expect(await response.json()).toEqual({ reason: "misconfigured", problem: expect.stringContaining(place) });
     });
   });
 
-  test("MESH のバインディングがなければ、つながずに、場所を書いた 500 を返す", async () => {
+  test.each([
+    ["公開鍵", () => loginKey.publicKey],
+    ["鍵でない", () => "key"],
+  ])("SSH_KEY が%sなら、つながずに、設定のせいだと伝えて閉じる", async (_, sshKey) => {
+    const broken = keep(await startHub({ vars: { ...vars, SSH_KEY: sshKey() }, web, main: "src/hub/dev.ts" }));
+    await expectMisconfigured(broken, /SSH_KEY を秘密鍵として読めない/);
+  });
+
+  test("MESH のバインディングがなければ、つながずに、設定のせいだと伝えて閉じる", async () => {
     const broken = keep(await startHub({ vars, web, main: "src/hub/dev.ts", mesh: false }));
-    await withoutSsh(async () => {
-      const response = await broken.hub.fetch("/ws/box", { headers: { ...UPGRADE, Origin: broken.origin } });
-      expect(response.status).toBe(500);
-      expect(await response.text()).toMatch(/vpc_networks.*MESH/);
-    });
+    await expectMisconfigured(broken, /vpc_networks.*MESH/);
   });
 });
 

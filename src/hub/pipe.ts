@@ -8,6 +8,7 @@ export const ENDINGS = {
   hostKeyMismatch: { code: 4001, reason: "ホスト鍵が設定と合わない" },
   loginRefused: { code: 4002, reason: "SSH のログインを断られた" },
   unreachable: { code: 4003, reason: "マシンに届かない" },
+  misconfigured: { code: 4004, reason: "Hub の設定が間違っている" },
   overflow: { code: 1011, reason: "マシンに送りきれないデータが溜まった" },
   failed: { code: 1011, reason: "マシンとの接続が切れた" },
 } as const;

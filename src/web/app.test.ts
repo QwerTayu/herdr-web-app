@@ -114,6 +114,29 @@ describe("マシンの一覧", () => {
     expect(hub.sockets).toEqual([]);
   });
 
+  const misconfigured = refusal(500, { reason: "misconfigured", problem: "ACCESS_AUD に…を書く" });
+
+  test("Hub の設定が間違っていたら、直すところを伝えて、自分では試し直さない", async () => {
+    hub.machines = misconfigured;
+    const app = await start();
+    expect(app.state.get()).toEqual({ kind: "misconfigured", problem: "ACCESS_AUD に…を書く" });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(app.state.get().kind).toBe("misconfigured");
+  });
+
+  test("番号を送ったときや、登録を外そうとしたときに、設定が間違っているとわかっても同じ", async () => {
+    hub.posted = misconfigured;
+    const { app: leaving } = await startReady();
+    await leaving.unregister();
+    hub.machines = refusal(403, { reason: "register" });
+    const registering = await start();
+    await registering.register("123456");
+    for (const app of [leaving, registering]) {
+      expect(app.state.get()).toEqual({ kind: "misconfigured", problem: "ACCESS_AUD に…を書く" });
+    }
+    expect(hub.visits).toEqual([]);
+  });
+
   test("Hub に届かなければ、届くまで試す", async () => {
     const { machines } = hub;
     hub.machines = async () => Promise.reject(new TypeError("Failed to fetch"));

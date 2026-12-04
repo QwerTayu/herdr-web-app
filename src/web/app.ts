@@ -10,6 +10,8 @@ export type AppState =
   | { readonly kind: "unreachable" }
   /** ログインが要る。自分では試し直さない。`unregistering` は、登録を外そうとして、まだ外せていないとき。 */
   | { readonly kind: "signInNeeded"; readonly unregistering?: true }
+  /** Hub の設定が間違っている。直して上げ直すまで変わらないので、自分では試し直さない。 */
+  | { readonly kind: "misconfigured"; readonly problem: string }
   /** このブラウザの登録が要る。人が番号を入れるまで待つ。 */
   | { readonly kind: "registrationNeeded"; readonly attempt: Attempt }
   | Ready;
@@ -88,6 +90,7 @@ export class App {
         this.#tabs.postMessage({ kind: "registered" });
         return this.#load();
       case "signInNeeded":
+      case "misconfigured":
         return this.#state.set(reply);
       case "locked":
         return show({ kind: "locked", until: Date.now() + reply.seconds * 1000 });
@@ -106,7 +109,7 @@ export class App {
       this.#barred({ kind: "registrationNeeded" });
       signOut();
     } else {
-      this.#barred(reply, { ...reply, unregistering: true });
+      this.#barred(reply, reply.kind === "signInNeeded" ? { ...reply, unregistering: true } : reply);
     }
     return true;
   }

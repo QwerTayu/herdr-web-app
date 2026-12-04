@@ -184,6 +184,7 @@ describe("つなぎ直さない失敗", () => {
   test.each([
     [4001, "hostKeyMismatch"],
     [4002, "loginRefused"],
+    [4004, "misconfigured"],
   ])("コード %i では、待っても、画面に戻っても、つなぎ直さない。人が選べばつなぐ", async (code, reason) => {
     const machine = start();
     hub.latest.open();
@@ -206,12 +207,13 @@ describe("つなぎ直さない失敗", () => {
     ["ログインの画面への転送", { ok: false, status: 0, type: "opaqueredirect" as const }, "signInNeeded"],
     ["登録がないときの 403", { ok: false, status: 403, json: async () => ({ reason: "register" }) }, "registrationNeeded"],
     ["ほかのわけの 403", { ok: false, status: 403, json: async () => ({ reason: "foreignPage" }) }, "signInNeeded"],
+    ["設定の間違いの 500", { ok: false, status: 500, json: async () => ({ reason: "misconfigured", problem: "" }) }, "misconfigured"],
   ])("開く前に断られ、/api/machines が %s なら、そう知らせて、つなぎ直さない", async (_, response, kind) => {
     hub.machines = async () => response;
     start();
     hub.latest.drop();
     await settle();
-    expect(barred).toEqual([{ kind }]);
+    expect(barred).toMatchObject([{ kind }]);
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(hub.sockets).toHaveLength(1);
   });

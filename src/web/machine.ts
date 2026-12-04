@@ -14,6 +14,8 @@ export type MachineState =
 export type StopReason =
   | "hostKeyMismatch"
   | "loginRefused"
+  /** Hub の設定のうち、つなぐときに初めて使うものが間違っている。 */
+  | "misconfigured"
   /** マシンの herdr-core が、この画面の話し方を知らない。 */
   | "unsupportedCore";
 
@@ -144,6 +146,7 @@ export class Machine {
 
     if (line.closeCode === CLOSE.hostKeyMismatch) return this.#stop("hostKeyMismatch");
     if (line.closeCode === CLOSE.loginRefused) return this.#stop("loginRefused");
+    if (line.closeCode === CLOSE.misconfigured) return this.#stop("misconfigured");
     if (error instanceof HcError) return this.#stop("unsupportedCore");
 
     const delay = retryDelay(this.#failures++);
