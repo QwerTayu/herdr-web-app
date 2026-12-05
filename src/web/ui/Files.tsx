@@ -1,5 +1,5 @@
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useId, useRef } from "preact/hooks";
 import type { Source } from "../overview.ts";
 import type { Pane } from "../pane.ts";
 import { type Left, listed } from "../panes.ts";
@@ -7,7 +7,7 @@ import type { Picked } from "../prepare.ts";
 import type { Failure, FileSender } from "../sending.ts";
 import { useStore } from "../store.ts";
 import { folderOf } from "../terminals.ts";
-import { focusesTerminal, keepFocus } from "./focus.ts";
+import { focusesTerminal, keepFocus, useFocusBack } from "./focus.ts";
 import { nameOfViewed } from "./Tabs.tsx";
 
 /** その端末に、ファイルを送る。送ったあとは、続けて打てるようにする。 */
@@ -123,13 +123,8 @@ type SendingProps = {
 /** 端末 1 つに送っているところと、送れなかったもの。ボタンを押しても、端末に続けて打てる。 */
 export function SendingNotice({ files, back, children }: SendingProps) {
   const state = useStore(files.state);
-  const notice = useRef<HTMLDivElement>(null);
+  const notice = useFocusBack(back);
   const question = useId();
-  // キーボードで移ったボタンは、押すか送り終えると消える。指とマウスでは、初めからフォーカスは端末にある。
-  const hadFocus = notice.current?.contains(document.activeElement);
-  useLayoutEffect(() => {
-    if (hadFocus && !notice.current?.contains(document.activeElement)) back?.focus();
-  });
   return (
     <div class="sending" role="status" ref={notice} onMouseDown={keepFocus}>
       {state.kind === "waiting" && (

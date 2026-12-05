@@ -230,13 +230,28 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       const labels = await page.$$eval(buttons, (nodes) => nodes.map((button) => button.closest(".notice")?.textContent?.match(/「\d\.txt」|合わせる/)?.[0]));
       expect(labels).toEqual(["合わせる", "「3.txt」", "「1.txt」", "「2.txt」"]);
 
-      const before = { screen: await rectOf(`${slotOf("server")} .screen`), attaches: line.attaches.length, acts: acts("t3") };
+      const state = async () => ({ screen: await rectOf(`${slotOf("server")} .screen`), focused: await focused(), attaches: line.attaches.length, acts: acts("t3") });
+      const before = await state();
       for (const nth of [3, 2, 1]) {
         await (await page.$$(buttons))[nth]?.click();
         await until(async () => (await page.$$(buttons)).length === nth);
       }
       await pause(300);
-      expect({ screen: await rectOf(`${slotOf("server")} .screen`), attaches: line.attaches.length, acts: acts("t3") }).toEqual(before);
+      expect(await state()).toEqual(before);
+    });
+
+    test("指で閉じても、ソフトキーボードは出ない", async () => {
+      await openSplit(DEVICES.iphone);
+      await tap(screenOf("直す"));
+      await pasteEmpty("1.txt");
+      await tap(".back");
+      await page.locator('[data-space="notes"]').click();
+      await untilShown("書く");
+      expect(await focused()).toBe("BODY");
+      await tap(".stage .sending .actions button");
+      await until(async () => (await page.$(".stage .sending .actions")) === null);
+      await pause(100);
+      expect(await focused()).toBe("BODY");
     });
 
     describe("どの端末に送るものだったかを、見出しと同じ名前で出す", () => {
@@ -610,6 +625,83 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect(await typed("t1")).toBe("");
     });
 
+    describe("知らせを、F6 と Enter で閉じると", () => {
+      const onButton = () => page.evaluate('document.activeElement.closest(".sending") !== null');
+      async function closeByKeyboard(): Promise<void> {
+        const count = async () => (await page.$$(".stage .sending .actions")).length;
+        const before = await count();
+        await page.keyboard.press("F6");
+        expect(await onButton()).toBe(true);
+        await page.keyboard.press("Enter");
+        await until(async () => (await count()) === before - 1);
+        await pause(100);
+      }
+
+      test("見えなくなった端末のものでも、打つ先の端末に戻る。選んだことにはならず、打つまで何も送らない", async () => {
+        elsewhere = { t1: { cols: 180, rows: 70 } };
+        await openPage(DEVICES.desktop);
+        await page.locator('.machine [data-address="loose"]').click();
+        await untilShown("どこにもない");
+        await pasteEmpty("1.txt");
+        await page.locator('[data-space="notes"]').click();
+        await untilShown("書く");
+        await pasteEmpty("2.txt");
+        await page.locator('[data-space="web"]').click();
+        await untilShown("server");
+        for (let i = 0; i < 2; i++) {
+          await closeByKeyboard();
+          expect(await focused()).toBe("直す");
+        }
+        expect([...acts("t1"), ...acts("t2"), ...acts("t3")]).toEqual([]);
+        expect(await fontOf("直す")).toBeLessThan(13);
+        await page.keyboard.type("ls");
+        await until(async () => (await typed("t1")) === "ls");
+      });
+
+      test("Enter を押したままでも、繰り返しは端末に届かない。離してから打ったものは届く", async () => {
+        await openSplit(DEVICES.desktop);
+        await pasteEmpty("1.txt");
+        await page.keyboard.press("F6");
+        await page.keyboard.down("Enter");
+        await until(async () => (await focused()) === "直す");
+        for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        await pause(100);
+        expect(acts("t1")).toEqual([]);
+        await page.keyboard.type("ls");
+        await page.keyboard.press("Enter");
+        await until(async () => (await typed("t1")) === "ls\r");
+      });
+
+      test("並んだほかの端末のものでも、打つ先は替わらない", async () => {
+        await openSplit(DEVICES.desktop);
+        await untilShown("server");
+        await pasteEmpty("1.txt");
+        await page.locator(screenOf("server")).click();
+        await untilActive("server");
+        const before = acts("t1");
+        await closeByKeyboard();
+        expect([await focused(), await active()]).toEqual(["server", ["server"]]);
+        await page.keyboard.type("ls");
+        await until(async () => (await typed("t3")) === "ls");
+        expect(acts("t1")).toEqual(before);
+      });
+
+      test("打つ先がなければ、どこにも打たない", async () => {
+        await openSplit(DEVICES.desktop);
+        await pasteEmpty("1.txt");
+        core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "row", children: [block("t2"), block("t3")] })] }] });
+        line.documentChanged();
+        await until(async () => (await shown()).join() === "test,server");
+        await closeByKeyboard();
+        expect([await focused(), await active()]).toEqual(["BODY", []]);
+        await page.keyboard.type("rm -rf x");
+        await page.keyboard.press("Enter");
+        await pause(200);
+        expect([...acts("t2"), ...acts("t3")]).toEqual([]);
+      });
+    });
+
     test("打っている端末がアプリで閉じられたら、続けて打っても、隣の端末に入らない", async () => {
       await openSplit(DEVICES.desktop);
       await page.keyboard.type("exit");
@@ -689,6 +781,29 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await tap(".card .enter");
       await until(async () => (await typed("t2")) === "long text");
       expect([await state(), await typed("t1"), await typed("t3"), await typed("t4")]).toEqual([[[], ""], "", "", ""]);
+    });
+
+    test("つないだキーボードの F6 と Enter で、届いたかわからない文の知らせを閉じると、打つ先の端末に戻る", async () => {
+      await openSplit(DEVICES.ipad);
+      await untilShown("server");
+      await tap(screenOf("test"));
+      await untilActive("test");
+      await openField();
+      core.silent = true;
+      await page.keyboard.type("long text");
+      await tap(".card .enter");
+      await until(async () => (await textInField()) === "");
+      core.silent = false;
+      const before = line;
+      bridge.dropAll();
+      await until(() => line !== before && line.attaches.length === 3);
+      await until(async () => (await textInField()) === "long text");
+      await page.keyboard.press("F6");
+      expect(await page.evaluate("document.activeElement.textContent")).toBe("閉じる");
+      await page.keyboard.press("Enter");
+      await until(async () => (await page.$(".stage .sending .actions")) === null);
+      await pause(100);
+      expect([await focused(), await textInField(), acts("t2")]).toEqual(["test", "long text", []]);
     });
 
     test.each([

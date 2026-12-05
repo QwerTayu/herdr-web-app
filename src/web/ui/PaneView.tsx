@@ -27,7 +27,8 @@ type Props = {
   readonly pane: Pane;
   readonly viewed: ViewedTerminal;
   readonly rect: Rect;
-  readonly isActive: boolean;
+  /** 打つ先。この端末とは限らない。 */
+  readonly active: Pane | null;
   /** 端末の見出し。狭い画面では出さない。 */
   readonly head: {
     readonly zoomed: boolean;
@@ -40,7 +41,8 @@ type Props = {
 };
 
 /** 端末 1 つと、その知らせ。打つ先には、枠に色を付ける。 */
-export function PaneView({ pane, viewed, rect, isActive, head, children }: Props) {
+export function PaneView({ pane, viewed, rect, active, head, children }: Props) {
+  const isActive = pane === active;
   return (
     <section class="slot" style={placeStyle(rect)} data-pane={pane.id} data-active={isActive} aria-label={nameOfViewed(viewed)}>
       <div class="pane">
@@ -70,8 +72,8 @@ export function PaneView({ pane, viewed, rect, isActive, head, children }: Props
           <ScreenArea pane={pane} />
           <div class="notices">
             <PaneNotice pane={pane} isActive={isActive} />
-            <SendingNotice files={pane.files} back={pane} />
-            <DraftNotice pane={pane} />
+            <SendingNotice files={pane.files} back={active} />
+            <DraftNotice pane={pane} back={active} />
             {children}
           </div>
         </div>

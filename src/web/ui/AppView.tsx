@@ -131,7 +131,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
                 choose: () => go(() => workspace.choose(key)),
               };
               return (
-                <PaneView key={id} pane={pane} viewed={content.terminal} rect={rect} isActive={pane === active} head={head || null}>
+                <PaneView key={id} pane={pane} viewed={content.terminal} rect={rect} active={active} head={head || null}>
                   {pane === host && left.length > 0 && <div class="left">{leftNotices()}</div>}
                 </PaneView>
               );

@@ -3,7 +3,7 @@ import type { CloseReason } from "../../protocol/index.ts";
 import type { Machine, MachineState, StopReason } from "../machine.ts";
 import { isOver, type Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
-import { keepFocus } from "./focus.ts";
+import { keepFocus, useFocusBack } from "./focus.ts";
 
 const STOPPED: Record<StopReason, string> = {
   hostKeyMismatch: "ホスト鍵が登録した値と違うので、つなぐのをやめました。",
@@ -102,11 +102,18 @@ export function PaneNotice({ pane, isActive }: { pane: Pane; isActive: boolean }
   }
 }
 
+type DraftProps = {
+  readonly pane: Pane;
+  /** 「閉じる」が消えたあとに、打つ先。 */
+  readonly back: Pane | null;
+};
+
 /** 入力欄からこの端末に入れた文が、届いたかどうかわからないとき。戻せなかった文は、ここに出す。 */
-export function DraftNotice({ pane: { key, drafts } }: { pane: Pane }) {
+export function DraftNotice({ pane: { key, drafts }, back }: DraftProps) {
   const uncertain = useStore(drafts.uncertain).get(key);
+  const notice = useFocusBack(back);
   return (
-    <div class="sending" role="status" onMouseDown={keepFocus}>
+    <div class="sending" role="status" ref={notice} onMouseDown={keepFocus}>
       {uncertain && (
         <div class="notice">
           <div class="text">
