@@ -301,7 +301,11 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       };
       /** カーソルのすぐ前の語を押す。 */
       const click = async (options: MouseOptions & { count?: number }) => {
-        const { x, y, height } = await page.$eval(".xterm-cursor", (node) => node.getBoundingClientRect().toJSON());
+        // xterm は、選んだところを描き直す間、カーソルを大きさのない要素にしておくことがある。
+        const cursor = await page.waitForFunction(
+          '(({ width, height, x, y }) => width > 0 && { height, x, y })(document.querySelector(".xterm-cursor").getBoundingClientRect())',
+        );
+        const { x, y, height } = (await cursor.jsonValue()) as { x: number; y: number; height: number };
         await page.mouse.click(x - 10, y + height / 2, options);
       };
       /** xterm は、貼り付けたりコピーしたりできるように、選んだ文字を入力欄に置く。 */
