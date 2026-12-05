@@ -1,7 +1,7 @@
 // 日本語入力などで決めた文字が、core に 1 度だけ届くこと。公開するものと同じ画面を、headless の Chrome で確かめる。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core";
+import puppeteer, { type Browser, type CDPSession, type MouseOptions, type Page } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
@@ -115,7 +115,7 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
     attach.accept();
     channel = attach.channel;
     line.data(channel, "$ ");
-    await until(() => line.credit(channel) > 0);
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("$")');
     await page.waitForSelector(".xterm-helper-textarea:focus");
   }
 
@@ -203,6 +203,14 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("、👨‍👩‍👧音声で入れた文");
     });
 
+    test("入った改行は、Enter として 1 度だけ送り、前の行を変換し直しても、打ち直さない", async () => {
+      await commit("ls\n記者\r\n");
+      await commit("が");
+      await page.evaluate("document.activeElement.setSelectionRange(3, 5)");
+      await commit("貴社");
+      expect(await typedSoFar()).toBe("ls\r記者\rが貴社");
+    });
+
     test("日本語入力を使わずに、大文字と、Windows のアクセントのキーを打つ", async () => {
       await page.keyboard.type("Ab");
       await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Dead", code: "Quote", windowsVirtualKeyCode: 222 });
@@ -210,6 +218,23 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "é", text: "é", code: "KeyE", windowsVirtualKeyCode: 69 });
       await page.keyboard.press("ArrowLeft");
       expect(await typedSoFar()).toBe("Abé\x1b[D");
+    });
+
+    test.each(["Dead", "AltGraph"])("%s のキーのあとに、キーを通さずに文字が入っても、次のキーが届く", async (key) => {
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: "Quote", windowsVirtualKeyCode: 222 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: "Quote", windowsVirtualKeyCode: 222 });
+      await commit("é");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowLeft");
+      expect(await typedSoFar()).toBe("é\r\x1b[D");
+    });
+
+    test("Ctrl を付けた Enter も、テンキーの Enter も、Enter のまま届く", async () => {
+      await page.keyboard.down("Control");
+      for (const key of ["Enter", "NumpadEnter", "KeyM", "KeyC"] as const) await page.keyboard.press(key);
+      await page.keyboard.up("Control");
+      await page.keyboard.press("NumpadEnter");
+      expect(await typedSoFar()).toBe("\r\r\r\x03\r");
     });
 
     test("IME が、決めた文字を 1 文字消す", async () => {
@@ -220,26 +245,146 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("あい\x7f");
     });
 
+    describe("決めた文字を変換し直すと、端末でも書き換わる", () => {
+      /** 入力欄の `start` から `end` までを変換し直して、`text` に決める。 */
+      const reconvert = async (text: string, start: number, end: number) => {
+        const caret = { selectionStart: text.length, selectionEnd: text.length };
+        await cdp.send("Input.imeSetComposition", { text, ...caret, replacementStart: start, replacementEnd: end });
+        await commit(text);
+      };
+
+      test("前の方だけが変わったら、変わらない後ろも打ち直す", async () => {
+        await commit("記者が");
+        await reconvert("貴社が", 0, 3);
+        expect(await typedSoFar()).toBe("記者が\x7f\x7f\x7f貴社が");
+      });
+
+      test("途中の文字が減っただけでも、後ろを打ち直す", async () => {
+        await commit("行なう");
+        await reconvert("行う", 0, 3);
+        expect(await typedSoFar()).toBe("行なう\x7f\x7fう");
+      });
+
+      test("決めたあとにほかのキーを打っていたら、そのキーの文字を消さない", async () => {
+        await commit("会");
+        await page.keyboard.type("abc");
+        await reconvert("回", 0, 1);
+        expect(await typedSoFar()).toBe("会abc回");
+      });
+
+      test("間にほかのキーを打っていても、最後に決めた文字だけなら、書き換わる", async () => {
+        await commit("会");
+        await page.keyboard.type("abc");
+        await commit("う");
+        await reconvert("鵜", 1, 2);
+        await reconvert("買う", 0, 2);
+        expect(await typedSoFar()).toBe("会abcう\x7f鵜買う");
+      });
+    });
+
     test("入力欄の途中に入れても、入れた文字だけを送る", async () => {
       await commit("あい");
       // iPhone と iPad では、「空白」を長く押して、入力欄の中のカーソルを動かせる。
       await page.evaluate("document.activeElement.setSelectionRange(1, 1)");
       await commit("う");
-      expect(await typedSoFar()).toBe("あいう");
+      // 入力欄の終わりは「い」、端末の終わりは「う」なので、「い」を変換し直しても、「う」を消さない。
+      await page.evaluate("document.activeElement.setSelectionRange(2, 3)");
+      await commit("胃");
+      expect(await typedSoFar()).toBe("あいう胃");
     });
 
-    test("Linux で端末の文字を選んでから打っても、選んだ文字を消そうとしない", async () => {
-      await page.browserContext().close();
-      await openTerminal("Linux x86_64");
-      await connect();
-      line.data(channel, "word");
-      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("word")');
-      const { x, y, height } = await page.$eval(".xterm-cursor", (node) => node.getBoundingClientRect().toJSON());
-      await page.mouse.click(x - 10, y + height / 2, { count: 2 });
-      // xterm は、まん中のボタンで貼り付けられるように、選んだ文字を入力欄に置く。
-      await page.waitForFunction('document.activeElement.value === "word"');
-      await commit("あ");
-      expect(await typedSoFar()).toBe("あ");
+    describe("端末の文字を選んでから打っても、端末に打ってある文字を消さない", () => {
+      /** プログラムが文字を出す。シェルが、打った文字を映したときも同じ。 */
+      const show = async (text: string) => {
+        line.data(channel, text);
+        await page.waitForFunction(`document.querySelector(".xterm-rows").textContent.includes(${JSON.stringify(text)})`);
+      };
+      /** カーソルのすぐ前の語を押す。 */
+      const click = async (options: MouseOptions & { count?: number }) => {
+        // xterm は、選んだところを描き直す間、カーソルを大きさのない要素にしておくことがある。
+        const cursor = await page.waitForFunction(
+          '(({ width, height, x, y }) => width > 0 && { height, x, y })(document.querySelector(".xterm-cursor").getBoundingClientRect())',
+        );
+        const { x, y, height } = (await cursor.jsonValue()) as { x: number; y: number; height: number };
+        await page.mouse.click(x - 10, y + height / 2, options);
+      };
+      /** xterm は、貼り付けたりコピーしたりできるように、選んだ文字を入力欄に置く。 */
+      const selected = (text: string) =>
+        page.waitForFunction(`(({ value, selectionStart, selectionEnd }) =>
+          value === ${JSON.stringify(text)} && value.slice(selectionStart, selectionEnd) === value)(document.activeElement)`);
+
+      const doubleClick = () => click({ count: 2 });
+      const rightClick = () => click({ button: "right" });
+      describe.each([
+        { way: "Linux でダブルクリックして", platform: "Linux x86_64", select: doubleClick },
+        { way: "macOS で右クリックして", platform: "MacIntel", select: rightClick },
+        { way: "Windows でダブルクリックしてから右クリックして", platform: "Win32", select: () => doubleClick().then(rightClick) },
+      ])("$way", ({ platform, select }) => {
+        beforeEach(async () => {
+          await page.browserContext().close();
+          await openTerminal(platform);
+          await connect();
+        });
+
+        test("プログラムが出した語を選び、同じ字で始まる語を打つ", async () => {
+          await show("進捗");
+          await select();
+          await selected("進捗");
+          await compose("しんこう");
+          await commit("進行");
+          expect(await typedSoFar()).toBe("進行");
+        });
+
+        test("打ったばかりの語を選び、続きを打つ", async () => {
+          await compose("しんちょく");
+          await commit("進捗");
+          await show("進捗");
+          await select();
+          await selected("進捗");
+          await compose("を");
+          await commit("を");
+          expect(await typedSoFar()).toBe("進捗を");
+        });
+
+        test("選んだ語と同じ語を打ち、同じ所を選び直して、続きを打つ", async () => {
+          await show("進捗");
+          await select();
+          await selected("進捗");
+          await commit("進捗");
+          await select();
+          await selected("進捗");
+          await commit("を");
+          expect(await typedSoFar()).toBe("進捗を");
+        });
+
+        // xterm が入力欄を書き換えると、Chrome は、compositionend を起こさずに変換をやめる。IME が持っている文字は、あとで入る。
+        test("変換中に選んでも、決めた文字と、続けて打つ文字が届く", async () => {
+          await show("word");
+          await compose("あい");
+          await select();
+          await selected("word");
+          await commit("あい");
+          await commit("、");
+          await compose("う");
+          await commit("う");
+          expect(await typedSoFar()).toBe("あい、う");
+        });
+      });
+
+      test.each(["", "abc"])("Cmd+A ですべて選んでから、「%s」と打って変換する", async (letters) => {
+        await show("word");
+        await compose("あい");
+        await commit("あい");
+        // xterm の入力欄の中身も、すべて選ばれる。
+        await page.keyboard.down("Meta");
+        await page.keyboard.press("a", { commands: ["selectAll"] });
+        await page.keyboard.up("Meta");
+        await selected("あい");
+        await page.keyboard.type(letters);
+        await compose("あう");
+        await commit("あう");
+        expect(await typedSoFar()).toBe(`あい${letters}あう`);
+      });
     });
 
     test("変換中の文字がカーソルの場所に見え、決まると消える", async () => {

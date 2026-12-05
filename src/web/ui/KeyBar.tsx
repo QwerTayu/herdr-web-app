@@ -124,7 +124,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
     );
   };
 
-  const pasteToTerminal = () => paste((text) => pane.paste(text) || setHint(NOT_PASTED));
+  const pasteToTerminal = () => paste((text) => pane.afterComposing(() => pane.paste(text) || setHint(NOT_PASTED)));
 
   const notice = (
     <div class="hint" role="status">

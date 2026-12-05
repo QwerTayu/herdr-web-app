@@ -391,6 +391,47 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await until(() => line.typed(channel).endsWith("\x12\x1b[5~\x1b[6~"));
     });
 
+    test("端末で変換中に押すと、決まった文字のあとに届く。フォーカスは端末に残る", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      await tap(".xterm-screen");
+      const cdp = await page.createCDPSession();
+      const compose = (text: string) =>
+        cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      const sent = (expected: string) => until(() => line.typed(channel) === expected);
+
+      await compose("にほん");
+      await press("Enter");
+      await sent("にほん\r");
+      await compose("ご");
+      await press("Ctrl");
+      await until(async () => (await stateOf("Ctrl", "aria-pressed")) === "true");
+      await page.keyboard.type("c");
+      await sent("にほん\rご\x03");
+      await compose("ぶ");
+      await press("矢印");
+      await press("上");
+      await sent("にほん\rご\x03ぶ\x1b[A");
+      await answerClipboard('"pasted"');
+      await compose("て");
+      await press("貼り付け");
+      await sent("にほん\rご\x03ぶ\x1b[Aてpasted");
+      expect(await isFocused(TERMINAL)).toBe(true);
+    });
+
+    test("端末で変換中に押してから、決まる前に別の端末に移ると、どちらにも送らない", async () => {
+      await openPage(DEVICES.ipad);
+      const first = await choose("t1");
+      await tap(".xterm-screen");
+      // 外付けキーボードの iPad は、端末から離れても戻っても、すぐには決めないことがある。
+      await page.$eval(TERMINAL, (node) => node.dispatchEvent(new (node.ownerDocument as any).defaultView.CompositionEvent("compositionstart", { bubbles: true })));
+      await press("Esc");
+      await page.$eval('[data-address="t2"]', (node) => (node as unknown as { click(): void }).click());
+      const second = await accept("t2");
+      await pause(500);
+      expect([line.typed(first), line.typed(second)]).toEqual(["", ""]);
+    });
+
     test("切れている間は押せず、押してもソフトキーボードが閉じない", async () => {
       await openPage(DEVICES.iphone);
       await choose("t1");
@@ -950,6 +991,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(async () => !(await isShown(FIELD)));
         await pause(100);
         expect([await textIn(FIELD), await isFocused(TERMINAL)]).toEqual(["にほ", true]);
+      });
+
+      test("端末で変換中に帯のキーを押すと、決まるのを待って、そのあとに送る。端末に打ったまま", async () => {
+        await openPage(DEVICES.iphone);
+        const channel = await choose("t1");
+        await tap(".xterm-screen");
+        await compose(TERMINAL);
+        await press("Enter");
+        expect(await committed(TERMINAL)).toBe("[にほ]");
+        await until(() => line.typed(channel) === "にほ\r");
+        await pause(100);
+        expect(await isFocused(TERMINAL)).toBe(true);
       });
 
       test.each([

@@ -875,6 +875,62 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect(await page.$eval(".write textarea", (field) => (field as unknown as { value: string }).value)).toBe("");
     });
 
+    describe("端末で変換中に帯のキーを押すと", () => {
+      const textareaOf = (title: string) => `${slotOf(title)} .xterm-helper-textarea`;
+      /** 外付けキーボードの iPad のように、変換を始めたまま決めない。 */
+      const startComposing = (title: string) =>
+        page.$eval(textareaOf(title), (node) =>
+          node.dispatchEvent(new (node.ownerDocument as any).defaultView.CompositionEvent("compositionstart", { bubbles: true })),
+        );
+
+      /** ほかの画面が使っている端末に、押さずにフォーカスした。 */
+      async function focusWithoutPressing(): Promise<void> {
+        elsewhere = { t1: { cols: 180, rows: 70 }, t2: { cols: 180, rows: 70 } };
+        await openSplit(DEVICES.ipad);
+        await untilShown("server");
+        await until(async () => (await fontOf("直す")) < 13);
+        await tap(key("キーボード"));
+        await until(async () => (await focused()) === "直す");
+      }
+
+      test("決まるのを待つためにフォーカスを外して戻しても、選んだことにはならない", async () => {
+        await focusWithoutPressing();
+        await page.$eval(textareaOf("直す"), (node) => {
+          const counted = window as unknown as { blurs: number };
+          counted.blurs = 0;
+          node.addEventListener("blur", () => counted.blurs++);
+        });
+        await startComposing("直す");
+        await tap(key("Ctrl"));
+        await until(async () => (await page.$eval(key("Ctrl"), (button) => button.getAttribute("aria-pressed"))) === "true");
+        await pause(200);
+        expect(await page.evaluate("window.blurs")).toBeGreaterThan(0);
+        expect([await focused(), acts("t1"), acts("t2"), acts("t3")]).toEqual(["直す", [], [], []]);
+        expect(await fontOf("直す")).toBeLessThan(13);
+      });
+
+      test("決まった文字のあとに届く。並んだほかの端末には、何も送らない", async () => {
+        await focusWithoutPressing();
+        await compose("に", "にほん");
+        await tap(key("Esc"));
+        await until(async () => (await typed("t1")) === "にほん\x1b");
+        await pause(200);
+        expect([await focused(), acts("t2"), acts("t3")]).toEqual(["直す", [], []]);
+      });
+
+      test("決まる前に別の端末を押すと、どちらにも送らない", async () => {
+        await openSplit(DEVICES.ipad);
+        await untilShown("server");
+        await tap(screenOf("直す"));
+        await startComposing("直す");
+        await tap(key("Esc"));
+        await tap(screenOf("test"));
+        await untilActive("test");
+        await pause(500);
+        expect([await typed("t1"), await typed("t2")]).toEqual(["", ""]);
+      });
+    });
+
     test("使っていた端末をアプリで使ってから、戻って 1 度触ると、またこの画面の大きさになる", async () => {
       await openSplit(DEVICES.ipad);
       await tap(screenOf("直す"));

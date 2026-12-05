@@ -119,7 +119,11 @@ export class Pane {
       focused: (focused) => this.#setFocused(focused),
       fitted: (size) => this.#setFit(size),
     });
-    this.keys = new BarKeys(this.#screen, (text) => this.#write(text));
+    this.keys = new BarKeys(
+      this.#screen,
+      (text) => this.#write(text),
+      (act) => this.afterComposing(act),
+    );
     const unwatchState = target.machine.state.subscribe(() => this.#attach());
     const unwatchEvents = target.machine.onEvent((event) => this.#receive(event));
     this.#stopWatching = () => {
@@ -167,6 +171,17 @@ export class Pane {
   focus(): void {
     this.#focusesWhenMounted = !this.#mounted;
     this.#screen.focus();
+  }
+
+  /**
+   * 端末で変換中なら、文字が決まるのを待って、そうでなければその場で、`act` を呼ぶ。待つ間に打つ先が別の端末に移ったか、
+   * 閉じたら、呼ばない。端末を替えるのは、使う `Pane` を替えることなので、打つ先かどうかで見分ける。
+   */
+  afterComposing(act: () => void): void {
+    const wasActive = this.#active;
+    this.#screen.afterComposing(() => {
+      if (this.#active === wasActive) act();
+    });
   }
 
   /** 人がこの端末を選んだ。並べて見せているだけの端末は、選ぶまで、端末の大きさを変えない。 */

@@ -3,6 +3,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
 import { pastedFiles } from "./clipboard.ts";
+import { afterComposing } from "./composition.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
 import { takeTypedText } from "./typed-text.ts";
@@ -77,6 +78,16 @@ const FIT_DELAY_MS = 60;
  */
 type XtermInternals = { readonly _core: { readonly coreService: { onUserInput(listener: () => void): unknown } } };
 
+/**
+ * iPad の Safari は、外付けキーボードの Ctrl+C と Ctrl+M を Enter、Ctrl+H を Backspace の番号で知らせ、そのとおりに入力欄を
+ * 書き換える。xterm も番号だけを見るので、止めるつもりのコマンドが動く。文字のキーなら、その文字の番号に直す。
+ */
+function correctKeyCode(event: KeyboardEvent): void {
+  if (!event.ctrlKey || event.keyCode >= 0x20 || !/^[a-z]$/i.test(event.key)) return;
+  Object.defineProperty(event, "keyCode", { value: event.key.toUpperCase().charCodeAt(0) });
+  event.preventDefault();
+}
+
 /** 端末を 1 つ写す画面。 */
 export class Screen {
   readonly #input: ScreenInput;
@@ -139,7 +150,11 @@ export class Screen {
 
   /** ページからすぐに外し、それまでに届いた分と `clear` を済ませてから捨てる。 */
   dispose(): void {
-    this.#xterm.element?.remove();
+    const { element, textarea } = this.#xterm;
+    // xterm は、変換中は描くたびに、あとで変換の窓を動かし直す。捨てたあとに動くと例外になるので、変換を終わらせておく。
+    // 外付けキーボードの iPad は、端末から離れても変換を続ける。
+    if (element?.querySelector(".composition-view.active")) textarea?.dispatchEvent(new CompositionEvent("compositionend"));
+    element?.remove();
     this.#xterm.write("", () => this.#xterm.dispose());
   }
 
@@ -173,6 +188,13 @@ export class Screen {
 
   focus(): void {
     this.#xterm.focus();
+  }
+
+  /** 変換中なら、文字が決まるのを待って、そうでなければその場で、`act` を呼ぶ。 */
+  afterComposing(act: () => void): void {
+    const { textarea } = this.#xterm;
+    if (textarea) afterComposing(textarea, act);
+    else act();
   }
 
   scrollToBottom(): void {
@@ -230,6 +252,7 @@ export class Screen {
     };
     textarea.addEventListener("focus", () => setFocused(true));
     textarea.addEventListener("blur", () => setFocused(false));
+    element.addEventListener("keydown", correctKeyCode, { capture: true });
     takeTypedText(this.#xterm, element, textarea);
     // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
     const pass = (event: MouseEvent) => {
