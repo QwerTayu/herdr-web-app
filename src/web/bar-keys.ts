@@ -10,17 +10,24 @@ const NONE: Modifiers = { ctrl: false, alt: false };
 
 const PAGES: Partial<Readonly<Record<NamedKey, number>>> = { pageUp: -1, pageDown: 1 };
 
-/** 帯のキー。Ctrl と Alt は、押しておくと、次に押すキーか、次に打つ 1 文字に付く。 */
+/** 帯のキー。Ctrl と Alt は、押しておくと、次に押すキーか、次に打つ 1 文字に付く。変換中に押すと、決まった文字のあとに付く。 */
 export class BarKeys {
   readonly #screen: Pick<Screen, "modes" | "scrollHistory">;
   /** 端末に送る。つながっていなければ false。 */
   readonly #send: (text: string) => boolean;
+  /** 変換中なら、文字が決まるのを待って呼ぶ。待つ間に端末が替わったら、呼ばない。 */
+  readonly #afterComposing: (act: () => void) => void;
   readonly #modifiers = new Store(NONE);
   #stopHolding = () => {};
 
-  constructor(screen: Pick<Screen, "modes" | "scrollHistory">, send: (text: string) => boolean) {
+  constructor(
+    screen: Pick<Screen, "modes" | "scrollHistory">,
+    send: (text: string) => boolean,
+    afterComposing: (act: () => void) => void,
+  ) {
     this.#screen = screen;
     this.#send = send;
+    this.#afterComposing = afterComposing;
   }
 
   get modifiers(): Readable<Modifiers> {
@@ -28,29 +35,37 @@ export class BarKeys {
   }
 
   toggle(modifier: keyof Modifiers): void {
-    const now = this.#modifiers.get();
-    this.#modifiers.set({ ...now, [modifier]: !now[modifier] });
+    this.#afterComposing(() => {
+      const now = this.#modifiers.get();
+      this.#modifiers.set({ ...now, [modifier]: !now[modifier] });
+    });
   }
 
   press(key: NamedKey): void {
-    this.#press(key, this.#takeModifiers());
+    this.#afterComposing(() => this.#press(key, this.#takeModifiers()));
   }
 
   /** Ctrl と 1 文字を 1 度に押す。`c` なら Ctrl+C。 */
   pressControl(character: string): void {
-    this.#send(encodeText(character, { ...this.#takeModifiers(), ctrl: true }));
+    this.#afterComposing(() => this.#send(encodeText(character, { ...this.#takeModifiers(), ctrl: true })));
   }
 
   /** 矢印を押したままにする。Ctrl と Alt は、離すまで付く。返した関数を呼ぶか、送れなくなるか、端末が替わると止まる。 */
   hold(key: Arrow): () => void {
     this.#stopHolding();
-    const modifiers = this.#takeModifiers();
+    let held = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const pressThenWait = (ms: number) => {
-      if (this.#press(key, modifiers)) timer = setTimeout(pressThenWait, ms, REPEAT_MS);
+    this.#stopHolding = () => {
+      held = false;
+      clearTimeout(timer);
     };
-    pressThenWait(REPEAT_DELAY_MS);
-    this.#stopHolding = () => clearTimeout(timer);
+    this.#afterComposing(() => {
+      const modifiers = this.#takeModifiers();
+      const pressThenWait = (ms: number) => {
+        if (this.#press(key, modifiers) && held) timer = setTimeout(pressThenWait, ms, REPEAT_MS);
+      };
+      pressThenWait(REPEAT_DELAY_MS);
+    });
     return this.#stopHolding;
   }
 

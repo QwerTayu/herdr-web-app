@@ -94,7 +94,11 @@ export class Pane {
       focused: (focused) => this.#setFocused(focused),
       fitted: (size) => this.#setFit(size),
     });
-    this.keys = new BarKeys(this.#screen, (text) => this.#write(text));
+    this.keys = new BarKeys(
+      this.#screen,
+      (text) => this.#write(text),
+      (act) => this.afterComposing(act),
+    );
   }
 
   get state(): Readable<PaneState> {
@@ -118,6 +122,14 @@ export class Pane {
 
   focus(): void {
     this.#screen.focus();
+  }
+
+  /** 端末で変換中なら、文字が決まるのを待って、そうでなければその場で、`act` を呼ぶ。待つ間に別の端末に移ったら、呼ばない。 */
+  afterComposing(act: () => void): void {
+    const { target } = this;
+    this.#screen.afterComposing(() => {
+      if (this.target === target) act();
+    });
   }
 
   /** 人が端末を選んだ。`resumed` は、ページを開き直す前に選んでいた端末に戻るとき。 */

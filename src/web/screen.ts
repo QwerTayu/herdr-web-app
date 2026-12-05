@@ -3,6 +3,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
 import { pastedFiles } from "./clipboard.ts";
+import { afterComposing } from "./composition.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
 import { takeTypedText } from "./typed-text.ts";
@@ -130,6 +131,13 @@ export class Screen {
 
   focus(): void {
     this.#xterm.focus();
+  }
+
+  /** 変換中なら、文字が決まるのを待って、そうでなければその場で、`act` を呼ぶ。 */
+  afterComposing(act: () => void): void {
+    const { textarea } = this.#xterm;
+    if (textarea) afterComposing(textarea, act);
+    else act();
   }
 
   scrollToBottom(): void {

@@ -8,6 +8,8 @@ type Composition = {
   goal?: HTMLElement | null;
   /** 決まったあとのことを、待っている人に任せる。 */
   settled?: () => void;
+  /** 何度待っても、待った順に先に進む。 */
+  finished?: Promise<void>;
 };
 
 /** 決まった知らせが来なくても、これだけ待ったら先に進む。 */
@@ -50,9 +52,32 @@ export function followComposition(): void {
 export async function finishComposing(field: HTMLElement | null, leave: () => void): Promise<void> {
   const composition = current;
   if (!composition || composition.field !== field) return;
-  await new Promise<void>((resolve) => {
+  composition.finished ??= new Promise<void>((resolve) => {
     composition.settled = resolve;
     setTimeout(resolve, LIMIT_MS);
     leave();
   });
+  await composition.finished;
+}
+
+/** `field` に打っていて変換中なら、文字が決まるのを待って、そうでなければその場で、`act` を呼ぶ。フォーカスは `field` に戻る。 */
+export function afterComposing(field: HTMLElement, act: () => void): void {
+  // 変換を残したまま離れていたら（外付けキーボードの iPad）、戻さない。
+  if (current?.field !== field || !(current.finished || document.activeElement === field)) return act();
+  // ほかの欄に移れば、ソフトキーボードは閉じない。16px より小さいと、iPhone の Safari が画面を拡大する。
+  const other = document.createElement("textarea");
+  other.style.cssText = "position: fixed; top: 0; opacity: 0; font-size: 16px";
+  const back = () => {
+    field.focus();
+    other.remove();
+  };
+  const leave = () => {
+    document.body.append(other);
+    other.focus({ preventScroll: true });
+    // Chrome は、離れたその場で決める。外付けキーボードの iPad は、離れても決めず、すぐに戻ると決める。
+    // その場で戻るか、50 ミリ秒あとに戻ると、決めない。
+    if (current?.field === field) setTimeout(back);
+    else back();
+  };
+  void finishComposing(field, leave).then(act);
 }
