@@ -155,14 +155,17 @@ export class Maker {
     return this.#state;
   }
 
-  /** 足して開く。足せなかったら、`state` にわけを出して false。`size` は、始める端末を出す場所の大きさ。 */
-  async make(wanted: Wanted, size?: Size): Promise<boolean> {
+  /**
+   * 足して開く。足せなかったら、`state` にわけを出して false。`size` は、始める端末を出す場所の大きさ。
+   * `opens` が false なら、足すだけで開かない。頼んだ人がもうその画面にいないとき（小窓を閉じたあと）に使う。
+   */
+  async make(wanted: Wanted, size?: Size, opens = true): Promise<boolean> {
     if (this.#state.get().kind === "working") return false;
     this.#state.set({ kind: "working" });
     try {
       const made = await this.#make(wanted, size);
       this.#state.set({ kind: "idle" });
-      this.#options.opened(made);
+      if (opens) this.#options.opened(made);
       return true;
     } catch (error) {
       this.#state.set({ kind: "failed", message: messageOf(error) });

@@ -583,6 +583,36 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await shot("iphone-landscape-keyboard-scrolled");
     });
 
+    test("New worktree: 作っている途中で小窓を閉じても space は作るが、そのとき開いている画面は動かさない", async () => {
+      box.exec.answer = (call) => {
+        if (call.argv[1] === "worktree" && call.argv[2] === "add") return "hold";
+        return git(call) ?? (isHome(call) ? { code: 0, stdout: "/home/me" } : isStatus(call) ? NO_WINDOW : isCheck(call) ? installed() : { refuse: "spawn_failed" });
+      };
+      await openWeb(DEVICES.desktop);
+      await openMenu(".tabs .new");
+      await press("New worktree…");
+      await page.waitForSelector(".dialog .field");
+      await page.keyboard.type("feat-x");
+      await page.keyboard.press("Enter");
+      await until(() => box.exec.calls.some(({ argv }) => argv[1] === "worktree" && argv[2] === "add"));
+
+      // git を待たずに小窓を閉じ、別の用で「+」のメニューを開いた。
+      await page.keyboard.press("Escape");
+      await until(async () => (await page.$(".dialog")) === null);
+      await openMenu(".tabs .new");
+      box.exec.answer = (call) =>
+        git(call) ?? (isHome(call) ? { code: 0, stdout: "/home/me" } : isStatus(call) ? NO_WINDOW : isCheck(call) ? installed() : { refuse: "spawn_failed" });
+      box.exec.release();
+
+      // space は作る。開いているメニューは閉じず、見ているタブもフォーカスも動かさない。
+      const [run] = await until(() => (box.runs.calls.length > 0 ? box.runs.calls : null));
+      expect(run?.cwd).toBe("/home/me/.herdr/worktrees/web/feat-x");
+      expect(await page.$(".menu")).not.toBeNull();
+      expect(await page.$eval('.tab[aria-current="true"]', (tab) => tab.textContent)).toBe("zsh");
+      expect(await focusedIn(".menu")).toBe(true);
+      await shot("pc-worktree-after-close");
+    });
+
     test("New worktree（iPad）: iPhone と同じく、やめる・作るのボタンを出し、入力欄を 16px にする", async () => {
       await openWeb(DEVICES.ipad);
       await openMenu(".tabs .new");

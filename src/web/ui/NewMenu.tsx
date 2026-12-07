@@ -67,11 +67,17 @@ export function useNewMenu(workspace: Workspace): NewMenuControl {
     before.current = null;
     if (back?.isConnected) back.focus();
   };
-  const make = (wanted: Wanted) => {
-    setOverlay(null);
-    before.current = null;
-    void workspace.maker.make(wanted, newTerminalSize(workspace)).then((made) => {
-      if (made && focusesTerminal()) workspace.panes.active?.focus();
+  /**
+   * 足して開く。`shows` が false なら、足すだけで画面は動かさない。
+   * 時間のかかる worktree を待たずに小窓を閉じた人は、もう別のことをしている。
+   */
+  const make = (wanted: Wanted, shows = true) => {
+    if (shows) {
+      setOverlay(null);
+      before.current = null;
+    }
+    void workspace.maker.make(wanted, newTerminalSize(workspace), shows).then((made) => {
+      if (made && shows && focusesTerminal()) workspace.panes.active?.focus();
     });
   };
   const actions: Actions = {
@@ -294,8 +300,8 @@ type DialogProps = {
   readonly action: "new" | "open";
   readonly sheet: boolean;
   readonly close: () => void;
-  /** 足して開く。メニューから足すときと同じ道を通り、できた端末に打てるようになる。 */
-  readonly make: (wanted: Wanted) => void;
+  /** 足して開く。メニューから足すときと同じ道を通り、できた端末に打てるようになる。`shows` が false なら、画面は動かさない。 */
+  readonly make: (wanted: Wanted, shows?: boolean) => void;
 };
 
 /** アプリの worktree の小窓と同じ。New は、ブランチの名前から作って space にする。Open は、チェックアウトを選んで開く。 */
@@ -315,30 +321,29 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
   const [at, setAt] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  /** この小窓がまだ開いているか。`git worktree add` は 10 分かかることがあり、その間に閉じられる。 */
+  const live = useRef(true);
+  useEffect(() => () => void (live.current = false), []);
 
   useEffect(() => {
-    let live = true;
     void (async () => {
       try {
         const found = await homeOf(machine);
         const start = folderFor(workspace, target) ?? found;
-        if (!live) return;
+        if (!live.current) return;
         setHome(found ?? "");
         setFolder(start);
         const repo = start === null ? null : await findRepo(exec, start);
         const list = repo && action === "open" ? await listCheckouts(exec, repo) : undefined;
-        if (!live) return;
+        if (!live.current) return;
         setCheckouts(list);
         setRepo(repo);
       } catch (thrown) {
-        if (!live) return;
+        if (!live.current) return;
         setRepo(null);
         setError(thrown instanceof Error ? thrown.message : String(thrown));
       }
     })();
-    return () => {
-      live = false;
-    };
   }, []);
   // 読み込み中、git の外、エラーのときは入力欄が出ない。小窓そのものにフォーカスを移し、Esc を受けられるようにする。
   useLayoutEffect(() => (input.current ?? root.current)?.focus({ preventScroll: true }), [repo]);
@@ -354,12 +359,13 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
     setError("");
     try {
       const created = await createWorktree(exec, repo, home, text.trim());
-      if ("problem" in created) return setError(created.problem);
-      make({ kind: "space", machine: target.machine, folder: created.path });
+      // 待たずに閉じられていても、作り終えた worktree は space にする。画面だけ動かさない。
+      if ("problem" in created) return void (live.current && setError(created.problem));
+      make({ kind: "space", machine: target.machine, folder: created.path }, live.current);
     } catch (thrown) {
-      setError(thrown instanceof Error ? thrown.message : String(thrown));
+      if (live.current) setError(thrown instanceof Error ? thrown.message : String(thrown));
     } finally {
-      setBusy(false);
+      if (live.current) setBusy(false);
     }
   };
   const open = (checkout: Checkout | undefined) => {
