@@ -77,6 +77,10 @@ export function openPdf(bytes: Uint8Array<ArrayBuffer>): PdfOpening {
       standardFontDataUrl: `${data}standard_fonts/`,
       wasmUrl: `${data}wasm/`,
       useWasm: false,
+      // PDF に入っていない標準のフォントは、同梱したものを worker が読む。システムのフォントを使うと、pdf.js は
+      // 同梱したフォントを url() で読み、CSP の font-src に止められる。入っていない日本語のフォントは、
+      // ブラウザの sans-serif などで描く。
+      useSystemFonts: false,
       verbosity: pdfjs.VerbosityLevel.ERRORS,
     });
     close = () => void task.destroy();
