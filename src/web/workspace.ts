@@ -154,6 +154,8 @@ export class Workspace {
   }
 
   #go(selection: Selection | null): void {
+    // 人が選んだものは、開き直したページの続きではない。まだ一覧にない端末でも、終わった端末として捨てない。
+    this.#resuming = false;
     this.#zoomed = null;
     this.#selection = selection;
     if (selection) goTo(selection);
