@@ -47,4 +47,5 @@ export function watchFile(files: Files, path: AbsolutePath, changed: () => void,
   };
 }
 
-const pageHidden = () => document.visibilityState === "hidden";
+/** 画面のない所（テスト）では、いつも見えているとみなす。 */
+const pageHidden = () => globalThis.document?.visibilityState === "hidden";
