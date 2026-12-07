@@ -1,0 +1,136 @@
+import {
+  type AbsolutePath,
+  DisconnectedError,
+  FileError,
+  type FileProblem,
+  listFolder,
+  readFile,
+} from "../protocol/index.ts";
+import type { Machine } from "./machine.ts";
+import { type Readable, Store } from "./store.ts";
+
+// ビューアーが開くファイルを、マシンから読む。読んだものは、このページのメモリにだけ置く。
+
+/** マシン 1 台のファイルを読む道。 */
+export interface Files {
+  /** やめたら null。読めなければ FileError、マシンにつながっていなければ DisconnectedError。 */
+  read(
+    path: AbsolutePath,
+    signal: { readonly aborted: boolean },
+    onProgress: (received: number, total: number) => void,
+  ): Promise<Uint8Array<ArrayBuffer> | null>;
+  /** フォルダの中の、ふつうのファイルの名前。 */
+  list(folder: AbsolutePath): Promise<readonly string[]>;
+  /** 次にマシンとつながったら、1 度だけ `then` を呼ぶ。返した関数で取りやめる。 */
+  whenOnline(then: () => void): () => void;
+}
+
+/** `machine` のファイル。`on` は、その core が足した別のマシンの名前。 */
+export function filesOn(machine: Machine, on: string | null = null): Files {
+  const call = (method: string, params: object) => {
+    const state = machine.state.get();
+    if (state.kind !== "online") return Promise.reject(new DisconnectedError("マシンにつながっていない"));
+    return state.connection.call(method, params);
+  };
+  return {
+    read: (path, signal, onProgress) => readFile(call, { file: { path, on }, signal, onProgress }),
+    list: (folder) => listFolder(call, { path: folder, on }),
+    whenOnline(then) {
+      const stop = machine.state.subscribe(({ kind }) => {
+        if (kind !== "online") return;
+        stop();
+        then();
+      });
+      return stop;
+    },
+  };
+}
+
+/** 読めなかったわけ。`offline` は、マシンにつながっていないか、読む途中で切れた。 */
+export type LoadProblem = FileProblem | "offline";
+
+export type LoadState<T> =
+  /** 大きさがわかるまで、`total` は null。 */
+  | { readonly kind: "reading"; readonly received: number; readonly total: number | null }
+  | { readonly kind: "read"; readonly value: T; readonly bytes: number }
+  /** 人がやめた。 */
+  | { readonly kind: "stopped" }
+  | { readonly kind: "failed"; readonly problem: LoadProblem };
+
+/**
+ * ファイル 1 つを読み、`open` で使う形にする。バイト列は持ち続けない。`close` は、その形を捨てるときに呼ぶ。
+ * マシンとの接続が切れて読めなかったら、つながったときに読み直す。
+ */
+export class FileLoad<T> {
+  readonly #files: Files;
+  readonly #path: AbsolutePath;
+  readonly #open: (bytes: Uint8Array<ArrayBuffer>) => T;
+  readonly #close: (value: T) => void;
+  readonly #state = new Store<LoadState<T>>({ kind: "reading", received: 0, total: null });
+  /** 今の読み。やめたり読み直したりしたら、前の読みから届いたものは捨てる。 */
+  #reading = { aborted: false };
+  #started = false;
+  #stopWaiting = () => {};
+
+  constructor(files: Files, path: AbsolutePath, open: (bytes: Uint8Array<ArrayBuffer>) => T, close: (value: T) => void) {
+    this.#files = files;
+    this.#path = path;
+    this.#open = open;
+    this.#close = close;
+  }
+
+  get state(): Readable<LoadState<T>> {
+    return this.#state;
+  }
+
+  /** 見せ始めた。何度呼んでも、読むのは 1 度。 */
+  start(): void {
+    if (this.#started) return;
+    this.#started = true;
+    void this.#read();
+  }
+
+  /** 読めなかったか、やめたものを、初めから読み直す。 */
+  retry(): void {
+    this.#started = true;
+    void this.#read();
+  }
+
+  stop(): void {
+    if (this.#state.get().kind !== "reading") return;
+    this.#cancel();
+    this.#state.set({ kind: "stopped" });
+  }
+
+  dispose(): void {
+    this.#cancel();
+    this.#state.set({ kind: "stopped" });
+  }
+
+  async #read(): Promise<void> {
+    this.#cancel();
+    const reading = { aborted: false };
+    this.#reading = reading;
+    this.#state.set({ kind: "reading", received: 0, total: null });
+    try {
+      const bytes = await this.#files.read(this.#path, reading, (received, total) => {
+        if (!reading.aborted) this.#state.set({ kind: "reading", received, total });
+      });
+      if (reading.aborted || !bytes) return;
+      this.#state.set({ kind: "read", value: this.#open(bytes), bytes: bytes.length });
+    } catch (error) {
+      if (reading.aborted) return;
+      const problem = error instanceof FileError ? error.problem : error instanceof DisconnectedError ? "offline" : "failed";
+      this.#state.set({ kind: "failed", problem });
+      if (problem === "offline") this.#stopWaiting = this.#files.whenOnline(() => void this.#read());
+    }
+  }
+
+  /** 読んでいるものをやめ、読んだものを捨てる。 */
+  #cancel(): void {
+    this.#reading.aborted = true;
+    this.#stopWaiting();
+    const state = this.#state.get();
+    if (state.kind === "read") this.#close(state.value);
+  }
+}

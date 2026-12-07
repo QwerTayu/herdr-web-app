@@ -311,6 +311,22 @@ describe("ビューアー", () => {
     expect([shown(), active(), target(), attaches()]).toEqual([["t1"], null, "photo", ["t1 chosen", "t1"]]);
   });
 
+  test("ブラウザで描ける画像のビューアーだけが中身を持ち、タブを替えると捨てる", async () => {
+    await rewrite({
+      spaces: [
+        { id: "web", tabs: [{ id: "dev", root: { type: "row", children: [block("t1"), image("photo", "/a.png"), { id: "g", type: "block", content: { mod: "git-graph" } }] } }, tab("logs", "t3")] },
+      ],
+    });
+    openTab("dev");
+    const view = opened();
+    const models = view?.kind === "view" ? [...view.viewers.keys()] : [];
+    expect(models).toEqual([viewerKey("photo")]);
+    const [model] = workspace.viewers.shown.values();
+    const dispose = vi.spyOn(model ?? { dispose() {} }, "dispose");
+    openTab("logs");
+    expect([workspace.viewers.shown.size, dispose.mock.calls.length]).toEqual([0, 1]);
+  });
+
   test("開き直すと、前に打つ先だったビューアーに戻る", async () => {
     await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
     workspace.follow({ machine: "box", tab: "dev", address: null, viewer: "photo" }, true);

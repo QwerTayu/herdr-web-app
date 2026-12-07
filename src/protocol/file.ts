@@ -79,7 +79,7 @@ export type ReadOptions = {
 };
 
 /** やめたら null。読めなければ FileError。 */
-export async function readFile(call: Call, { file, signal, onProgress }: ReadOptions): Promise<Uint8Array | null> {
+export async function readFile(call: Call, { file, signal, onProgress }: ReadOptions): Promise<Uint8Array<ArrayBuffer> | null> {
   if (signal.aborted) return null;
   const total = await sizeOf(call, file);
   if (total > MAX_READ_BYTES) throw new FileError("tooBig", `${total} バイト`);

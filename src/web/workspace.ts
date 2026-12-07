@@ -8,12 +8,22 @@ import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
 import { type View, viewOf, type Zoomed } from "./view.ts";
+import { type ViewerModel, type ViewerTarget, Viewers } from "./viewers.ts";
 
 export type Opened =
   /** 選んだ端末がどこにあるかを、まだ読めていない。 */
   | { readonly kind: "waiting"; readonly machine: Machine }
-  /** `view` に見えている端末は、どれも `panes` にある。`active` が、打つ先。 */
-  | { readonly kind: "view"; readonly view: View; readonly panes: ReadonlyMap<string, Pane>; readonly active: Pane | null };
+  /**
+   * `view` に見えている端末は、どれも `panes` にある。`active` が、打つ先。
+   * `viewers` は、タブのビューアーのうち、ブラウザで描ける種類のもの。
+   */
+  | {
+      readonly kind: "view";
+      readonly view: View;
+      readonly panes: ReadonlyMap<string, Pane>;
+      readonly active: Pane | null;
+      readonly viewers: ReadonlyMap<string, ViewerModel>;
+    };
 
 export type WorkspaceState = {
   readonly sources: readonly Source[];
@@ -27,6 +37,7 @@ const keyOf = (machine: string, id: string) => JSON.stringify([machine, id]);
 export class Workspace {
   readonly machines: readonly Machine[];
   readonly panes: Panes;
+  readonly viewers = new Viewers();
   /** 分けて並べる広さがある。 */
   readonly wide: Readable<boolean>;
   readonly #state: Store<WorkspaceState>;
@@ -136,6 +147,7 @@ export class Workspace {
   dispose(): void {
     for (const stop of this.#stops) stop();
     this.panes.dispose();
+    this.viewers.dispose();
     for (const machine of this.machines) machine.dispose();
   }
 
@@ -176,6 +188,7 @@ export class Workspace {
     const machine = this.machines.find(({ name }) => name === selection?.machine);
     if (!selection || !machine) {
       this.panes.show(new Map(), null);
+      this.viewers.show(new Map());
       return null;
     }
     const used = [...this.panes.shown.values()].filter(({ wasChosen }) => wasChosen).map(({ key }) => key);
@@ -183,6 +196,7 @@ export class Workspace {
     const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked });
     if (!view) {
       this.panes.show(new Map(), null);
+      this.viewers.show(new Map());
       return { kind: "waiting", machine };
     }
     const isOver = view.active !== null && view.active.terminal?.state !== "live";
@@ -211,7 +225,13 @@ export class Workspace {
       wanted.set(key, { machine: this.machines.find(({ name }) => name === route.machine) ?? machine, address: route.address });
     }
     this.panes.show(wanted, active?.key ?? null);
-    return { kind: "view", view, panes: this.panes.shown, active: this.panes.active };
+    // 狭い画面で端末を見ている間も、タブのビューアーは、読んだものを持っておく。
+    const viewers = new Map<string, ViewerTarget>();
+    for (const { key, machine: name, viewer } of view.viewers) {
+      viewers.set(key, { machine: this.machines.find((each) => each.name === name) ?? machine, viewer });
+    }
+    this.viewers.show(viewers);
+    return { kind: "view", view, panes: this.panes.shown, active: this.panes.active, viewers: this.viewers.shown };
   }
 
   #remember({ place, active }: View): void {
