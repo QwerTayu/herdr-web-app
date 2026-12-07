@@ -511,6 +511,36 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await until(async () => (await page.$(".dialog")) === null);
     });
 
+    test("Mac のアプリの窓: メニューや小窓を開いている間は Cmd+T が効かず、長押しの 2 回目も漏らさない", async () => {
+      await openWeb(DEVICES.desktop, { appWindow: true });
+      await openMenu(".tabs .new");
+      await page.keyboard.down("Meta");
+      await page.keyboard.press("t");
+      await page.keyboard.up("Meta");
+      expect(await page.$(".menu")).not.toBeNull();
+      expect(box.runs.calls).toEqual([]);
+
+      await press("New worktree…");
+      await page.waitForSelector(".dialog .field");
+      await page.keyboard.type("feat-x");
+      // 画面が preventDefault したかを、あとから登録した capture の listener で見る。
+      await page.evaluate(() => {
+        const seen: string[] = [];
+        Object.assign(window, { seenKeys: seen });
+        addEventListener("keydown", (event) => event.code === "KeyT" && seen.push(`repeat=${event.repeat}:prevented=${event.defaultPrevented}`), { capture: true });
+      });
+      await page.keyboard.down("Meta");
+      await page.keyboard.down("t");
+      // 長押しの 2 回目（autoRepeat）。
+      await page.keyboard.down("t");
+      await page.keyboard.up("t");
+      await page.keyboard.up("Meta");
+      expect(await page.evaluate("window.seenKeys")).toEqual(["repeat=false:prevented=true", "repeat=true:prevented=true"]);
+      expect(await page.$(".dialog")).not.toBeNull();
+      expect(await page.$eval(".dialog .field", (field) => (field as HTMLInputElement).value)).toBe("feat-x");
+      expect(box.runs.calls).toEqual([]);
+    });
+
     test("New worktree（横向きの iPhone でキーボードが出たとき）: 見える高さに収め、中をスクロールしてボタンに届く", async () => {
       const long = `fatal: ${"very long git error ".repeat(40)}`;
       box.exec.answer = (call) => {

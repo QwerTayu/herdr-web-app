@@ -78,7 +78,7 @@ export function useNewMenu(workspace: Workspace): NewMenuControl {
     worktree: (target, action) => setOverlay({ kind: "worktree", action, target }),
   };
 
-  useAppKeys(workspace, actions, (target) => open({ kind: "menu", target, anchor: new DOMRect(16, 16, 0, 0) }));
+  useAppKeys(workspace, actions, (target) => open({ kind: "menu", target, anchor: new DOMRect(16, 16, 0, 0) }), overlay !== null);
 
   return {
     isOpen: overlay?.kind === "menu",
@@ -103,21 +103,26 @@ type Actions = {
   readonly worktree: (target: Target, action: "new" | "open") => void;
 };
 
-/** Mac の、アプリとして入れた Chrome の窓でだけ、Cmd+T で Terminal、Cmd+N で New space。 */
-function useAppKeys(workspace: Workspace, actions: Actions, openMenu: (target: Target | null) => void): void {
-  const latest = useRef({ actions, openMenu });
-  latest.current = { actions, openMenu };
+/**
+ * Mac の、アプリとして入れた Chrome の窓でだけ、Cmd+T で Terminal、Cmd+N で New space。
+ * `overlay` が開いている間は受けるだけで何もしない。小窓に入れかけた名前を捨てて作り始めない。
+ */
+function useAppKeys(workspace: Workspace, actions: Actions, openMenu: (target: Target | null) => void, overlay: boolean): void {
+  const latest = useRef({ actions, openMenu, overlay });
+  latest.current = { actions, openMenu, overlay };
   useEffect(() => {
     if (!appKeys()) return;
     const listener = (event: KeyboardEvent) => {
-      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) return;
+      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (event.code !== "KeyT" && event.code !== "KeyN") return;
+      // 先に止める。長押しの 2 回目以降（repeat）も、ブラウザや端末に漏らさない。
       event.preventDefault();
       event.stopPropagation();
+      const { actions, openMenu, overlay } = latest.current;
+      if (event.repeat || overlay) return;
       const { opened } = workspace.state.get();
       const place = opened?.kind === "view" ? opened.view.place : null;
       const target = place && { machine: place.machine, space: place.space };
-      const { actions, openMenu } = latest.current;
       if (event.code === "KeyT") {
         if (target) actions.terminal(target);
       } else if (target) {
