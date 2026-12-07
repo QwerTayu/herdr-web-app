@@ -18,6 +18,7 @@ import type { ViewedViewer } from "../view.ts";
 import type { ViewerModel } from "../viewers.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { placeStyle } from "./PaneView.tsx";
+import { PdfBody, PdfHead, pressPdfKey } from "./PdfView.tsx";
 
 // Herdr アプリの mod の場所。端末と同じ枠に、mod の絵、ファイルの名前、そのビューアーのボタンを並べる。
 
@@ -54,13 +55,19 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
       aria-label={viewerName(viewed.viewer)}
       tabIndex={-1}
       onPointerDown={choose}
-      onKeyDown={(event) => model && pressKey(model, event)}
+      onKeyDown={(event) => model && (model.kind === "pdf" ? pressPdfKey(model, event) : pressKey(model, event))}
     >
       <div class="pane">
         {head && (
           <header class="head">
             <ViewerIcon viewer={viewed.viewer} />
-            {model ? <ImageHead model={model} /> : <span class="name">{viewerName(viewed.viewer)}</span>}
+            {model?.kind === "pdf" ? (
+              <PdfHead model={model} />
+            ) : model ? (
+              <ImageHead model={model} />
+            ) : (
+              <span class="name">{viewerName(viewed.viewer)}</span>
+            )}
             {head.toggleZoom && (
               <button
                 type="button"
@@ -76,7 +83,15 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
             )}
           </header>
         )}
-        <div class="body">{model ? <ImageBody model={model} machine={viewed.machine} /> : <Unshown viewer={viewed.viewer} />}</div>
+        <div class="body">
+          {model?.kind === "pdf" ? (
+            <PdfBody model={model} machine={viewed.machine} />
+          ) : model ? (
+            <ImageBody model={model} machine={viewed.machine} />
+          ) : (
+            <Unshown viewer={viewed.viewer} />
+          )}
+        </div>
       </div>
     </section>
   );
@@ -254,7 +269,7 @@ type LoadingProps = {
 };
 
 /** 読んでいる間と、読めなかったとき。 */
-function Loading({ load, path, machine, retry, stop }: LoadingProps) {
+export function Loading({ load, path, machine, retry, stop }: LoadingProps) {
   if (load.kind === "failed") return <Problem text={`読めませんでした。${PROBLEMS[load.problem]}`} path={path} machine={machine} retry={retry} />;
   if (load.kind === "stopped") return <Problem text="読むのをやめました。" path={path} machine={machine} retry={retry} />;
   const { received, total } = load;
@@ -273,7 +288,7 @@ function Loading({ load, path, machine, retry, stop }: LoadingProps) {
 
 type ProblemProps = { readonly text: string; readonly path: AbsolutePath; readonly machine: string; readonly retry?: () => void };
 
-function Problem({ text, path, machine, retry }: ProblemProps) {
+export function Problem({ text, path, machine, retry }: ProblemProps) {
   return (
     <div class="state">
       <div class="box">
@@ -367,7 +382,7 @@ function naturalOf(image: HTMLImageElement): Size {
  * 2 本の指で拡大と縮小、Ctrl か Cmd を押しながらホイールでも拡大と縮小。1 本の指とホイールは、ふつうにスクロールする。
  * ページごと拡大されないように、止める。
  */
-function usePinch(scroller: { current: HTMLDivElement | null }, scale: number | null, zoomAround: (at: Point, next: number) => void): void {
+export function usePinch(scroller: { current: HTMLDivElement | null }, scale: number | null, zoomAround: (at: Point, next: number) => void): void {
   const latest = useRef({ scale, zoomAround });
   latest.current = { scale, zoomAround };
   useEffect(() => {
@@ -424,12 +439,12 @@ function usePinch(scroller: { current: HTMLDivElement | null }, scale: number | 
 }
 
 /** ホームは ~ にする。 */
-function shortFolder(path: AbsolutePath): string {
+export function shortFolder(path: AbsolutePath): string {
   return parentFolder(path).replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~");
 }
 
 /** アプリの image-view と同じ書き方。 */
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;

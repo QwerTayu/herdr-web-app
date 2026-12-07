@@ -2,11 +2,12 @@ import type { Viewer } from "../protocol/index.ts";
 import { filesOn } from "./file-load.ts";
 import { ImageViewer } from "./image-viewer.ts";
 import type { Machine } from "./machine.ts";
+import { PdfViewer } from "./pdf-viewer.ts";
 
 // 開いているタブのビューアー。ブラウザで描ける種類だけ、中身を持つ。ほかの種類は、名前だけの場所になる。
 
 /** 種類ごとのビューアー。`kind` で分ける。 */
-export type ViewerModel = ImageViewer;
+export type ViewerModel = ImageViewer | PdfViewer;
 
 /** どのマシンの並びにある、どのビューアーか。 */
 export type ViewerTarget = { readonly machine: Machine; readonly viewer: Viewer };
@@ -38,5 +39,6 @@ export class Viewers {
 
 function open({ machine, viewer }: ViewerTarget): ViewerModel | null {
   if (viewer.kind === "image" && viewer.file) return new ImageViewer(filesOn(machine), viewer.file);
+  if (viewer.kind === "pdf" && viewer.file) return new PdfViewer(filesOn(machine), viewer.file);
   return null;
 }

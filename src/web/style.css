@@ -740,8 +740,9 @@ small {
   }
 }
 
-/* 画像。はみ出したら縦横にスクロールする。2 本の指の拡大は、ページではなく画像に効かせる。 */
-.picture {
+/* 画像と PDF。はみ出したら縦横にスクロールする。2 本の指の拡大は、ページではなく画像と PDF に効かせる。 */
+.picture,
+.pdf {
   position: absolute;
   inset: 0;
   overflow: auto;
@@ -1143,6 +1144,90 @@ small {
 
 .viewer-keys .num:only-child {
   flex: 1;
+}
+
+/* PDF のページ。描けるまでは、白い紙に番号を出す。描き直す間は、前に描いたものを引き伸ばして出す。 */
+.sheet {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.pdf .page {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+  color: #888888;
+  font-size: 12px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.pdf .drawn,
+.pdf .drawn canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 書き換わったファイルを読み直せなかった。前のページを出したまま、上に知らせる。 */
+.pdf-notice {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--raise);
+  color: var(--error);
+  font-size: 12px;
+}
+
+.pdf-notice span {
+  flex: 1;
+  min-width: 0;
+}
+
+/*
+ * PDF の見出しのボタン。狭くなったら、拡大と縮小（キーとホイールでもできる）、「連続」「1 ページ」の順に消す。
+ * 打つ先にすると、指で使う画面では、下の帯にも出る。
+ */
+.head .modes {
+  display: contents;
+}
+
+@container viewer (max-width: 500px) {
+  .viewer .head .pdf-tools .zooms {
+    display: none;
+  }
+}
+
+@container viewer (max-width: 400px) {
+  .viewer .head .modes {
+    display: none;
+  }
+}
+
+@media (any-pointer: coarse) {
+  @container viewer (max-width: 720px) {
+    .viewer .head .pdf-tools .zooms {
+      display: none;
+    }
+  }
+
+  @container viewer (max-width: 560px) {
+    .viewer .head .modes {
+      display: none;
+    }
+  }
 }
 
 .fixed button {
