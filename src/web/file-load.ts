@@ -1,5 +1,6 @@
 import {
   type AbsolutePath,
+  type Call,
   DisconnectedError,
   FileError,
   type FileProblem,
@@ -28,13 +29,18 @@ export interface Files {
   whenOnline(then: () => void): () => void;
 }
 
-/** `machine` のファイル。`on` は、その core が足した別のマシンの名前。 */
-export function filesOn(machine: Machine, on: string | null = null): Files {
-  const call = (method: string, params: object) => {
+/** `machine` の core に頼む。つながっていなければ DisconnectedError。 */
+export function callOn(machine: Machine): Call {
+  return (method, params) => {
     const state = machine.state.get();
     if (state.kind !== "online") return Promise.reject(new DisconnectedError("マシンにつながっていない"));
     return state.connection.call(method, params);
   };
+}
+
+/** `machine` のファイル。`on` は、その core が足した別のマシンの名前。 */
+export function filesOn(machine: Machine, on: string | null = null): Files {
+  const call = callOn(machine);
   return {
     read: (path, signal, onProgress) => readFile(call, { file: { path, on }, signal, onProgress }),
     list: (folder) => listFolder(call, { path: folder, on }),
