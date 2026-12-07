@@ -151,8 +151,76 @@ export class FakeLayout {
   }
 }
 
+/** `machine.exec` への答え方。`hold` なら、`release` まで答えない。 */
+export type ExecAnswer =
+  | { readonly code: number | null; readonly stdout?: string; readonly stderr?: string; readonly timedOut?: boolean }
+  | { readonly refuse: string }
+  | "hold";
+
+export type ExecCall = {
+  /** 頼まれた接続の、Hub でのマシンの名前。 */
+  readonly machine: string;
+  readonly argv: readonly string[];
+  readonly cwd?: string | undefined;
+  readonly timeout?: number | undefined;
+};
+
+const encodeBase64 = (text: string) => btoa(String.fromCharCode(...encode(text)));
+
+/** core が動かすプログラム。答え方は、テストが `answer` で決める。決めなければ、どれも始められない。 */
+export class FakeExec {
+  readonly calls: ExecCall[] = [];
+  answer: (call: ExecCall) => ExecAnswer = () => ({ refuse: "spawn_failed" });
+  #held: (() => void)[] = [];
+
+  /** 待たせていたものに、今の `answer` で答える。 */
+  release(): void {
+    const held = this.#held;
+    this.#held = [];
+    for (const answer of held) answer();
+  }
+
+  receive(machine: string, params: Omit<ExecCall, "machine">, reply: Reply): void {
+    const call = { machine, argv: params.argv, cwd: params.cwd, timeout: params.timeout };
+    this.calls.push(call);
+    const respond = (answer: ExecAnswer) => {
+      if (answer === "hold") return void this.#held.push(() => respond(this.answer(call)));
+      if ("refuse" in answer) return reply({ error: { code: -32000, message: answer.refuse, data: { kind: answer.refuse, hint: "" } } });
+      const { code, stdout = "", stderr = "", timedOut = false } = answer;
+      reply({ result: { code, stdout: encodeBase64(stdout), stderr: encodeBase64(stderr), timed_out: timedOut, truncated: false, ms: 1 } });
+    };
+    respond(this.answer(call));
+  }
+}
+
+export type RunCall = {
+  /** 頼まれた接続の、Hub でのマシンの名前。 */
+  readonly machine: string;
+  readonly argv: readonly string[];
+  readonly cwd?: string;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly keep: boolean;
+  readonly size?: { readonly cols: number; readonly rows: number };
+  readonly display?: unknown;
+};
+
+/** core が始めた端末。`created` のイベントも送る。 */
+export class FakeRuns {
+  readonly calls: RunCall[] = [];
+  /** 断るわけ。 */
+  refuse: string | null = null;
+  #next = 100;
+
+  start(params: RunCall): Terminal | null {
+    this.calls.push(params);
+    if (this.refuse) return null;
+    const { cols = 200, rows = 120 } = params.size ?? {};
+    return terminal(`t${this.#next++}`, { argv: [...params.argv], cwd: params.cwd ?? "/", labels: params.labels, cols, rows });
+  }
+}
+
 /** つながった先の core の様子。 */
-type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello" | "files"> & Partial<Pick<FakeHub, "layout">>;
+type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello" | "files"> & Partial<Pick<FakeHub, "layout" | "exec" | "runs">>;
 
 export class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -265,6 +333,15 @@ export class FakeSocket extends EventTarget {
     if (request.method === "doc.get") this.#layout.receive(request.params.name, reply);
     if (request.method === "machine.list") reply({ result: { machines: this.#layout.machines } });
     if (request.method.startsWith("terminal.put")) this.#hub.files.receive(request.method, request.params, reply);
+    if (request.method === "machine.exec") (this.#hub.exec ?? new FakeExec()).receive(this.machine, request.params as Omit<ExecCall, "machine">, reply);
+    if (request.method === "terminal.run") {
+      const runs = this.#hub.runs ?? new FakeRuns();
+      const started = runs.start({ ...(request.params as Omit<RunCall, "machine">), machine: this.machine });
+      if (!started) return reply({ error: { code: -32000, message: runs.refuse, data: { kind: runs.refuse, hint: "" } } });
+      this.#hub.terminals = [...this.#hub.terminals, started];
+      reply({ result: started });
+      this.event("created", started.address, started);
+    }
     if (request.method === "events.subscribe") {
       reply({ result: { channel: 1, seq: this.#seq, terminals: this.#hub.terminals } });
     }
@@ -301,6 +378,8 @@ export class FakeHub {
   refuseHello: string | null = null;
   readonly files = new FakeFiles();
   readonly layout = new FakeLayout();
+  readonly exec = new FakeExec();
+  readonly runs = new FakeRuns();
   /** `GET /api/machines` の答え。 */
   machines: () => Promise<Partial<Response>> = async () => ({ ok: true, status: 200, json: async () => ({ machines: [] }) });
   /** POST の答え。 */
