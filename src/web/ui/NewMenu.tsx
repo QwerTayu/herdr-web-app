@@ -43,6 +43,9 @@ export type NewMenuControl = {
   readonly overlay: ComponentChildren;
 };
 
+/** 指で押す画面（iPhone・iPad）。ソフトキーボードに Esc がないので、押して閉じる・作るボタンを出す。 */
+const touch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
+
 /** Cmd+T と Cmd+N を受ける窓か。開いている間は変わらないので、初めに 1 度だけ調べる。 */
 let appKeysCache: boolean | null = null;
 const appKeys = (): boolean => (appKeysCache ??= takesAppKeys(thisWindow()));
@@ -462,7 +465,7 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
             {error}
           </p>
         )}
-        {sheet ? (
+        {sheet || touch() ? (
           <div class="actions">
             <button type="button" onClick={close}>
               やめる

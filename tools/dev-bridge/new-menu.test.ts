@@ -580,6 +580,34 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await shot("iphone-landscape-keyboard-scrolled");
     });
 
+    test("New worktree（iPad）: iPhone と同じく、やめる・作るのボタンを出し、入力欄を 16px にする", async () => {
+      await openWeb(DEVICES.ipad);
+      await openMenu(".tabs .new");
+      await press("New worktree…");
+      await page.waitForSelector(".dialog .field");
+      // ソフトキーボードに Esc がないので、押して閉じる・作るができること。13px だと Safari が拡大する。
+      expect(await drawnInside(".dialog .actions button", ".dialog")).toEqual(["やめる: 見える", "作る: 見える"]);
+      expect(await page.$eval(".dialog .field", (field) => getComputedStyle(field).fontSize)).toBe("16px");
+      await shot("ipad-new-worktree");
+    });
+
+    test("Open worktree（iPad でキーボードが出たとき）: 小窓を見える高さに収める", async () => {
+      await openWeb(DEVICES.ipad);
+      await openMenu(".tabs .new");
+      await press("Open worktree…");
+      await page.waitForSelector(".checkouts button");
+      // 縦の iPad でソフトキーボードを出すと、400 ピクセルほど低くなる。
+      await page.evaluate("showKeyboard(780, 0)");
+      const fits = await page.evaluate(() => {
+        const view = window.visualViewport;
+        const dialog = document.querySelector(".dialog")?.getBoundingClientRect();
+        if (!view || !dialog) throw new Error("小窓か visualViewport がない");
+        return { 上が入る: dialog.top >= view.offsetTop - 1, 下が入る: dialog.bottom <= view.offsetTop + view.height + 1 };
+      });
+      expect(fits).toEqual({ 上が入る: true, 下が入る: true });
+      await shot("ipad-open-worktree-keyboard");
+    });
+
     test("Open worktree: 元のチェックアウトを先に並べ、開いている space はそこを開き、なければ space を作る", async () => {
       await openWeb(DEVICES.desktop);
       await openMenu(".tabs .new");

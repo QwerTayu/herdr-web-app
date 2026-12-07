@@ -1510,12 +1510,14 @@ small {
   position: fixed;
   z-index: 41;
   left: 50%;
-  top: 50%;
+  /* 見えている範囲（viewport.ts）の真ん中。ソフトキーボードが出ても、下がその裏に潜らない。 */
+  top: calc(var(--view-top, 0px) + var(--view-height, 100dvh) / 2);
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: min(460px, calc(100% - 32px));
-  height: min(280px, calc(100% - 32px));
+  height: min(280px, calc(var(--view-height, 100dvh) - 32px));
+  max-height: calc(var(--view-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px);
   padding: 16px;
   /* 長い git のエラーやソフトキーボードで中身があふれても、ボタンに届くように。 */
   overflow-y: auto;
@@ -1531,7 +1533,7 @@ small {
 
 .dialog[data-action="open"] {
   width: min(560px, calc(100% - 32px));
-  height: min(480px, calc(100% - 32px));
+  height: min(480px, calc(var(--view-height, 100dvh) - 32px));
 }
 
 .dialog header {
@@ -1659,6 +1661,14 @@ small {
   height: 44px;
   font-size: 16px;
   border-radius: 10px;
+}
+/* 指で押す画面では、入力欄を 16px 以上に。小さいと Safari が拡大する。 */
+@media (any-pointer: coarse) {
+  .dialog .field {
+    height: 44px;
+    font-size: 16px;
+    border-radius: 10px;
+  }
 }
 
 .dialog .actions {
