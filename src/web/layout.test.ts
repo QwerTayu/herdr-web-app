@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { readLayout, type Space, type Tab } from "../protocol/index.ts";
-import { agentStatus, type Length, panesOf, placePanes, spaceName, tabName, tabStatus, terminalsOf } from "./layout.ts";
+import { agentStatus, type Length, panesOf, placePanes, spaceFolder, spaceName, tabName, tabStatus, terminalsOf } from "./layout.ts";
 import { terminal } from "./test/fake-hub.ts";
 
 const shell = (address: string, rest: object = {}) => ({ id: address, type: "block", content: { terminal: address }, ...rest });
@@ -206,5 +206,15 @@ describe("名前", () => {
   ])("space: %s", (_, fields, terminals, expected) => {
     const space = spaceOf({ ...fields, tabs: [{ root: mod("files") }, { root: shell("gone") }, { root: shell("t1") }] });
     expect(spaceName(space, terminals)).toBe(expected);
+  });
+
+  test.each([
+    ["最初の端末が今いるフォルダ", { folder: "/srv/app" }, [terminal("t1", { cwd: "/home/me/app", foreground: { name: "vim", argv: ["vim"], cwd: "/home/me/app/src" } })], "t1", { path: "/home/me/app/src", on: null }],
+    ["端末がなければ、space のフォルダ", { folder: "/srv/app" }, [], "t1", { path: "/srv/app", on: null }],
+    ["core の先のマシンの端末なら、そのマシン", { folder: "/srv/app" }, [terminal("box/t1", { cwd: "/home/me/app" })], "box/t1", { path: "/home/me/app", on: "box" }],
+    ["絶対パスでなければ、決まらない", { folder: "" }, [], "t1", null],
+  ])("git-graph が読むフォルダ: %s", (_, fields, terminals, address, expected) => {
+    const space = spaceOf({ ...fields, tabs: [{ root: mod("git-graph") }, { root: shell(address) }] });
+    expect(spaceFolder(space, terminals)).toEqual(expected);
   });
 });

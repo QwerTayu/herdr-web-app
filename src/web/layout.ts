@@ -1,4 +1,14 @@
-import { fileName, type LayoutNode, type LayoutPane, type Space, type Tab, type Terminal, type Viewer } from "../protocol/index.ts";
+import {
+  type FilePlace,
+  fileName,
+  type LayoutNode,
+  type LayoutPane,
+  readAbsolutePath,
+  type Space,
+  type Tab,
+  type Terminal,
+  type Viewer,
+} from "../protocol/index.ts";
 import { shortNameOf } from "./terminals.ts";
 
 // 並びの 1 つのタブや space について、画面が知りたいこと。`terminals` は、その並びと同じマシンの一覧を渡す。
@@ -148,9 +158,24 @@ export function firstViewerOf(tab: Tab): Viewer | null {
 /** 人が付けた名前。なければ、最初の端末が今いるフォルダの名前。端末もなければ、space のフォルダの名前。 */
 export function spaceName(space: Space, terminals: readonly Terminal[]): string {
   if (space.name) return space.name;
-  const first = space.tabs.flatMap((tab) => terminalsIn(tab, terminals))[0];
-  const folder = first ? first.foreground?.cwd || first.cwd : space.folder;
+  const { folder } = currentFolder(space, terminals);
   return folder.replace(/^\/(Users|home)\/[^/]+\/*$/, "~").match(/[^/]+(?=\/*$)/)?.[0] ?? (folder || "~");
+}
+
+/**
+ * git-graph が履歴を読むフォルダ。space の名前と同じに、最初の端末が今いるフォルダ。端末がなければ、space のフォルダ。
+ * 最初の端末が core の先のマシン（`server/t7`）にあれば、そのマシンで読む。絶対パスでなければ null。
+ */
+export function spaceFolder(space: Space, terminals: readonly Terminal[]): FilePlace | null {
+  const { folder, first } = currentFolder(space, terminals);
+  const path = readAbsolutePath(folder);
+  const slash = first?.address.indexOf("/") ?? -1;
+  return path && { path, on: first && slash >= 0 ? first.address.slice(0, slash) : null };
+}
+
+function currentFolder(space: Space, terminals: readonly Terminal[]): { folder: string; first: Terminal | null } {
+  const first = space.tabs.flatMap((tab) => terminalsIn(tab, terminals))[0] ?? null;
+  return { folder: first ? first.foreground?.cwd || first.cwd : space.folder, first };
 }
 
 function terminalsIn(tab: Tab, terminals: readonly Terminal[]): Terminal[] {
