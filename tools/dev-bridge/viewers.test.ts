@@ -399,6 +399,23 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await page.waitForSelector(".viewer .state progress");
       expect(await textOf(".viewer-keys")).toBe("読み終えると、ここに操作が出ます");
     });
+
+    test.each([
+      ["読めなかった", "gone.png", false],
+      ["このブラウザで描けない", "photo.heic", false],
+      ["読むのをやめた", "shots/a.png", true],
+    ])("%s画像では、帯に、読み終えると操作が出るとは出さない", async (_, name, stops) => {
+      core.layout.write(layoutWith(image("photo", name)));
+      if (stops) answering = 1;
+      await openSpace(DEVICES.iphone);
+      await tap(".terminals .tab:nth-child(2)");
+      if (stops) {
+        await page.waitForSelector(".viewer .state progress");
+        await tap(".viewer .state .btn");
+      }
+      await page.waitForSelector(".viewer .state .err");
+      expect(await textOf(".viewer-keys")).not.toContain("読み終えると");
+    });
   });
 
   test("iPad では、見出しにボタンを並べ、ビューアーを押すと、下の帯もビューアーの操作に替わる", async () => {

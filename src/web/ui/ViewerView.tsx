@@ -196,12 +196,15 @@ function Fits({ model, state: { zoom }, className }: ToolProps) {
 /** 指で使う画面の下の帯に、端末のキーの代わりに出す。決めたことの 7。 */
 export function ImageKeys({ model }: { model: ImageViewer }) {
   const state = useStore(model.state);
-  const isDrawn = state.load.kind === "read" && state.natural !== null && state.natural !== "broken";
+  const { load, natural } = state;
+  const isDrawn = load.kind === "read" && natural !== null && natural !== "broken";
+  // 読めなかった・やめた・描けない形のときは、操作が出ることはないので、何も出さない。
+  const isReading = load.kind === "reading" || (load.kind === "read" && natural === null);
   return (
     <div class="keys viewer-keys" role="toolbar" aria-label="ビューアーの操作" onMouseDown={(event) => event.preventDefault()}>
       <div class="grow">
         <Steps model={model} state={state} className="" />
-        {isDrawn ? (
+        {isDrawn && (
           <>
             <button type="button" aria-label="縮小" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
               −
@@ -211,9 +214,8 @@ export function ImageKeys({ model }: { model: ImageViewer }) {
             </button>
             <Fits model={model} state={state} className="" />
           </>
-        ) : (
-          <span class="num">読み終えると、ここに操作が出ます</span>
         )}
+        {isReading && <span class="num">読み終えると、ここに操作が出ます</span>}
       </div>
     </div>
   );
