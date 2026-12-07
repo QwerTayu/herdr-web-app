@@ -1,6 +1,6 @@
 import { decodeBase64 } from "./base64.ts";
 import { HcError } from "./errors.ts";
-import { orNull, readInteger, readRecord, readString } from "./json.ts";
+import { orNull, readBoolean, readInteger, readRecord, readString } from "./json.ts";
 import { PieceSize } from "./pieces.ts";
 
 // マシンのファイルを、見るためだけに読む。core の `machine.exec` で、決まった形のコマンドだけを動かす。
@@ -130,7 +130,7 @@ export async function readText(call: Call, options: ReadOptions): Promise<string
 export async function listFolder(call: Call, folder: FilePlace): Promise<string[]> {
   const { code, stdout } = await run(call, folder.on, ["sh", "-c", LIST, "sh", folder.path]);
   if (code !== 0) throw new FileError(code === GONE ? "missing" : "failed");
-  // 最後の名前は、NUL のあとの空か、出力が多すぎて途中で切れたもの。
+  // どの名前も NUL で終わるので、最後は空。出力が多すぎて切れたものは、run が断る。
   return new TextDecoder().decode(stdout).split("\0").slice(0, -1);
 }
 
@@ -163,12 +163,15 @@ const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
 
 /** ファイルの大きさと、置き換えや書き換えで変わる見分け。 */
 type Stat = { readonly bytes: number; readonly identity: string };
+/** STAT が出すもの。stat なら大きさ・inode・更新時刻、wc なら大きさだけ。 */
+const STAT_OUTPUT = /^\s*(\d+)(?: \d+ -?\d+)?\s*$/;
 
 async function statOf(call: Call, { path, on }: FilePlace): Promise<Stat> {
   const { code, stdout, stderr } = await run(call, on, ["sh", "-c", STAT, "sh", path]);
-  const identity = new TextDecoder().decode(stdout).trim();
-  const bytes = Number(identity.split(" ")[0]);
-  if (code === 0 && Number.isSafeInteger(bytes) && bytes >= 0) return { bytes, identity };
+  const text = new TextDecoder().decode(stdout);
+  const match = code === 0 ? STAT_OUTPUT.exec(text) : null;
+  const bytes = Number(match?.[1]);
+  if (Number.isSafeInteger(bytes)) return { bytes, identity: text.trim() };
   throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
 }
 
@@ -187,12 +190,17 @@ async function run(call: Call, on: string | null, argv: readonly string[]): Prom
     throw error instanceof HcError ? refusal(error) : error;
   });
   const ran = readRecord(result, "machine.exec");
-  if (ran.timed_out === true) throw new FileError("failed", "時間内に終わらなかった");
-  return {
+  const timedOut = readBoolean(ran.timed_out, "machine.exec.timed_out");
+  const truncated = readBoolean(ran.truncated, "machine.exec.truncated");
+  const done = {
     code: orNull(readInteger)(ran.code, "machine.exec.code"),
     stdout: decodeBase64(readString(ran.stdout, "machine.exec.stdout")),
     stderr: new TextDecoder().decode(decodeBase64(readString(ran.stderr, "machine.exec.stderr"))),
   };
+  if (timedOut) throw new FileError("failed", "時間内に終わらなかった");
+  // 大きさも、かたまりも、フォルダの一覧も、途中で切れたものは使えない。
+  if (truncated) throw new FileError("failed", "出力が多すぎて、途中で切れた");
+  return done;
 }
 
 function refusal({ kind, message }: HcError): FileError {

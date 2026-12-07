@@ -24,3 +24,7 @@ test("base64 から、どの長さでも元のバイト列に戻る。末尾の 
 test.each(["A", "AB!D", "AB D", "ABCDE", "QUJD\n", "あいうえ"])("base64 でない %j は、読めないと伝える", (text) => {
   expect(() => decodeBase64(text)).toThrow(ProtocolError);
 });
+
+test.each(["=", "==", "AA=", "AAA==", "AAAA=", "AAAA==", "AB==", "AAB="])("= の数が長さに合わないか、余りのビットが 0 でない %j は、読めないと伝える", (text) => {
+  expect(() => decodeBase64(text)).toThrow(ProtocolError);
+});

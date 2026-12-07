@@ -18,10 +18,14 @@ export function encodeBase64(bytes: Uint8Array): string {
   return new TextDecoder().decode(digits);
 }
 
-/** 末尾の `=` はあってもなくてもよい。ほかの文字が混ざっていれば ProtocolError。 */
+/**
+ * 末尾の `=` はあってもなくてもよい。あれば、全体の長さは 4 の倍数。
+ * ほかの文字が混ざっているか、最後の文字の使わないビットが 0 でなければ ProtocolError。
+ */
 export function decodeBase64(text: string): Uint8Array {
-  const end = text.endsWith("==") ? text.length - 2 : text.endsWith("=") ? text.length - 1 : text.length;
-  if (end % 4 === 1) throw new ProtocolError("base64 として読めない");
+  const padding = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
+  const end = text.length - padding;
+  if (end % 4 === 1 || (padding > 0 && text.length % 4 !== 0)) throw new ProtocolError("base64 として読めない");
   const bytes = new Uint8Array(Math.floor((end * 3) / 4));
   let bits = 0;
   let held = 0;
@@ -35,5 +39,6 @@ export function decodeBase64(text: string): Uint8Array {
       bytes[at++] = held >> bits;
     }
   }
+  if ((held & ((1 << bits) - 1)) !== 0) throw new ProtocolError("base64 として読めない");
   return bytes;
 }

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { DisconnectedError, HcError } from "./errors.ts";
+import { DisconnectedError, HcError, ProtocolError } from "./errors.ts";
 import { type AbsolutePath, FileError, fileName, inFolder, listFolder, parentFolder, readAbsolutePath, readFile, readText } from "./file.ts";
 
 type Params = { readonly argv: readonly string[]; readonly on?: string; readonly timeout?: number };
@@ -228,6 +228,28 @@ describe("ファイルを読む", () => {
     expect(await readFile(cut.call, options("a.bin")).catch((error: unknown) => error)).toBeInstanceOf(DisconnectedError);
     const slow = coreWith((params) => ({ ...(runHere(params) as object), timed_out: true }));
     expect(await readFile(slow.call, options("a.bin")).catch(problemOf)).toBe("failed");
+  });
+
+  test.each(["", "\n", "0x10", "1e3", "+5", "12 34", "5 6 7 8", "99999999999999999999"])(
+    "大きさを見た出力が %j なら、中身を読まずに、failed",
+    async (stdout) => {
+      const core = coreWith(() => ({ ...runHere({ argv: ["true"] }), stdout: Buffer.from(stdout).toString("base64") }));
+      expect(await readFile(core.call, options("a.bin")).catch(problemOf)).toBe("failed");
+      expect(core.calls).toHaveLength(1);
+    },
+  );
+
+  test.each([{ timed_out: 1 }, { truncated: "no" }, { truncated: null }])("core の答えの %j は、仕様に合わないと伝える", async (broken) => {
+    writeFileSync(join(root, "answer.bin"), pattern(100));
+    const core = coreWith((params) => ({ ...runHere(params), ...broken }));
+    expect(await readFile(core.call, options("answer.bin")).catch((error: unknown) => error)).toBeInstanceOf(ProtocolError);
+  });
+
+  test("出力が多すぎて切れていたら、大きさもフォルダの一覧も、読めなかったことにする", async () => {
+    writeFileSync(join(root, "cut.bin"), pattern(100));
+    const cut = coreWith((params) => ({ ...runHere(params), truncated: true }));
+    expect(await readFile(cut.call, options("cut.bin")).catch(problemOf)).toBe("failed");
+    expect(await listFolder(cut.call, here("")).catch(problemOf)).toBe("failed");
   });
 
   test("UTF-8 のテキストとして読む。読めないバイトがあれば、notText", async () => {
