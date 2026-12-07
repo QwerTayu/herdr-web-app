@@ -3,7 +3,7 @@
 // 手元の herdr-core にも、ほかのマシンにもつながない。
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type ResponseForRequest, type Viewport } from "puppeteer-core";
@@ -20,6 +20,7 @@ const DEVICES = {
   desktop: { width: 1280, height: 800 },
 } satisfies Readonly<Record<string, Viewport>>;
 const TOUCH_ICON = join(import.meta.dirname, "../../src/web/apple-touch-icon.png");
+const WEB = join(import.meta.dirname, "../../dist/web");
 const [shots] = process.argv.slice(2);
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -36,7 +37,7 @@ stops.push(() => sshd.stop());
 const box = await Line.to(sshd.port);
 stops.push(() => box.stop());
 const hub = await startHub({
-  web: join(import.meta.dirname, "../../dist/web"),
+  web: WEB,
   vars: {
     ACCESS_TEAM_DOMAIN: access.teamDomain,
     ACCESS_AUD: access.audience,
@@ -505,6 +506,22 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     assert.equal(headers["strict-transport-security"], "max-age=31536000");
     await page.evaluate(`fetch("${EVIL}/").catch(() => {})`);
     await until("止めたことがわかる", () => problems.splice(0), (found) => found.some((what) => what.startsWith("CSP: connect-src")));
+  });
+
+  await step("pdf.js の worker と、WebAssembly の代わりの JavaScript は JavaScript として、CMap はバイト列として届く", async () => {
+    const worker = readdirSync(join(WEB, "assets")).find((name) => /^pdf\.worker.*\.mjs$/.test(name));
+    const [data] = readdirSync(join(WEB, "pdfjs"));
+    const paths = [`/assets/${worker}`, `/pdfjs/${data}/wasm/jbig2_nowasm_fallback.js`, `/pdfjs/${data}/cmaps/UniJIS-UCS2-H.bcmap`];
+    const answers = (await page.evaluate(
+      `Promise.all(${JSON.stringify(paths)}.map(async (path) => { const answer = await fetch(path); return answer.status + " " + answer.headers.get("content-type"); }))`,
+    )) as string[];
+    assert.deepEqual(
+      answers.map((answer) => /^200 .*javascript/.test(answer)),
+      [true, true, false],
+      answers.join(", "),
+    );
+    assert.match(answers[2] ?? "", /^200 /);
+    return answers.join(", ");
   });
   await context.close();
 }
