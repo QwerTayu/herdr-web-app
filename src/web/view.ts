@@ -1,5 +1,5 @@
-import type { Tab, Terminal, Viewer } from "../protocol/index.ts";
-import { type AgentStatus, panesOf, type PlacedPane, placePanes, type Rect, terminalsOf, visibleTerminalsOf } from "./layout.ts";
+import type { FilePlace, Tab, Terminal, Viewer } from "../protocol/index.ts";
+import { type AgentStatus, panesOf, type PlacedPane, placePanes, type Rect, spaceFolder, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Selection } from "./navigation.ts";
 import { findTerminal, type Place, type Source, type TabPlace, terminalKey, type TerminalPlace } from "./overview.ts";
 
@@ -26,6 +26,8 @@ export type ViewedViewer = {
   /** 並びを預かっているマシン。ファイルは、このマシンから読む。 */
   readonly machine: string;
   readonly viewer: Viewer;
+  /** git-graph が履歴を読むフォルダ（`spaceFolder`）。ほかの種類と、決まらないときは null。 */
+  readonly folder: FilePlace | null;
 };
 
 export type Slot = {
@@ -90,7 +92,7 @@ export function viewOf(sources: readonly Source[], selection: Selection, { wide,
 
   const { address, ...place } = at;
   const terminals = terminalsOf(at.tab).map(describe);
-  const viewers = viewersOf(machine, at.tab);
+  const viewers = viewersOf(machine, at.tab, spaceFolder(at.space, sources.find(({ name }) => name === machine)?.terminals ?? []));
   const chosen = terminals.find((terminal) => terminal.address === address) ?? null;
   const viewer = viewers.find(({ id }) => id === selection.viewer) ?? null;
   const placed = placePanes(at.tab);
@@ -136,10 +138,14 @@ export function choicesOf({ place, terminals, viewers }: View): readonly Choice[
   });
 }
 
-function viewersOf(machine: string, tab: Tab): ViewedViewer[] {
-  return panesOf(tab).flatMap(({ id, content }) =>
-    content.kind === "mod" ? [{ key: JSON.stringify([machine, id, content.viewer]), id, machine, viewer: content.viewer }] : [],
-  );
+/** git-graph は、読むフォルダが変われば、別のものとして開き直す。 */
+function viewersOf(machine: string, tab: Tab, spaceAt: FilePlace | null): ViewedViewer[] {
+  return panesOf(tab).flatMap(({ id, content }) => {
+    if (content.kind !== "mod") return [];
+    const { viewer } = content;
+    const folder = viewer.kind === "git-graph" ? spaceAt : null;
+    return [{ key: JSON.stringify([machine, id, viewer, folder]), id, machine, viewer, folder }];
+  });
 }
 
 /** 選んだ端末がタブを移っていたら、付いていく。もうどのタブにもなければ、選んだタブに残る。 */

@@ -329,7 +329,8 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       expect(await textOf(".viewer .state")).toBe("コマンドパレットで開いたので、どのファイルかが並びに残っていません。");
       expect(await active()).toEqual(["Markdown"]);
       await page.locator(".top .tab:nth-child(2)").click();
-      await page.waitForFunction(`document.querySelector(".viewer .state")?.textContent.includes("まだ表示できません")`);
+      // git-graph は中身を持つ（git-graph.test.ts）。この偽の core は git を動かさないので、読めなかったと出す。
+      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "git で読めませんでした。"`);
       await shoot("pc-git-graph");
     });
   });

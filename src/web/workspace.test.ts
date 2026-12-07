@@ -311,20 +311,37 @@ describe("ビューアー", () => {
     expect([shown(), active(), target(), attaches()]).toEqual([["t1"], null, "photo", ["t1 chosen", "t1"]]);
   });
 
-  test("ブラウザで描ける画像のビューアーだけが中身を持ち、タブを替えると捨てる", async () => {
+  test("ブラウザで描ける種類のビューアー（画像と git-graph）だけが中身を持ち、タブを替えると捨てる", async () => {
+    const mod = (id: string, name: string) => ({ id, type: "block", content: { mod: name } });
     await rewrite({
       spaces: [
-        { id: "web", tabs: [{ id: "dev", root: { type: "row", children: [block("t1"), image("photo", "/a.png"), { id: "g", type: "block", content: { mod: "git-graph" } }] } }, tab("logs", "t3")] },
+        {
+          id: "web",
+          tabs: [{ id: "dev", root: { type: "row", children: [block("t1"), image("photo", "/a.png"), mod("g", "git-graph"), mod("f", "files")] } }, tab("logs", "t3")],
+        },
       ],
     });
     openTab("dev");
     const view = opened();
     const models = view?.kind === "view" ? [...view.viewers.keys()] : [];
-    expect(models).toEqual([viewerKey("photo")]);
-    const [model] = workspace.viewers.shown.values();
-    const dispose = vi.spyOn(model ?? { dispose() {} }, "dispose");
+    expect(models).toEqual([viewerKey("photo"), viewerKey("g")]);
+    const disposes = [...workspace.viewers.shown.values()].map((model) => vi.spyOn(model, "dispose"));
     openTab("logs");
-    expect([workspace.viewers.shown.size, dispose.mock.calls.length]).toEqual([0, 1]);
+    expect([workspace.viewers.shown.size, disposes.map((dispose) => dispose.mock.calls.length)]).toEqual([0, [1, 1]]);
+  });
+
+  test("git-graph は、space の最初の端末が今いるフォルダを読む。端末が移ったら、開き直す", async () => {
+    await rewrite(only(block("t1"), { id: "g", type: "block", content: { mod: "git-graph" } }));
+    openTab("dev");
+    const before = opened();
+    const folderOf = (view: typeof before) => (view?.kind === "view" ? view.view.viewers[0]?.folder : undefined);
+    expect(folderOf(before)).toEqual({ path: "/home/user", on: null });
+    const [model] = workspace.viewers.shown.values();
+    hub.terminals = hub.terminals.map((each) => (each.address === "t1" ? { ...each, cwd: "/home/user/app" } : each));
+    socket.missed();
+    await mount();
+    expect(folderOf(opened())).toEqual({ path: "/home/user/app", on: null });
+    expect(workspace.viewers.shown.values().next().value).not.toBe(model);
   });
 
   test("狭い画面で、打つ先のビューアーが消えて端末に替わったら、同じビューアーが戻っても、打つ先は端末のまま", async () => {

@@ -228,8 +228,8 @@ export class Workspace {
     this.panes.show(wanted, active?.key ?? null);
     // 狭い画面で端末を見ている間も、タブのビューアーは、読んだものを持っておく。
     const viewers = new Map<string, ViewerTarget>();
-    for (const { key, machine: name, viewer } of view.viewers) {
-      viewers.set(key, { machine: this.machines.find((each) => each.name === name) ?? machine, viewer });
+    for (const { key, machine: name, viewer, folder } of view.viewers) {
+      viewers.set(key, { machine: this.machines.find((each) => each.name === name) ?? machine, viewer, folder });
     }
     this.viewers.show(viewers);
     return { kind: "view", view, panes: this.panes.shown, active: this.panes.active, viewers: this.viewers.shown };

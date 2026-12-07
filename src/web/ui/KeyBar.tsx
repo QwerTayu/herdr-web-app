@@ -10,8 +10,7 @@ import { takeEdgeTouch } from "./edge-touch.ts";
 import { useFilePicker } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
-import { PdfKeys } from "./PdfView.tsx";
-import { ImageKeys } from "./ViewerView.tsx";
+import { ViewerKeys } from "./ViewerView.tsx";
 import { WriteField } from "./WriteField.tsx";
 
 /** 「貼り付け」で何もできなかったわけを、これだけ見せる。 */
@@ -34,11 +33,7 @@ export function KeyBar({ pane, viewer }: KeyBarProps) {
       {pane ? (
         <TerminalKeys key={pane.id} pane={pane} pickFiles={(button) => files.open(button, pane)} />
       ) : viewer ? (
-        viewer.kind === "pdf" ? (
-          <PdfKeys model={viewer} />
-        ) : (
-          <ImageKeys model={viewer} />
-        )
+        <ViewerKeys model={viewer} />
       ) : (
         <div class="keys" />
       )}

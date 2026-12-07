@@ -16,9 +16,10 @@ import { type Rect, viewerName } from "../layout.ts";
 import { useStore } from "../store.ts";
 import type { ViewedViewer } from "../view.ts";
 import type { ViewerModel } from "../viewers.ts";
+import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { placeStyle } from "./PaneView.tsx";
-import { PdfBody, PdfHead, pressPdfKey } from "./PdfView.tsx";
+import { PdfBody, PdfHead, PdfKeys, pressPdfKey } from "./PdfView.tsx";
 
 // Herdr アプリの mod の場所。端末と同じ枠に、mod の絵、ファイルの名前、そのビューアーのボタンを並べる。
 
@@ -55,7 +56,9 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
       aria-label={viewerName(viewed.viewer)}
       tabIndex={-1}
       onPointerDown={choose}
-      onKeyDown={(event) => model && (model.kind === "pdf" ? pressPdfKey(model, event) : pressKey(model, event))}
+      onKeyDown={(event) =>
+        model && (model.kind === "pdf" ? pressPdfKey(model, event) : model.kind === "git-graph" ? pressGitKey(model, event) : pressKey(model, event))
+      }
     >
       <div class="pane">
         {head && (
@@ -63,6 +66,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
             <ViewerIcon viewer={viewed.viewer} />
             {model?.kind === "pdf" ? (
               <PdfHead model={model} />
+            ) : model?.kind === "git-graph" ? (
+              <GitGraphHead model={model} />
             ) : model ? (
               <ImageHead model={model} />
             ) : (
@@ -86,6 +91,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
         <div class="body">
           {model?.kind === "pdf" ? (
             <PdfBody model={model} machine={viewed.machine} />
+          ) : model?.kind === "git-graph" ? (
+            <GitGraphBody model={model} machine={viewed.machine} />
           ) : model ? (
             <ImageBody model={model} machine={viewed.machine} />
           ) : (
@@ -111,9 +118,11 @@ function Unshown({ viewer }: { viewer: Viewer }) {
   const text =
     viewer.kind === "other"
       ? "ここは Herdr アプリの mod です。ブラウザでは表示できません。"
-      : viewer.kind !== "git-graph" && !viewer.file
-        ? "コマンドパレットで開いたので、どのファイルかが並びに残っていません。"
-        : "この mod は、ブラウザではまだ表示できません。";
+      : viewer.kind === "git-graph"
+        ? "space のフォルダがわからないので、履歴を読めません。"
+        : !viewer.file
+          ? "コマンドパレットで開いたので、どのファイルかが並びに残っていません。"
+          : "この mod は、ブラウザではまだ表示できません。";
   return (
     <div class="state">
       <div class="box">
@@ -208,8 +217,12 @@ function Fits({ model, state: { zoom }, className }: ToolProps) {
   );
 }
 
+/** 指で使う画面で、打つ先がビューアーのときの下の帯。 */
+export const ViewerKeys = ({ model }: { model: ViewerModel }) =>
+  model.kind === "pdf" ? <PdfKeys model={model} /> : model.kind === "git-graph" ? <GitGraphKeys model={model} /> : <ImageKeys model={model} />;
+
 /** 指で使う画面の下の帯に、端末のキーの代わりに出す。決めたことの 7。 */
-export function ImageKeys({ model }: { model: ImageViewer }) {
+function ImageKeys({ model }: { model: ImageViewer }) {
   const state = useStore(model.state);
   const { load, natural } = state;
   const isDrawn = load.kind === "read" && natural !== null && natural !== "broken";
