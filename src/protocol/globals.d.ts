@@ -4,5 +4,7 @@ declare class TextEncoder {
   encode(text: string): Uint8Array;
 }
 declare class TextDecoder {
+  /** `fatal` なら、UTF-8 として読めないところで TypeError を出す。Worker の型は、どちらも省けない。 */
+  constructor(label?: "utf-8", options?: { fatal: boolean; ignoreBOM: boolean });
   decode(bytes: Uint8Array): string;
 }

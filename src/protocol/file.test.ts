@@ -1,0 +1,251 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { DisconnectedError, HcError } from "./errors.ts";
+import { type AbsolutePath, FileError, folderOf, inFolder, listFolder, nameOf, readAbsolutePath, readFile, readText } from "./file.ts";
+
+type Params = { readonly argv: readonly string[]; readonly on?: string };
+type Exec = (params: Params) => unknown;
+
+/** 中身がどこかでずれたり入れ替わったりすると、わかる並び。 */
+const pattern = (length: number) => Uint8Array.from({ length }, (_, i) => (i * 31 + (i >> 8) * 7) & 0xff);
+
+/** 手元のマシンで、本物の sh と dd を、core と同じに動かす。答えは core と同じ形。 */
+const runHere: Exec = ({ argv: [program = "", ...args] }) => {
+  const ran = spawnSync(program, args, { maxBuffer: 100 * 1024 * 1024 });
+  return {
+    code: ran.status,
+    signal: null,
+    stdout: ran.stdout.toString("base64"),
+    stderr: ran.stderr.toString("base64"),
+    truncated: false,
+    timed_out: false,
+    ms: 1,
+  };
+};
+
+/** 頼まれたものを `exec` に渡し、何を頼まれたかを覚える core。 */
+function coreWith(exec: Exec = runHere) {
+  const calls: Params[] = [];
+  const call = async (method: string, params: object) => {
+    if (method !== "machine.exec") throw new Error(method);
+    calls.push(params as Params);
+    return exec(params as Params);
+  };
+  return { call, calls };
+}
+
+let root: string;
+const at = (name: string) => readAbsolutePath(join(root, name)) as AbsolutePath;
+const here = (name: string) => ({ path: at(name), on: null });
+const options = (name: string) => {
+  const aborting = new AbortController();
+  const progress: (readonly [number, number])[] = [];
+  const onProgress = (received: number, total: number) => void progress.push([received, total]);
+  return { file: here(name), signal: aborting.signal, onProgress, aborting, progress };
+};
+const problemOf = (error: unknown) => (error instanceof FileError ? error.problem : error);
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "herdr-file-"));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe("ファイルを読む", () => {
+  test.each([0, 1, 4095, 4096, 4097, 300_001, 3 * 1024 * 1024 + 5])("%i バイトが、元のまま届く。分けたかたまりは続いていて、4 KiB の倍数で 1 MiB まで", async (length) => {
+    writeFileSync(join(root, "a.bin"), pattern(length));
+    const core = coreWith();
+    const read = options("a.bin");
+    expect(await readFile(core.call, read)).toEqual(pattern(length));
+    expect(read.progress.at(-1)).toEqual([length, length]);
+    expect(read.progress.map(([received]) => received)).toEqual(read.progress.map(([received]) => received).toSorted((a, b) => a - b));
+    const pieces = core.calls.slice(1).map(({ argv }) => Object.fromEntries(argv.slice(1).map((arg) => arg.split(/=(.*)/))));
+    let offset = 0;
+    for (const { if: path, bs, skip, count } of pieces) {
+      expect([path, Number(bs), Number(skip) * 4096]).toEqual([at("a.bin"), 4096, offset]);
+      expect(Number(count) * 4096).toBeLessThanOrEqual(1024 * 1024);
+      offset += Number(count) * 4096;
+    }
+    expect(offset).toBeGreaterThanOrEqual(length);
+  });
+
+  test("64 MB を超えるファイルは、中身を 1 バイトも読まずに断る", async () => {
+    writeFileSync(join(root, "big.bin"), "");
+    truncateSync(join(root, "big.bin"), 64 * 1024 * 1024 + 1);
+    const core = coreWith();
+    const error = await readFile(core.call, options("big.bin")).catch((error: unknown) => error);
+    expect(problemOf(error)).toBe("tooBig");
+    expect(core.calls.map(({ argv }) => argv[0])).toEqual(["sh"]);
+  });
+
+  test("読めないわけを分けて伝える。リンクの先のファイルは読める", async () => {
+    mkdirSync(join(root, "folder"));
+    writeFileSync(join(root, "plain.txt"), "plain");
+    symlinkSync(join(root, "plain.txt"), join(root, "link.txt"));
+    symlinkSync(join(root, "nowhere"), join(root, "broken.txt"));
+    execFileSync("mkfifo", [join(root, "pipe")]);
+    const problems = await Promise.all(
+      ["nothing.png", "folder", "pipe", "broken.txt"].map((name) => readFile(coreWith().call, options(name)).catch(problemOf)),
+    );
+    expect(problems).toEqual(["missing", "folder", "notFile", "missing"]);
+    expect(new TextDecoder().decode((await readFile(coreWith().call, options("link.txt"))) ?? undefined)).toBe("plain");
+  });
+
+  test.skipIf(process.getuid?.() === 0)("読む許しのないファイルは、denied", async () => {
+    writeFileSync(join(root, "secret.txt"), "secret");
+    chmodSync(join(root, "secret.txt"), 0);
+    expect(await readFile(coreWith().call, options("secret.txt")).catch(problemOf)).toBe("denied");
+  });
+
+  test("読んでいる間に短くなったら、changed", async () => {
+    writeFileSync(join(root, "shrinking.bin"), pattern(200_000));
+    let pieces = 0;
+    const core = coreWith((params) => {
+      if (params.argv[0] === "dd" && ++pieces === 2) truncateSync(join(root, "shrinking.bin"), 10_000);
+      return runHere(params);
+    });
+    expect(await readFile(core.call, options("shrinking.bin")).catch(problemOf)).toBe("changed");
+  });
+
+  test("やめたら、続きを読まずに null を返す", async () => {
+    writeFileSync(join(root, "long.bin"), pattern(500_000));
+    const core = coreWith();
+    const read = options("long.bin");
+    const onProgress = (received: number, total: number) => {
+      read.onProgress(received, total);
+      if (received > 0) read.aborting.abort();
+    };
+    expect(await readFile(core.call, { ...read, onProgress })).toBeNull();
+    expect(core.calls.map(({ argv }) => argv[0])).toEqual(["sh", "dd"]);
+  });
+
+  test("core の先のマシンのファイルなら、どの exec にもそのマシンの名前を付ける。つないだマシンなら付けない", async () => {
+    writeFileSync(join(root, "far.bin"), pattern(20_000));
+    const far = coreWith();
+    await readFile(far.call, { ...options("far.bin"), file: { path: at("far.bin"), on: "box2" } });
+    await listFolder(far.call, { path: at(""), on: "box2" });
+    expect(far.calls.map(({ on }) => on)).toEqual(far.calls.map(() => "box2"));
+    const near = coreWith();
+    await readFile(near.call, options("far.bin"));
+    expect(near.calls.every((params) => !("on" in params))).toBe(true);
+  });
+
+  test.each([
+    ["machine_unknown", "unreachable"],
+    ["unavailable", "unreachable"],
+    ["spawn_failed", "failed"],
+    ["needs_update", "failed"],
+  ])("core に %s と断られたら、%s", async (kind, problem) => {
+    const core = coreWith(() => {
+      throw new HcError({ kind, message: "no", hint: "" });
+    });
+    expect(await readFile(core.call, options("a.bin")).catch(problemOf)).toBe(problem);
+  });
+
+  test("接続が切れたら、切れたことをそのまま伝える。時間内に終わらなければ、failed", async () => {
+    const cut = coreWith(() => {
+      throw new DisconnectedError("切れた");
+    });
+    expect(await readFile(cut.call, options("a.bin")).catch((error: unknown) => error)).toBeInstanceOf(DisconnectedError);
+    const slow = coreWith((params) => ({ ...(runHere(params) as object), timed_out: true }));
+    expect(await readFile(slow.call, options("a.bin")).catch(problemOf)).toBe("failed");
+  });
+
+  test("UTF-8 のテキストとして読む。読めないバイトがあれば、notText", async () => {
+    writeFileSync(join(root, "notes.md"), "# 見出し\n本文\n");
+    writeFileSync(join(root, "latin1.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    expect(await readText(coreWith().call, options("notes.md"))).toBe("# 見出し\n本文\n");
+    expect(await readText(coreWith().call, options("latin1.md")).catch(problemOf)).toBe("notText");
+  });
+});
+
+/** 決まった速さで下りを運ぶ回線。答えは、前の答えを運び終えてから、自分の大きさの分だけ遅れて届く。 */
+function coreBehind(line: { bytesPerSecond: number; roundTripMs: number }) {
+  let freeAt = 0;
+  const waits: number[] = [];
+  const call = async (method: string, params: object) => {
+    const answer = runHere(params as Params);
+    const bytes = JSON.stringify(answer).length;
+    const sentAt = Date.now();
+    freeAt = Math.max(freeAt, sentAt + line.roundTripMs / 2) + (bytes / line.bytesPerSecond) * 1000;
+    await new Promise((resolve) => setTimeout(resolve, freeAt + line.roundTripMs / 2 - Date.now()));
+    waits.push(Date.now() - sentAt);
+    expect(method).toBe("machine.exec");
+    return answer;
+  };
+  return { call, waits };
+}
+
+describe("回線の速さに合わせて分ける", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function timed<T>(reading: Promise<T>): Promise<{ result: T; ms: number }> {
+    const startedAt = Date.now();
+    let done = false;
+    void reading.finally(() => (done = true)).catch(() => {});
+    while (!done) await vi.advanceTimersByTimeAsync(10);
+    return { result: await reading, ms: Date.now() - startedAt };
+  }
+
+  test("1 Mbps の回線で 1 MiB を読む間も、1 つの答えが道をふさぐのは 0.6 秒まで", async () => {
+    vi.useFakeTimers();
+    writeFileSync(join(root, "photo.bin"), pattern(1024 * 1024));
+    const core = coreBehind({ bytesPerSecond: 125_000, roundTripMs: 100 });
+    const { result } = await timed(readFile(core.call, options("photo.bin")));
+    expect(result).toEqual(pattern(1024 * 1024));
+    expect(Math.max(...core.waits)).toBeLessThan(600);
+  });
+
+  test("速い回線では、分けても往復に時間を取られない", async () => {
+    vi.useFakeTimers();
+    writeFileSync(join(root, "fast.bin"), pattern(4 * 1024 * 1024));
+    const core = coreBehind({ bytesPerSecond: 12_500_000, roundTripMs: 50 });
+    const { ms } = await timed(readFile(core.call, options("fast.bin")));
+    // base64 にして運ぶだけで、0.45 秒かかる大きさ。
+    expect(ms).toBeLessThan(2_000);
+  });
+});
+
+describe("フォルダの中を見る", () => {
+  test("ふつうのファイルの名前を、どんな文字でもそのまま返す。. で始まるものとフォルダは入らない", async () => {
+    const folder = join(root, "shots");
+    mkdirSync(join(folder, "inner"), { recursive: true });
+    for (const name of ["a.png", "空白 の 名前.jpg", "改行\nの名前.png", ".hidden.png", "*"]) writeFileSync(join(folder, name), "x");
+    symlinkSync(join(folder, "a.png"), join(folder, "link.png"));
+    const names = await listFolder(coreWith().call, here("shots"));
+    expect(names.toSorted()).toEqual(["*", "a.png", "link.png", "改行\nの名前.png", "空白 の 名前.jpg"].toSorted());
+  });
+
+  test("空のフォルダは空。ないフォルダは missing", async () => {
+    mkdirSync(join(root, "empty"));
+    expect(await listFolder(coreWith().call, here("empty"))).toEqual([]);
+    expect(await listFolder(coreWith().call, here("gone")).catch(problemOf)).toBe("missing");
+  });
+});
+
+describe("パス", () => {
+  test.each([
+    ["/", true],
+    ["/home/me/a.png", true],
+    ["relative/a.png", false],
+    ["", false],
+    ["/a\0b", false],
+    [`/${"a".repeat(4095)}`, true],
+    [`/${"a".repeat(4096)}`, false],
+    [["/a"], false],
+    [null, false],
+  ])("%j は、絶対パスとして %s", (value, isPath) => {
+    expect(readAbsolutePath(value) !== null).toBe(isPath);
+  });
+
+  test("フォルダと名前に分け、フォルダの中の名前をつなぐ。1 つの名前でなければつながない", () => {
+    const path = readAbsolutePath("/home/me/shots/a.png") as AbsolutePath;
+    expect([folderOf(path), nameOf(path)]).toEqual(["/home/me/shots", "a.png"]);
+    expect(folderOf(readAbsolutePath("/a.png") as AbsolutePath)).toBe("/");
+    expect(inFolder(folderOf(path), "b.png")).toBe("/home/me/shots/b.png");
+    expect(inFolder(readAbsolutePath("/") as AbsolutePath, "b.png")).toBe("/b.png");
+    expect(["", ".", "..", "x/y", "a\0"].map((name) => inFolder(folderOf(path), name))).toEqual([null, null, null, null, null]);
+  });
+});
