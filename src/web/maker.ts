@@ -1,4 +1,4 @@
-import { type ExecResult, HcError, type Space } from "../protocol/index.ts";
+import { DisconnectedError, type ExecResult, HcError, type Space } from "../protocol/index.ts";
 import type { Agent } from "./agents.ts";
 import { type Machine, OfflineError } from "./machine.ts";
 import type { Source } from "./overview.ts";
@@ -182,7 +182,7 @@ export class Maker {
     const isProvisional = wanted.kind === "tab" && wanted.space.provisional === true;
     const route = isProvisional ? null : await this.#answeringApp(wanted.machine);
     if (route) {
-      const result = await this.#machine(route.machine).exec(appCommand(wanted, route), { timeout: DO_SECONDS });
+      const result = await afterSending(this.#machine(route.machine).exec(appCommand(wanted, route), { timeout: DO_SECONDS }));
       return readAppAnswer(result, route, wanted.machine);
     }
     return this.#withLabels(target, wanted, size);
@@ -200,14 +200,16 @@ export class Maker {
     const tab = newId("tb");
     const argv = wanted.kind === "tab" && wanted.agent ? launchArgv(wanted.agent.argv) : [];
     const cwd = wanted.folder ?? (await homeOf(target));
-    const terminal = await target.run({
-      argv,
-      ...(cwd === null ? {} : { cwd }),
-      labels: { [SPACE_LABEL]: space, [TAB_LABEL]: tab },
-      keep: true,
-      ...(size ? { size } : {}),
-      display: DISPLAY,
-    });
+    const terminal = await afterSending(
+      target.run({
+        argv,
+        ...(cwd === null ? {} : { cwd }),
+        labels: { [SPACE_LABEL]: space, [TAB_LABEL]: tab },
+        keep: true,
+        ...(size ? { size } : {}),
+        display: DISPLAY,
+      }),
+    );
     return { machine: target.name, tab, address: terminal.address, route: "labels" };
   }
 
@@ -215,6 +217,19 @@ export class Maker {
     const machine = this.#options.machines.find((each) => each.name === name);
     if (!machine) throw new MakeError(`${name} は設定にないマシンです。`);
     return machine;
+  }
+}
+
+/**
+ * 足す頼みを送ったあと。ここで接続が切れたら、マシン側では足し終わっているかもしれないので、
+ * 時間切れと同じく、足せたかどうかはわからないと伝える。すぐ押し直して 2 つできるのを防ぐ。
+ */
+async function afterSending<T>(sent: Promise<T>): Promise<T> {
+  try {
+    return await sent;
+  } catch (error) {
+    if (error instanceof DisconnectedError) throw new MakeError("接続が切れました。足せたかどうかはわかりません。");
+    throw error;
   }
 }
 

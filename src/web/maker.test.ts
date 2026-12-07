@@ -134,6 +134,11 @@ describe("足して開く", () => {
     return answers[machine]?.[key] ?? { refuse: "spawn_failed" };
   };
   const callsTo = (machine: string) => hub.exec.calls.filter((call) => call.machine === machine).map(({ argv }) => argv);
+  const socketOf = (machine: string) => {
+    const socket = hub.sockets.findLast((each) => each.machine === machine);
+    if (!socket) throw new Error(`${machine} につながっていない`);
+    return socket;
+  };
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -212,6 +217,33 @@ describe("足して開く", () => {
     expect(maker.state.get()).toEqual({ kind: "failed", message: `アプリが ${DO_SECONDS} 秒たっても答えませんでした。足せたかどうかはわかりません。` });
     maker.dismiss();
     expect(maker.state.get()).toEqual({ kind: "idle" });
+  });
+
+  test("アプリに頼んだあとで接続が切れたら、2 つ作らないように、足せたかわからないと伝える", async () => {
+    answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": "hold" };
+    const making = maker.make(claudeTab("box"));
+    await settle();
+    socketOf("box").drop();
+    expect(await making).toBe(false);
+    expect(hub.runs.calls).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "接続が切れました。足せたかどうかはわかりません。" });
+  });
+
+  test("端末を始める頼みのあとで接続が切れたら、足せたかわからないと伝える", async () => {
+    answers.box = { "herdr-app status": NO_WINDOW };
+    // アプリがいないと答えたあとは、頼みを送っても返事が来ない回線にする。
+    hub.exec.answer = (call) => {
+      const answer = answerOf(call);
+      if (call.argv[1] === "status") hub.silent = true;
+      return answer;
+    };
+    const making = maker.make({ kind: "space", machine: "box", folder: "/home/me/web" });
+    await settle();
+    socketOf("box").drop();
+    expect(await making).toBe(false);
+    expect(opened).toEqual([]);
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "接続が切れました。足せたかどうかはわかりません。" });
   });
 
   test("アプリが断ったら、ラベルの道に替えずに、そのわけを出す", async () => {
