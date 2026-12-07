@@ -295,6 +295,16 @@ describe("フォルダの中を見る", () => {
     expect(names.toSorted()).toEqual(["*", "a.png", "link.png", "改行\nの名前.png", "空白 の 名前.jpg"].toSorted());
   });
 
+  test("リンクのフォルダの .. は、dd と同じに、リンクの先の親を見る", async () => {
+    mkdirSync(join(root, "real", "inner"), { recursive: true });
+    writeFileSync(join(root, "real", "far.png"), "far");
+    symlinkSync(join(root, "real", "inner"), join(root, "hop"));
+    const folder = readAbsolutePath(`${root}/hop/..`) as AbsolutePath;
+    expect(await listFolder(coreWith().call, { path: folder, on: null })).toEqual(["far.png"]);
+    const read = await readFile(coreWith().call, { ...options("far.png"), file: { path: inFolder(folder, "far.png") as AbsolutePath, on: null } });
+    expect(new TextDecoder().decode(read ?? undefined)).toBe("far");
+  });
+
   test("空のフォルダは空。ないフォルダは missing", async () => {
     mkdirSync(join(root, "empty"));
     expect(await listFolder(coreWith().call, here("empty"))).toEqual([]);

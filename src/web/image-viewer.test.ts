@@ -213,6 +213,17 @@ describe("画像", () => {
     expect(files.reads.at(-2)?.signal.aborted).toBe(true);
   });
 
+  test.each(["/home/me/shots/", "/"])("末尾が / の %s は、そのフォルダの中を前後の画像にしない", async (file) => {
+    files.names = ["a.png", "b.png"];
+    const viewer = new ImageViewer(files, path(file));
+    viewer.open();
+    files.last.reject(new FileError("folder"));
+    await settle();
+    viewer.retry();
+    await settle();
+    expect([files.lists, viewer.state.get().siblings]).toEqual([[], [file]]);
+  });
+
   test("一覧が読めなければ、今の画像だけで、前後には移らない", async () => {
     files.names = new FileError("missing");
     const viewer = await opened();

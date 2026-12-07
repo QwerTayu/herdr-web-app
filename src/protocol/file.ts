@@ -152,7 +152,8 @@ const STAT = [
 ].join("\n");
 /** かたまり 1 つ。読む間に名前付きパイプなどに替わっていたら、dd に開かせない（開くと、書く側が来るまで止まる）。 */
 const PIECE = `[ -f "$1" ] || exit ${NOT_FILE}; exec dd if="$1" bs=${BLOCK} skip="$2" count="$3"`;
-const LIST = `cd "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
+/** リンクと `..` は、dd がファイルを開くときと同じに、リンクの先でたどる（`-P`）。 */
+const LIST = `cd -P -- "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
 const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [GONE, "missing"],
   [FOLDER, "folder"],

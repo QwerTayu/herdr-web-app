@@ -154,6 +154,8 @@ export class ImageViewer {
 
   /** 前後に移るための一覧。読めなければ、今の画像だけのまま。 */
   async #list(): Promise<void> {
+    // 末尾が / のパスは、ファイルの名前を持たない（読めば、フォルダかないと出る）。そのフォルダの中を前後にしない。
+    if (!fileName(this.#state.get().path)) return;
     const folder = parentFolder(this.#state.get().path);
     const names = await this.#files.list(folder).catch(() => null);
     if (!names) {
