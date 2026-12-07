@@ -172,7 +172,7 @@ core の先にある別のマシンの端末（フォルダに、マシンの名
 - `hub.ts` は Hub との約束（`/api` と `/ws` の経路、断られたわけ、WebSocket を閉じる番号）。
 - `programs.ts` は、どの端末がどのプログラムかを決める。表の `programs.json` は、Herdr アプリ（herdr-app 0.1.18）に組み込みの表を、そのまま写したもの。アプリの `~/.config/herdr-app/programs.json` での書き換えは読まない。
 - `ui/programs/` は、プログラムの絵。Herdr アプリが `~/.config/herdr-app/icons/` に配っているファイルを、名前を変えずに写した。各社のロゴなので、よく使う次の 12 個だけを入れている。出どころと許諾は `ui/programs/LICENSES.md`。
-  - エージェント: `claude`・`antigravity`・`codex`・`pi`・`cursor`・`copilot`・`gemini` と、何のエージェントかわからないときの `agent`
+  - エージェント: `claude`・`antigravity`・`codex`・`cursor`・`copilot`・`gemini` と、何のエージェントかわからないときの `agent`
   - 端末: `shell`・`node`・`python`・`vim`
   - ほかの絵も、アプリと同じ名前でここに置けば使う。組み立ては、置いたものを 1 つずつ別のファイルにする。`public/_headers` が data: の画像を許さないため。
 - `screen.ts` は xterm。`typed-text.ts` は、IME などで xterm の入力欄に入った文字を、決まったときに 1 度だけ送る。ほかのファイルは xterm に触らない。
