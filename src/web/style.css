@@ -121,8 +121,16 @@ small {
   color: var(--sub);
 }
 
-.program.agent {
-  color: #d97757;
+.program :is(img, .tint) {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+/* 単色の絵は、形だけを使い、周りの文字の色で塗る。 */
+.program .tint {
+  background: currentColor;
+  mask: var(--picture) center / contain no-repeat;
 }
 
 /* 状態の色。まとまりの見出しと、印が使う。 */
@@ -634,10 +642,6 @@ small {
       display: none;
     }
   }
-}
-
-.program.viewer {
-  color: var(--sub);
 }
 
 .head .tools {

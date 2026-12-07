@@ -31,12 +31,15 @@ export type Terminal = {
   readonly title: string;
   readonly cwd: string;
   readonly argv: readonly string[];
-  /** いま前で動いているもの。 */
-  readonly foreground: { readonly name: string; readonly cwd: string } | null;
+  /** いま前で動いているもの。`name` は OS での名前（`node`・`vim`）。 */
+  readonly foreground: { readonly name: string; readonly argv: readonly string[]; readonly cwd: string } | null;
   /** live か finished。 */
   readonly state: string;
-  /** プログラムが自分で伝えた状態（idle・working・done・blocked・error）。伝えていなければ null。 */
-  readonly status: { readonly state: string; readonly msg: string } | null;
+  /**
+   * プログラムが自分で伝えた状態（idle・working・done・blocked・error）。伝えていなければ null。
+   * `app` は、伝えたプログラムの名前（`claude-code`・`codex`）。名乗らなければ null。
+   */
+  readonly status: { readonly state: string; readonly msg: string; readonly app: string | null } | null;
   /** 状態の言葉が最後に変わった時刻（1970 年からのミリ秒）。伝えたことがなければ null。 */
   readonly statusMs: number | null;
   /** 作業を終えた回数。 */
@@ -71,6 +74,8 @@ export const readForeground = orNull<NonNullable<Terminal["foreground"]>>((value
   const foreground = readRecord(value, path);
   return {
     name: readString(foreground.name, `${path}.name`),
+    // 送らない core でも、端末の一覧は読めるように。
+    argv: orNull(listOf(readString))(foreground.argv, `${path}.argv`) ?? [],
     cwd: readString(foreground.cwd, `${path}.cwd`),
   };
 });
@@ -80,6 +85,7 @@ export const readStatus = orNull<NonNullable<Terminal["status"]>>((value, path) 
   return {
     state: readString(status.state, `${path}.state`),
     msg: orNull(readString)(status.msg, `${path}.msg`) ?? "",
+    app: orNull(readString)(status.app, `${path}.app`) || null,
   };
 });
 

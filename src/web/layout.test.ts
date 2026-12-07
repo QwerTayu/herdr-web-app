@@ -20,7 +20,7 @@ function tabOf(root: object, name = ""): Tab {
 }
 
 const status = (state: string, seen?: { turn: number; seen: string }) => ({
-  status: { state, msg: "" },
+  status: { state, msg: "", app: null },
   ...(seen && { turn: seen.turn, labels: { "herdr.seen": seen.seen } }),
 });
 
@@ -198,7 +198,7 @@ describe("名前", () => {
 
   test.each([
     ["人が付けた名前", { name: "web", folder: "/srv/app" }, [terminal("t1")], "web"],
-    ["最初の端末が今いるフォルダ", { folder: "/srv/app" }, [terminal("t1", { foreground: { name: "vim", cwd: "/home/me/notes/" } })], "notes"],
+    ["最初の端末が今いるフォルダ", { folder: "/srv/app" }, [terminal("t1", { foreground: { name: "vim", argv: ["vim"], cwd: "/home/me/notes/" } })], "notes"],
     ["端末を始めたフォルダ", { folder: "/srv/app" }, [terminal("t1", { cwd: "/home/me" })], "~"],
     ["端末がなければ、space のフォルダ", { folder: "/srv/app" }, [], "app"],
     ["ルート", { folder: "/" }, [], "/"],

@@ -1,4 +1,5 @@
 import type { Terminal, TerminalEvent } from "../protocol/index.ts";
+import { programOf } from "./programs.ts";
 
 /** core から届いた変化を、手元の一覧に当てはめる。終わった端末も残る。 */
 export function applyEvent(terminals: readonly Terminal[], event: TerminalEvent): readonly Terminal[] {
@@ -21,12 +22,12 @@ export function applyEvent(terminals: readonly Terminal[], event: TerminalEvent)
 
 /** 付けた名前か、プログラムが出した題。どちらもなければ、フォルダとプログラムの名前。 */
 export function nameOf(terminal: Terminal): string {
-  return givenNameOf(terminal) || `${pathOf(terminal).split("/").at(-1) || "/"} (${programOf(terminal)})`;
+  return givenNameOf(terminal) || `${pathOf(terminal).split("/").at(-1) || "/"} (${programNameOf(terminal)})`;
 }
 
 /** フォルダが別に見えているところでの名前。付けた名前も題もなければ、プログラムの名前だけ。 */
 export function shortNameOf(terminal: Terminal): string {
-  return givenNameOf(terminal) || programOf(terminal);
+  return givenNameOf(terminal) || programNameOf(terminal);
 }
 
 function givenNameOf(terminal: Terminal): string {
@@ -39,7 +40,7 @@ function givenNameOf(terminal: Terminal): string {
   return terminal.name || title;
 }
 
-const programOf = (terminal: Terminal): string => terminal.foreground?.name || terminal.argv[0]?.split("/").at(-1) || terminal.address;
+const programNameOf = (terminal: Terminal): string => programOf(terminal).name || terminal.address;
 
 /** 長ければ、後ろの 2 つのフォルダだけにする。core の先にある別のマシンなら、その名前を付ける。 */
 export function folderOf(terminal: Terminal): string {

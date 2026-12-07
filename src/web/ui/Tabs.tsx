@@ -1,6 +1,7 @@
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import type { Terminal, Viewer } from "../../protocol/index.ts";
-import { type AgentStatus, firstViewerOf, tabName, tabStatus, terminalsOf, viewerName } from "../layout.ts";
+import type { Terminal } from "../../protocol/index.ts";
+import { type AgentStatus, firstViewerOf, leadOf, tabName, tabStatus, viewerName } from "../layout.ts";
 import type { TabPlace } from "../overview.ts";
 import { shortNameOf } from "../terminals.ts";
 import { choicesOf, type View, type ViewedTerminal } from "../view.ts";
@@ -13,23 +14,20 @@ import { ViewerIcon } from "./ViewerView.tsx";
 type TabProps = {
   readonly name: string;
   readonly status: AgentStatus | null;
-  /** 端末のないタブでは null。 */
-  readonly isAgent: boolean | null;
-  /** 端末の代わりに、mod の絵を出す。 */
-  readonly viewer?: Viewer | null;
+  /** プログラムか mod の絵。 */
+  readonly icon: ComponentChildren;
   readonly isCurrent: boolean;
   readonly press: () => void;
 };
 
-function Tab({ name, status, isAgent, viewer = null, isCurrent, press }: TabProps) {
+function Tab({ name, status, icon, isCurrent, press }: TabProps) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (isCurrent) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [isCurrent, name]);
   return (
     <button type="button" class="tab" ref={button} aria-current={isCurrent} onMouseDown={keepFocus} onClick={press}>
-      {isAgent !== null && <ProgramIcon isAgent={isAgent} />}
-      {isAgent === null && viewer && <ViewerIcon viewer={viewer} />}
+      {icon}
       <span class="name">{name}</span>
       <StatusMark status={status} />
     </button>
@@ -50,14 +48,14 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
   return (
     <nav class="tabs" aria-label="タブ">
       {space.tabs.map((tab) => {
-        const status = tabStatus(tab, terminals);
+        const lead = leadOf(tab, terminals);
+        const viewer = firstViewerOf(tab);
         return (
           <Tab
             key={tab.id}
             name={tabName(space, tab, terminals)}
-            status={status}
-            isAgent={terminalsOf(tab).length > 0 ? status !== null : null}
-            viewer={firstViewerOf(tab)}
+            status={tabStatus(tab, terminals)}
+            icon={lead ? <ProgramIcon terminal={lead} /> : viewer && <ViewerIcon viewer={viewer} />}
             isCurrent={tab === current}
             press={() => go(() => workspace.openTab({ machine, space, tab }))}
           />
@@ -87,8 +85,7 @@ export function TerminalRow({ view, workspace, go }: TerminalRowProps) {
               key={key}
               name={viewerName(viewer)}
               status={null}
-              isAgent={null}
-              viewer={viewer}
+              icon={<ViewerIcon viewer={viewer} />}
               isCurrent={key === current}
               press={() => go(() => workspace.chooseViewer(key))}
             />
@@ -100,7 +97,7 @@ export function TerminalRow({ view, workspace, go }: TerminalRowProps) {
             key={viewed.key}
             name={nameOfViewed(viewed)}
             status={viewed.status}
-            isAgent={viewed.status !== null}
+            icon={<ProgramIcon terminal={viewed.terminal} />}
             isCurrent={viewed.key === current}
             press={() => go(() => workspace.choose(viewed.key))}
           />
