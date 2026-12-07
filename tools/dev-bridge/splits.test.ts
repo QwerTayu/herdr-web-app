@@ -17,7 +17,7 @@ const ROOT = join(import.meta.dirname, "../..");
 const BUILT = "dist/splits-test";
 
 const agent = (address: string, state: string, fields: Partial<Terminal> = {}) =>
-  terminal(address, { status: { state, msg: "" }, cwd: "/home/me/code/app", ...fields });
+  terminal(address, { status: { state, msg: "", app: null }, cwd: "/home/me/code/app", ...fields });
 const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
 const tab = (id: string, root: object) => ({ id, name: id, root });
 

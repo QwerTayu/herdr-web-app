@@ -31,7 +31,7 @@ function machine(
 }
 
 const doing = (address: string, state: string, rest: Partial<Terminal> = {}) =>
-  terminal(address, { status: { state, msg: "" }, ...rest });
+  terminal(address, { status: { state, msg: "", app: null }, ...rest });
 
 const firstRoutes = (list: readonly { routes: readonly { machine: string; address: string }[] }[]) =>
   list.map(({ routes }) => `${routes[0]?.machine}:${routes[0]?.address}`);

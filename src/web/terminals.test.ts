@@ -10,7 +10,7 @@ test.each([
   ["記号で始まるだけの題は、そのまま", { title: "$ make" }, "$ make"],
   ["見えない文字だけの題は、ないのと同じ", { title: "\u200b\u2060 \u202e\x07\u200d" }, "~ (bash)"],
   ["題の中の見えない文字は落とし、絵文字をつなぐものは残す", { title: "\u200b👩\u200d💻\u202e app" }, "👩\u200d💻 app"],
-  ["題がなければ、今いるフォルダと、動いているプログラム", { foreground: { name: "vim", cwd: "/home/user/app" } }, "app (vim)"],
+  ["題がなければ、今いるフォルダと、動いているプログラム", { foreground: { name: "vim", argv: ["vim"], cwd: "/home/user/app" } }, "app (vim)"],
   ["前で動いているものがわからなければ、始めたときのもの", { argv: ["/bin/bash", "-l"], cwd: "/home/user" }, "~ (bash)"],
   ["ルートにいる", { cwd: "/" }, "/ (bash)"],
 ])("名前: %s", (_, fields, name) => {
@@ -18,7 +18,7 @@ test.each([
 });
 
 test("フォルダが別に見えているところでは、題がなければ、プログラムの名前だけ", () => {
-  expect(shortNameOf(terminal("t1", { foreground: { name: "vim", cwd: "/home/user/app" } }))).toBe("vim");
+  expect(shortNameOf(terminal("t1", { foreground: { name: "vim", argv: ["vim"], cwd: "/home/user/app" } }))).toBe("vim");
   expect(shortNameOf(terminal("t1", { title: "README を直す" }))).toBe("README を直す");
 });
 

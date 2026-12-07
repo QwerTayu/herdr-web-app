@@ -23,9 +23,9 @@ const T7 = {
   title: "vim",
   cwd: "/home/user",
   argv: ["bash"],
-  foreground: { pid: 10, name: "vim", argv: ["vim"], cwd: "/home/user/src" },
+  foreground: { pid: 10, name: "vim", argv: ["vim", "notes.md"], cwd: "/home/user/src" },
   state: "live",
-  status: { state: "working", msg: "testing" },
+  status: { state: "working", msg: "testing", app: "codex" },
   status_ms: 1700000000000,
   turn: 3,
   parent: "t3",
@@ -41,9 +41,9 @@ const T7_READ = {
   title: "vim",
   cwd: "/home/user",
   argv: ["bash"],
-  foreground: { name: "vim", cwd: "/home/user/src" },
+  foreground: { name: "vim", argv: ["vim", "notes.md"], cwd: "/home/user/src" },
   state: "live",
-  status: { state: "working", msg: "testing" },
+  status: { state: "working", msg: "testing", app: "codex" },
   statusMs: 1700000000000,
   turn: 3,
   parent: "t3",
@@ -314,10 +314,13 @@ describe("listTerminals", () => {
     const request = core.takeRequest();
     expect(request.method).toBe("terminal.list");
     const bare = { address: "box2/t1", argv: ["sh"], cwd: "/", state: "live", labels: {}, cols: 80, rows: 24 };
-    core.deliver(reply(request, { terminals: [T7, bare] }));
+    const unnamed = { ...bare, address: "t2", foreground: { pid: 1, name: "sh", cwd: "/" }, status: { state: "idle", app: "" } };
+    core.deliver(reply(request, { terminals: [T7, bare, unnamed] }));
+    const filled = { name: null, title: "", foreground: null, status: null, statusMs: null, turn: 0, parent: null };
     expect(await listing).toEqual([
       T7_READ,
-      { ...bare, name: null, title: "", foreground: null, status: null, statusMs: null, turn: 0, parent: null },
+      { ...bare, ...filled },
+      { ...bare, ...filled, address: "t2", foreground: { name: "sh", argv: [], cwd: "/" }, status: { state: "idle", msg: "", app: null } },
     ]);
   });
 
@@ -565,7 +568,7 @@ describe("subscribe", () => {
       update({ title: "less" }),
       update({ labels: { space: "b" } }),
       update({ cols: 120, rows: 40 }),
-      update({ foreground: { name: "less", cwd: "/tmp" } }),
+      update({ foreground: { name: "less", argv: ["less"], cwd: "/tmp" } }),
       update({ foreground: null }),
       update({ foreground: null }),
       { kind: "put", terminal: t8, restarted: true },
@@ -582,7 +585,7 @@ describe("subscribe", () => {
       data(1, event(11, "status", "t7", { status: { state: "done" }, records: {} }) + event(12, "turn", "t7", { turn: 4, state: "done" })),
     );
     expect(events.slice(1)).toEqual([
-      { kind: "update", address: "t7", fields: { status: { state: "done", msg: "" } } },
+      { kind: "update", address: "t7", fields: { status: { state: "done", msg: "", app: null } } },
       { kind: "update", address: "t7", fields: { turn: 4 } },
     ]);
   });
