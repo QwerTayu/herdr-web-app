@@ -1,5 +1,5 @@
-import type { PaneContent, Terminal } from "../protocol/index.ts";
-import { type AgentStatus, type PlacedPane, placePanes, type Rect, terminalsOf, visibleTerminalsOf } from "./layout.ts";
+import type { Tab, Terminal, Viewer } from "../protocol/index.ts";
+import { type AgentStatus, panesOf, type PlacedPane, placePanes, type Rect, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Selection } from "./navigation.ts";
 import { findTerminal, type Place, type Source, type TabPlace, terminalKey, type TerminalPlace } from "./overview.ts";
 
@@ -17,11 +17,26 @@ export type ViewedTerminal = {
   readonly status: AgentStatus | null;
 };
 
+/** Herdr アプリの mod の場所。 */
+export type ViewedViewer = {
+  /** `Viewers` の見分け。同じ場所でも、開くファイルが変われば変わる。 */
+  readonly key: string;
+  /** タブの中の場所の id。 */
+  readonly id: string;
+  /** 並びを預かっているマシン。ファイルは、このマシンから読む。 */
+  readonly machine: string;
+  readonly viewer: Viewer;
+};
+
 export type Slot = {
   readonly id: string;
   /** 見せる場所の中の位置と大きさ。 */
   readonly rect: Rect;
-  readonly content: { readonly kind: "terminal"; readonly terminal: ViewedTerminal } | Exclude<PaneContent, { kind: "terminal" }>;
+  readonly content:
+    | { readonly kind: "terminal"; readonly terminal: ViewedTerminal }
+    | { readonly kind: "viewer"; readonly viewer: ViewedViewer }
+    /** 壊れているか、この画面が知らない場所。 */
+    | { readonly kind: "unknown" };
 };
 
 export type View = {
@@ -29,19 +44,25 @@ export type View = {
   readonly place: TabPlace | null;
   /** そのタブの端末。左から右、上から下の順。 */
   readonly terminals: readonly ViewedTerminal[];
+  /** そのタブの mod の場所。左から右、上から下の順。 */
+  readonly viewers: readonly ViewedViewer[];
   /** いま見える場所。 */
   readonly slots: readonly Slot[];
   /** 打つ先。分けて並べているときは、人が選ぶまで決まっていないことがある。 */
   readonly active: ViewedTerminal | null;
+  /** 打つ先がビューアーなら、それ。そのとき `active` は null。 */
+  readonly viewer: ViewedViewer | null;
   /** 並べて見せられるものの 1 つを、全面にしている。 */
   readonly zoomed: boolean;
 };
 
+/** 全面にしたもの。端末は住所、ビューアーはタブの中の場所の id。 */
+export type Zoomed = { readonly kind: "terminal"; readonly address: string } | { readonly kind: "viewer"; readonly id: string };
+
 type Options = {
   /** 分けて並べる広さがある。なければ、端末を 1 つずつ見せる。 */
   readonly wide: boolean;
-  /** 全面にした端末の住所。 */
-  readonly zoomed: string | null;
+  readonly zoomed: Zoomed | null;
   /** 人が選んだか、使った端末の `key`。打つ先なら、重ねた裏や隠した場所にあっても、それだけを見せる。 */
   readonly picked: ReadonlySet<string>;
 };
@@ -63,25 +84,62 @@ export function viewOf(sources: readonly Source[], selection: Selection, { wide,
   };
   if (!at) {
     const active = selection.address === null ? null : describe(selection.address);
-    return { place: null, terminals: active ? [active] : [], slots: active ? [alone(active)] : [], active, zoomed: false };
+    const slots = active ? [alone(active)] : [];
+    return { place: null, terminals: active ? [active] : [], viewers: [], slots, active, viewer: null, zoomed: false };
   }
 
   const { address, ...place } = at;
   const terminals = terminalsOf(at.tab).map(describe);
+  const viewers = viewersOf(machine, at.tab);
   const chosen = terminals.find((terminal) => terminal.address === address) ?? null;
+  const viewer = viewers.find(({ id }) => id === selection.viewer) ?? null;
   const placed = placePanes(at.tab);
   const visible = visibleTerminalsOf(at.tab);
+  const tab = { place, terminals, viewers };
+  if (viewer) {
+    // 重ねた裏や隠した場所にあっても、打つ先なら、それだけを見せる。
+    const isVisible = placed.some(({ pane }) => pane.id === viewer.id);
+    const isAlone = !wide || !isVisible || (zoomed?.kind === "viewer" && zoomed.id === viewer.id);
+    const slots = isAlone ? [aloneViewer(viewer)] : arrange(placed, terminals, viewers);
+    return { ...tab, slots, active: null, viewer, zoomed: wide && isAlone };
+  }
   if (wide) {
     const isVisible = chosen !== null && visible.includes(chosen.address);
-    if (chosen && (zoomed === address || (!isVisible && picked.has(chosen.key)))) {
-      return { place, terminals, slots: [alone(chosen)], active: chosen, zoomed: true };
+    const isZoomed = zoomed?.kind === "terminal" && zoomed.address === address;
+    if (chosen && (isZoomed || (!isVisible && picked.has(chosen.key)))) {
+      return { ...tab, slots: [alone(chosen)], active: chosen, viewer: null, zoomed: true };
     }
-    return { place, terminals, slots: arrange(placed, terminals), active: isVisible ? chosen : null, zoomed: false };
+    return { ...tab, slots: arrange(placed, terminals, viewers), active: isVisible ? chosen : null, viewer: null, zoomed: false };
   }
   // 見ていた端末が並びから消えても、最後の画面を見せておく。見ていない間に打つ先を替えない。
   const first = terminals.find((terminal) => terminal.address === visible[0]) ?? null;
   const active = chosen ?? (selection.address === null ? first : describe(selection.address));
-  return { place, terminals, slots: active ? [alone(active)] : arrange(placed, terminals), active, zoomed: false };
+  const slots = active ? [alone(active)] : arrange(placed, terminals, viewers);
+  return { ...tab, slots, active, viewer: null, zoomed: false };
+}
+
+/** 狭い画面で、打つ先を替える段に並べるもの。 */
+export type Choice = { readonly kind: "terminal"; readonly terminal: ViewedTerminal } | { readonly kind: "viewer"; readonly viewer: ViewedViewer };
+
+/** 開いているタブの端末と mod の場所を、アプリの並びの、左から右、上から下の順に。 */
+export function choicesOf({ place, terminals, viewers }: View): readonly Choice[] {
+  const asTerminal = (terminal: ViewedTerminal): Choice => ({ kind: "terminal", terminal });
+  if (!place) return terminals.map(asTerminal);
+  const listed = new Set<string>();
+  return panesOf(place.tab).flatMap(({ id, content }): Choice[] => {
+    const viewer = content.kind === "mod" ? viewers.find((viewer) => viewer.id === id) : undefined;
+    if (viewer) return [{ kind: "viewer", viewer }];
+    const terminal = content.kind === "terminal" && terminals.find(({ address }) => address === content.address);
+    if (!terminal || listed.has(terminal.key)) return [];
+    listed.add(terminal.key);
+    return [asTerminal(terminal)];
+  });
+}
+
+function viewersOf(machine: string, tab: Tab): ViewedViewer[] {
+  return panesOf(tab).flatMap(({ id, content }) =>
+    content.kind === "mod" ? [{ key: JSON.stringify([machine, id, content.viewer]), id, machine, viewer: content.viewer }] : [],
+  );
 }
 
 /** 選んだ端末がタブを移っていたら、付いていく。もうどのタブにもなければ、選んだタブに残る。 */
@@ -102,10 +160,16 @@ function alone(terminal: ViewedTerminal): Slot {
   return { id: terminal.key, rect: EVERYTHING, content: { kind: "terminal", terminal } };
 }
 
-function arrange(placed: readonly PlacedPane[], terminals: readonly ViewedTerminal[]): Slot[] {
+function aloneViewer(viewer: ViewedViewer): Slot {
+  return { id: viewer.key, rect: EVERYTHING, content: { kind: "viewer", viewer } };
+}
+
+function arrange(placed: readonly PlacedPane[], terminals: readonly ViewedTerminal[], viewers: readonly ViewedViewer[]): Slot[] {
   const shown = new Set<string>();
   return placed.map(({ pane: { id, content }, rect }) => {
-    if (content.kind !== "terminal") return { id, rect, content };
+    const viewer = content.kind === "mod" ? viewers.find((viewer) => viewer.id === id) : undefined;
+    if (viewer) return { id: viewer.key, rect, content: { kind: "viewer", viewer } };
+    if (content.kind !== "terminal") return { id, rect, content: { kind: "unknown" } };
     const terminal = terminals.find(({ address }) => address === content.address);
     // 同じ端末が 2 か所にあると、画面は 1 つなので、先のほうにだけ出す。
     if (!terminal || shown.has(terminal.key)) return { id, rect, content: { kind: "unknown" } };

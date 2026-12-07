@@ -4,11 +4,12 @@ import type { Selection } from "./navigation.ts";
 import { viewerName } from "./layout.ts";
 import type { Source } from "./overview.ts";
 import { terminal } from "./test/fake-hub.ts";
-import { type View, viewOf } from "./view.ts";
+import { choicesOf, type View, viewOf } from "./view.ts";
 
 const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
 const mod = (name: string) => ({ id: `p-${name}`, type: "block", content: { mod: name } });
 const row = (...children: object[]) => ({ type: "row", children });
+const image = (id: string, file: string) => ({ id, type: "block", content: { mod: "image-view", props: { file } } });
 
 /** タブの id と、その中身。 */
 function box(tabs: Record<string, object>, terminals: readonly Terminal[], name = "box"): Source {
@@ -19,12 +20,14 @@ function box(tabs: Record<string, object>, terminals: readonly Terminal[], name 
 const PC = { wide: true, zoomed: null, picked: new Set<string>() };
 const PHONE = { ...PC, wide: false };
 
-const select = (tab: string | null, address: string | null): Selection => ({ machine: "box", tab, address });
+const select = (tab: string | null, address: string | null, viewer: string | null = null): Selection => ({ machine: "box", tab, address, viewer });
 
 /** 見えている場所。mod は名前、読めないものは ?。 */
 const slotsOf = (view: View | null) =>
-  view?.slots.map(({ content }) => (content.kind === "terminal" ? content.terminal.address : content.kind === "mod" ? viewerName(content.viewer) : "?"));
+  view?.slots.map(({ content }) => (content.kind === "terminal" ? content.terminal.address : content.kind === "viewer" ? viewerName(content.viewer.viewer) : "?"));
 const summaryOf = (view: View | null) => view && { tab: view.place?.tab.id ?? null, slots: slotsOf(view), active: view.active?.address ?? null, zoomed: view.zoomed };
+/** 打つ先のビューアーの、タブの中の場所の id。 */
+const viewerOf = (view: View | null) => view?.viewer?.id ?? null;
 
 const terminals = ["t1", "t2", "t3", "loose"].map((address) => terminal(address));
 const split = { dev: row(block("t1"), { type: "column", children: [block("t2"), mod("files")] }), logs: row(block("t3")) };
@@ -44,7 +47,7 @@ describe("広い画面", () => {
   });
 
   test("全面にした端末だけを見せる。別の端末を打つ先にすると、元の並びに戻る", () => {
-    const options = { ...PC, zoomed: "t1" };
+    const options = { ...PC, zoomed: { kind: "terminal", address: "t1" } as const };
     expect(summaryOf(viewOf(sources, select("dev", "t1"), options))).toEqual({ tab: "dev", slots: ["t1"], active: "t1", zoomed: true });
     expect(summaryOf(viewOf(sources, select("dev", "t2"), options))?.slots).toEqual(["t1", "t2", "files"]);
   });
@@ -96,6 +99,51 @@ describe("狭い画面", () => {
   });
 });
 
+describe("ビューアー", () => {
+  /** 左に t1、右の上に画像、下に t2。 */
+  const shots = [box({ dev: row(block("t1"), { type: "column", children: [image("photo", "/home/me/a.png"), block("t2")] }) }, terminals)];
+
+  test("広い画面では、ビューアーを押すと、並びはそのままで、打つ先がビューアーに移る。どの端末も打つ先でない", () => {
+    expect(summaryOf(viewOf(shots, select("dev", "t1"), PC))).toEqual({ tab: "dev", slots: ["t1", "a.png", "t2"], active: "t1", zoomed: false });
+    const view = viewOf(shots, select("dev", null, "photo"), PC);
+    expect([summaryOf(view), viewerOf(view)]).toEqual([{ tab: "dev", slots: ["t1", "a.png", "t2"], active: null, zoomed: false }, "photo"]);
+    expect(view?.viewer).toMatchObject({ machine: "box", viewer: { kind: "image", file: "/home/me/a.png" } });
+  });
+
+  test("狭い画面では、打つ先のビューアーだけを見せる", () => {
+    const view = viewOf(shots, select("dev", null, "photo"), PHONE);
+    expect([summaryOf(view), viewerOf(view)]).toEqual([{ tab: "dev", slots: ["a.png"], active: null, zoomed: false }, "photo"]);
+  });
+
+  test("全面にしたビューアーだけを見せる。端末を打つ先にすると、元の並びに戻る", () => {
+    const options = { ...PC, zoomed: { kind: "viewer", id: "photo" } as const };
+    expect(summaryOf(viewOf(shots, select("dev", null, "photo"), options))).toEqual({ tab: "dev", slots: ["a.png"], active: null, zoomed: true });
+    expect(summaryOf(viewOf(shots, select("dev", "t2"), options))?.slots).toEqual(["t1", "a.png", "t2"]);
+  });
+
+  test("開くファイルが変われば、同じ場所でも別のビューアーとして見分ける", () => {
+    const other = [box({ dev: row(block("t1"), image("photo", "/home/me/b.png")) }, terminals)];
+    const keyOf = (sources: Source[]) => viewOf(sources, select("dev", "t1"), PC)?.viewers[0]?.key;
+    expect(keyOf(other)).not.toBe(keyOf([box({ dev: row(block("t1"), image("photo", "/home/me/a.png")) }, terminals)]));
+    expect(keyOf(other)).toBe(keyOf([box({ dev: row(block("t1"), image("photo", "/home/me/b.png")) }, terminals)]));
+  });
+
+  test("打つ先だったビューアーが並びから消えたら、端末の決まりに戻る", () => {
+    const gone = [box({ dev: row(block("t1"), block("t2")) }, terminals)];
+    expect([summaryOf(viewOf(gone, select("dev", null, "photo"), PHONE)), viewerOf(viewOf(gone, select("dev", null, "photo"), PHONE))]).toEqual([
+      { tab: "dev", slots: ["t1"], active: "t1", zoomed: false },
+      null,
+    ]);
+  });
+
+  test("段には、端末とビューアーを、アプリの並びの順に並べる。同じ端末は 1 度だけ", () => {
+    const twice = [box({ dev: row(block("t1"), image("photo", "/home/me/a.png"), block("t2"), block("t1", { id: "again" }), mod("git-graph")) }, terminals)];
+    const view = viewOf(twice, select("dev", "t1"), PHONE);
+    const names = view && choicesOf(view).map((choice) => (choice.kind === "terminal" ? choice.terminal.address : viewerName(choice.viewer.viewer)));
+    expect(names).toEqual(["t1", "a.png", "t2", "Git Graph"]);
+  });
+});
+
 describe.each([
   ["広い画面", PC],
   ["狭い画面", PHONE],
@@ -130,7 +178,7 @@ describe.each([
       ...box({}, [terminal("srv/t1")], "mac"),
       layout: { spaces: [], core: { id: "id-mac", name: "mac" }, machines: [{ name: "srv", core: { id: "id-server", name: "server" } }] },
     };
-    const open = (server: Source) => viewOf([mac, server], { machine: "server", tab: "dev", address: "t1" }, options)?.active;
+    const open = (server: Source) => viewOf([mac, server], { machine: "server", tab: "dev", address: "t1", viewer: null }, options)?.active;
     expect(open(direct)?.route).toEqual({ machine: "server", address: "t1" });
     expect(open({ ...direct, online: false })?.route).toEqual({ machine: "mac", address: "srv/t1" });
     expect(open({ ...direct, online: false })?.key).toBe(open(direct)?.key);

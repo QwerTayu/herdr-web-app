@@ -6,6 +6,8 @@ export type Selection = {
   readonly tab: string | null;
   /** 打つ先。まだ決めていないか、端末のないタブなら null。 */
   readonly address: string | null;
+  /** 打つ先がビューアーなら、そのタブの中の場所の id。そのとき `address` は null。 */
+  readonly viewer: string | null;
 };
 
 /** 最後に見ていたものを残す名前。ページを閉じても残る。 */
@@ -56,7 +58,8 @@ function readSelection(value: unknown): Selection | null {
   if (typeof value !== "object" || value === null || !("machine" in value) || typeof value.machine !== "string") return null;
   const tab = "tab" in value && typeof value.tab === "string" ? value.tab : null;
   const address = "address" in value && typeof value.address === "string" ? value.address : null;
-  return tab === null && address === null ? null : { machine: value.machine, tab, address };
+  const viewer = tab !== null && address === null && "viewer" in value && typeof value.viewer === "string" ? value.viewer : null;
+  return tab === null && address === null ? null : { machine: value.machine, tab, address, viewer };
 }
 
 // 設定で記録を禁じたブラウザでは、`localStorage` に触れるだけで例外になる。前に見ていたものに戻れないだけなので、続ける。

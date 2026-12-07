@@ -1,5 +1,5 @@
 import type { Space } from "../protocol/index.ts";
-import { terminalsOf, visibleTerminalsOf } from "./layout.ts";
+import { placePanes, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Machine } from "./machine.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
 import { type ListedTerminal, type Source, sourceOf, type TabPlace } from "./overview.ts";
@@ -7,7 +7,7 @@ import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
-import { type View, viewOf } from "./view.ts";
+import { type View, viewOf, type Zoomed } from "./view.ts";
 
 export type Opened =
   /** 選んだ端末がどこにあるかを、まだ読めていない。 */
@@ -34,8 +34,8 @@ export class Workspace {
   #selection: Selection | null = null;
   /** 開き直してから、初めて見せるまで。 */
   #resuming = false;
-  /** 全面にした端末の住所。このブラウザの中だけのこと。 */
-  #zoomed: string | null = null;
+  /** 全面にしたもの。このブラウザの中だけのこと。 */
+  #zoomed: Zoomed | null = null;
   /** 一覧から選んだ端末の `key`。`Pane` ができる前から、重ねた裏にあっても見せると決めるため。 */
   #picked: string | null = null;
   /** space で最後に見ていたタブ。 */
@@ -58,14 +58,19 @@ export class Workspace {
     return this.#state;
   }
 
-  /** 人が一覧かタブの段から、タブを選んだ。前に見ていた端末か、アプリで見えている初めの端末を打つ先にする。 */
+  /**
+   * 人が一覧かタブの段から、タブを選んだ。前に見ていた端末か、アプリで見えている初めの端末を打つ先にする。
+   * 見える端末がなければ、見えている初めのビューアー。
+   */
   openTab({ machine, tab }: TabPlace): void {
     const visible = visibleTerminalsOf(tab);
     const last = this.#lastTerminals.get(keyOf(machine, tab.id));
     // 狭い画面では、重ねた裏の端末も、段から選んで見る。
     const isOpenable = last !== undefined && (this.wide.get() ? visible : terminalsOf(tab)).includes(last);
+    const address = isOpenable ? last : (visible[0] ?? null);
+    const viewer = address === null ? (placePanes(tab).find(({ pane }) => pane.content.kind === "mod")?.pane.id ?? null) : null;
     this.#picked = null;
-    this.#go({ machine, tab: tab.id, address: isOpenable ? last : (visible[0] ?? null) });
+    this.#go({ machine, tab: tab.id, address, viewer });
     this.#chooseOnly();
   }
 
@@ -80,7 +85,7 @@ export class Workspace {
     const here = this.#view?.place;
     const place = tabs.find(({ machine, tab }) => machine === here?.machine && tab.id === here.tab.id) ?? tabs[0];
     this.#picked = key;
-    this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address } : { ...routes[0], tab: null });
+    this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address, viewer: null } : { ...routes[0], tab: null, viewer: null });
     this.panes.active?.choose();
   }
 
@@ -90,17 +95,30 @@ export class Workspace {
     this.panes.shown.get(key)?.choose();
   }
 
-  /** 端末を 1 つだけ全面にするか、元の並びに戻す。 */
+  /** 人が、いま開いているタブのビューアーを 1 つ選んだ。打つ先をビューアーに移し、どの端末にも打たない。 */
+  chooseViewer(key: string): void {
+    const view = this.#view;
+    const viewer = view?.viewers.find((viewer) => viewer.key === key);
+    if (!view?.place || !viewer || view.viewer?.key === key) return;
+    this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: null, viewer: viewer.id };
+    goTo(this.#selection);
+    this.#update();
+  }
+
+  /** 端末かビューアーを 1 つだけ全面にするか、元の並びに戻す。 */
   toggleZoom(key: string): void {
     const view = this.#view;
     const terminal = view?.terminals.find((terminal) => terminal.key === key);
-    if (!view || !terminal) return;
+    const viewer = view?.viewers.find((viewer) => viewer.key === key);
+    if (!view || (!terminal && !viewer)) return;
     // 重ねた裏にあるものは、打つ先にしている間だけ、全面で見えている。
     const isBehind = view.zoomed && this.#zoomed === null;
-    this.#zoomed = view.zoomed ? null : terminal.address;
-    if (isBehind) return this.#go(this.#selection && { ...this.#selection, address: null });
+    const zoomed: Zoomed | null = terminal ? { kind: "terminal", address: terminal.address } : viewer ? { kind: "viewer", id: viewer.id } : null;
+    this.#zoomed = view.zoomed ? null : zoomed;
+    if (isBehind) return this.#go(this.#selection && { ...this.#selection, address: null, viewer: null });
     this.#update();
-    this.choose(key);
+    if (terminal) this.choose(key);
+    else this.chooseViewer(key);
   }
 
   /** 履歴にあるものを開く。`resumed` は、ページを開き直したとき。人が今選んだのではないので、端末の大きさを変えない。 */
@@ -131,7 +149,7 @@ export class Workspace {
     const view = this.#view;
     const terminal = view?.terminals.find((terminal) => terminal.key === key);
     if (!view?.place || !terminal || view.active?.key === key) return;
-    this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: terminal.address };
+    this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: terminal.address, viewer: null };
     goTo(this.#selection);
     this.#update();
   }
@@ -171,7 +189,7 @@ export class Workspace {
     if (this.#resuming && isOver) {
       // 見せる最後の画面がないので、同じタブのほかの端末か、一覧から始める。
       this.#resuming = false;
-      this.#selection = view.place && { machine: view.place.machine, tab: view.place.tab.id, address: null };
+      this.#selection = view.place && { machine: view.place.machine, tab: view.place.tab.id, address: null, viewer: null };
       if (!this.#selection) forgetSelection();
       return this.#open(sources);
     }
@@ -179,7 +197,7 @@ export class Workspace {
     const { place, active } = view;
     if (place && (place.machine !== selection.machine || place.tab.id !== selection.tab)) {
       // 打つ先の端末が移った先のタブに、付いていった。そこで端末が閉じられても、元のタブに飛ばない。
-      this.#selection = { machine: place.machine, tab: place.tab.id, address: active?.address ?? null };
+      this.#selection = { machine: place.machine, tab: place.tab.id, address: active?.address ?? null, viewer: null };
       goTo(this.#selection);
     } else if (selection.address === null && active) {
       // 打つ先が決まっていなくても、狭い画面では、初めの端末を見せる。並びが変わっても、打つ先が替わらないように、決めておく。

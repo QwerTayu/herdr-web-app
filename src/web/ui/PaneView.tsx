@@ -98,12 +98,12 @@ type OtherProps = { readonly content: Exclude<Slot["content"], { kind: "terminal
 
 /** 端末ではない場所。mod は、名前だけを見せる。 */
 export function OtherPlace({ content, rect }: OtherProps) {
-  const isMod = content.kind === "mod";
+  const isMod = content.kind === "viewer";
   return (
     <section class="slot" style={placeStyle(rect)}>
       <div class="pane">
         <header class="head">
-          <span class="name">{isMod ? viewerName(content.viewer) : "表示できない場所"}</span>
+          <span class="name">{isMod ? viewerName(content.viewer.viewer) : "表示できない場所"}</span>
         </header>
         <p class="notice">
           {isMod ? "ここは Herdr アプリの mod です。ブラウザではまだ表示できません。" : "この場所は、ブラウザでは表示できません。"}

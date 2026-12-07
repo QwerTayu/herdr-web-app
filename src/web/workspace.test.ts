@@ -205,7 +205,7 @@ describe("端末を選ぶと", () => {
     await mount();
     second?.focused(true);
     expect(active()).toBe("t2");
-    expect(history.entries).toEqual(["list", { machine: "box", tab: "dev", address: "t2" }]);
+    expect(history.entries).toEqual(["list", { machine: "box", tab: "dev", address: "t2", viewer: null }]);
     second?.typed("ls");
     expect(socket.typed(socket.attaches[1]?.channel ?? 0)).toBe("ls");
   });
@@ -264,6 +264,61 @@ describe("全面にすると", () => {
   });
 });
 
+describe("ビューアー", () => {
+  const image = (id: string, file: string) => ({ id, type: "block", content: { mod: "image-view", props: { file } } });
+  const viewerKey = (id: string) => {
+    const view = opened();
+    return (view?.kind === "view" && view.view.viewers.find((viewer) => viewer.id === id)?.key) || "";
+  };
+  const target = () => {
+    const view = opened();
+    return view?.kind === "view" ? (view.view.viewer?.id ?? view.view.active?.address ?? null) : null;
+  };
+  /** 端末の大きさや、打っていることを伝えるフレーム。 */
+  const acts = () => socket.frames.filter(({ kind }) => kind === "resize" || kind === "focus" || kind === "data");
+
+  test("押すと、打つ先がビューアーに移る。端末はつないだまま、大きさもフォーカスも変えない。端末を押すと戻る", async () => {
+    await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
+    openTab("dev");
+    const [screen] = browsers;
+    await mount();
+    expect([shown(), active(), target()]).toEqual([["t1"], "t1", "t1"]);
+    const before = acts().length;
+    workspace.chooseViewer(viewerKey("photo"));
+    expect([shown(), active(), target()]).toEqual([["t1"], null, "photo"]);
+    expect(history.entries.at(-1)).toEqual({ machine: "box", tab: "dev", address: null, viewer: "photo" });
+    expect(acts().slice(before)).toEqual([]);
+
+    screen?.focused(true);
+    expect([active(), target()]).toEqual(["t1", "t1"]);
+  });
+
+  test("見える端末のないタブを開くと、見えている初めのビューアーが打つ先になる", async () => {
+    await rewrite({ spaces: [{ id: "web", tabs: [tab("dev", "t1"), { id: "shots", root: { type: "row", children: [image("a", "/a.png"), image("b", "/b.png")] } }] }] });
+    openTab("shots");
+    expect([shown(), target()]).toEqual([[], "a"]);
+  });
+
+  test("全面にすると、ビューアーだけになり、端末から離れる。戻すと、またつなぐ", async () => {
+    await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
+    openTab("dev");
+    await mount();
+    workspace.toggleZoom(viewerKey("photo"));
+    const view = opened();
+    expect([shown(), target(), view?.kind === "view" && view.view.zoomed]).toEqual([[], "photo", true]);
+    workspace.toggleZoom(viewerKey("photo"));
+    await mount();
+    expect([shown(), active(), target(), attaches()]).toEqual([["t1"], null, "photo", ["t1 chosen", "t1"]]);
+  });
+
+  test("開き直すと、前に打つ先だったビューアーに戻る", async () => {
+    await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
+    workspace.follow({ machine: "box", tab: "dev", address: null, viewer: "photo" }, true);
+    await mount();
+    expect([shown(), active(), target(), attaches()]).toEqual([["t1"], null, "photo", ["t1"]]);
+  });
+});
+
 describe("アプリで並びが変わったら", () => {
   test("分かれた端末が増え、打っている端末はつないだまま", async () => {
     openTab("logs");
@@ -302,7 +357,7 @@ describe("アプリで並びが変わったら", () => {
     await rewrite({ spaces: [web, draft("t4")] });
     const view = opened();
     expect([view?.kind === "view" && view.view.place?.tab.id, shown(), active()]).toEqual(["draft", ["t4"], null]);
-    expect(history.entries).toEqual(["list", { machine: "box", tab: "draft", address: "t1" }]);
+    expect(history.entries).toEqual(["list", { machine: "box", tab: "draft", address: "t1", viewer: null }]);
   });
 
   test("見ているだけのときに重ねた表が替わったら、アプリと同じに見せる。人が選ぶまで、打つ先も大きさも決めない", async () => {
@@ -335,7 +390,7 @@ describe("アプリで並びが変わったら", () => {
 
   test("狭い画面で、打つ先が決まらないまま見せた端末も、左に端末が足されて、ほかに替わらない", async () => {
     wide.set(false);
-    workspace.follow({ machine: "box", tab: "dev", address: null });
+    workspace.follow({ machine: "box", tab: "dev", address: null, viewer: null });
     await mount();
     expect(active()).toBe("t1");
     const typing = workspace.panes.active;
@@ -403,13 +458,13 @@ describe("開き直したら、前に見ていた端末が終わっていたと�
   beforeEach(() => wide.set(false));
 
   test("同じタブの端末を見せる。大きさは変えない", async () => {
-    workspace.follow({ machine: "box", tab: "dev", address: "gone" }, true);
+    workspace.follow({ machine: "box", tab: "dev", address: "gone", viewer: null }, true);
     await mount();
     expect([active(), attaches()]).toEqual(["t1", ["t1"]]);
   });
 
   test("タブもなければ、一覧から始まる", () => {
-    workspace.follow({ machine: "box", tab: "gone", address: "gone" }, true);
+    workspace.follow({ machine: "box", tab: "gone", address: "gone", viewer: null }, true);
     expect([opened(), history.state]).toEqual([null, "list"]);
   });
 
@@ -448,7 +503,7 @@ test("開き直したページでは、並びを読むまで待ってから、�
     browsers.push(input);
     return new Screen(input);
   });
-  again.follow({ machine: "box", tab: "dev", address: "t2" }, true);
+  again.follow({ machine: "box", tab: "dev", address: "t2", viewer: null }, true);
   expect(again.state.get().opened).toEqual({ kind: "waiting", machine });
   socket.open();
   await settle();
