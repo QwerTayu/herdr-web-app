@@ -48,7 +48,7 @@ export function PaneView({ pane, viewed, rect, active, head, children }: Props) 
       <div class="pane">
         {head && (
           <header class="head" onMouseDown={keepFocus} onClick={head.choose}>
-            <ProgramIcon isAgent={viewed.status !== null} />
+            <ProgramIcon terminal={viewed.terminal} />
             <span class="name">{nameOfViewed(viewed)}</span>
             <small>{viewed.terminal && folderOf(viewed.terminal)}</small>
             <EndLabel pane={pane} />

@@ -160,7 +160,7 @@ function Row({ listed, name, detail, isOnline, depth = 0, selected, open }: RowP
       onMouseDown={keepFocus}
       onClick={() => open(listed)}
     >
-      <ProgramIcon isAgent={listed.status !== null} />
+      <ProgramIcon terminal={listed.terminal} />
       <span class="name">{name}</span>
       <small>{detail}</small>
       <StatusMark status={listed.status} idle />

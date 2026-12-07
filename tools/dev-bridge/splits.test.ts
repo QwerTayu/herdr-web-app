@@ -16,17 +16,20 @@ const ROOT = join(import.meta.dirname, "../..");
 /** dist/web と dist/page-test は、同時に動くほかのテストが使う。 */
 const BUILT = "dist/splits-test";
 
-const agent = (address: string, state: string, fields: Partial<Terminal> = {}) =>
-  terminal(address, { status: { state, msg: "", app: null }, cwd: "/home/me/code/app", ...fields });
+/** 状態を伝えているエージェント。`app` は名乗った名前。 */
+const agent = (address: string, state: string, app: string, fields: Partial<Terminal> = {}) =>
+  terminal(address, { status: { state, msg: "", app }, cwd: "/home/me/code/app", ...fields });
+/** いま前で `argv` が動いている。 */
+const runs = (...argv: string[]): Partial<Terminal> => ({ foreground: { name: argv[0] ?? "", argv, cwd: "/home/user" } });
 const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
 const tab = (id: string, root: object) => ({ id, name: id, root });
 
 const TERMINALS = [
-  agent("t1", "blocked", { title: "直す" }),
+  agent("t1", "blocked", "codex", { title: "直す" }),
   terminal("t2", { title: "test" }),
-  terminal("t3", { title: "server" }),
-  agent("t4", "working", { title: "書く" }),
-  terminal("loose", { title: "どこにもない" }),
+  terminal("t3", { title: "server", ...runs("node", "/home/user/app/node_modules/.bin/vite") }),
+  agent("t4", "working", "antigravity", { title: "書く" }),
+  terminal("loose", { title: "どこにもない", ...runs("my-tool") }),
 ];
 /** t1 が左の 3/5、右の上に t2、下に t3。 */
 const SPLIT = {
@@ -154,6 +157,33 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
   const active = () => page.$$eval('[data-active="true"]', (slots) => slots.map((slot) => slot.getAttribute("aria-label")));
   const untilActive = (title: string | null) => until(async () => (await active())[0] === (title ?? undefined));
   const rowsIn = (selector: string) => page.$$eval(`${selector} .name`, (names) => names.map((name) => name.textContent));
+  /**
+   * `selector` の中の、プログラムの絵の名前と描き方。絵は、ページと同じところから読めて、描けるものに限る。
+   * 単色の絵は、周りの文字の色で塗ってあるものに限る。
+   */
+  const programsIn = (selector: string) =>
+    page.$$eval(`${selector} .program`, (icons) =>
+      Promise.all(
+        icons.map(async (icon) => {
+          const picture = icon.querySelector("img");
+          const tint = icon.querySelector(".tint");
+          const style = (node: Element) => node.ownerDocument.defaultView?.getComputedStyle(node);
+          const url = picture?.src ?? (tint && /^url\("(.+)"\)$/.exec(style(tint)?.maskImage ?? "")?.[1]) ?? null;
+          const drawn =
+            url !== null &&
+            new URL(url).origin === location.origin &&
+            (await new Promise((resolve) => {
+              const image = new Image();
+              image.onload = () => resolve(image.naturalWidth > 0);
+              image.onerror = () => resolve(false);
+              image.src = url;
+            })) &&
+            (!tint || style(tint)?.backgroundColor === style(icon)?.color);
+          const kind = picture ? "絵" : tint ? "単色" : "端末の絵";
+          return `${icon.getAttribute("aria-label") ?? "名前なし"}: ${kind}${url && !drawn ? "（描けない）" : ""}`;
+        }),
+      ),
+    );
   const untilShown = (title: string) => page.waitForFunction(`document.querySelector(${JSON.stringify(screenOf(title))})?.textContent.includes("$")`);
   const focused = () => page.evaluate('document.activeElement.closest(".slot")?.getAttribute("aria-label") ?? document.activeElement.tagName');
   const fontOf = (title: string) =>
@@ -1093,6 +1123,25 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await untilShown("server");
       const last = await rectOf(".terminals .tab:last-child");
       expect(last.x + last.width).toBeLessThanOrEqual(size.width);
+    });
+  });
+
+  // t1 は codex、t4 は Antigravity と名乗ったエージェント。t2 は bash、t3 は node で動かす vite（絵は入れていない）、
+  // どのタブにもない端末は、表にないプログラム。
+  describe("プログラムごとに、Herdr アプリと同じ絵と名前を出す", () => {
+    test("PC の一覧・Agents・タブの段・端末の見出し", async () => {
+      await openSplit(DEVICES.desktop);
+      await page.waitForSelector('.agents [data-address="t4"]');
+      expect(await programsIn(".agents")).toEqual(["Codex: 絵", "Antigravity: 絵"]);
+      expect(await programsIn(".machine")).toEqual(["my-tool: 端末の絵"]);
+      expect(await programsIn(".tabs")).toEqual(["Codex: 絵", "Antigravity: 絵"]);
+      expect(await programsIn(".slot .head")).toEqual(["Codex: 絵", "bash: 単色", "Vite: 端末の絵"]);
+    });
+
+    test("iPhone のタブの段と端末の段", async () => {
+      await openSplit(DEVICES.iphone);
+      expect(await programsIn(".top .tabs:not(.terminals)")).toEqual(["Codex: 絵", "Antigravity: 絵"]);
+      expect(await programsIn(".terminals")).toEqual(["Codex: 絵", "bash: 単色", "Vite: 端末の絵"]);
     });
   });
 });

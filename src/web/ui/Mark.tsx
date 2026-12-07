@@ -1,4 +1,6 @@
+import type { Terminal } from "../../protocol/index.ts";
 import type { AgentStatus } from "../layout.ts";
+import { programOf } from "../programs.ts";
 import { Icon } from "./Icon.tsx";
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
@@ -21,9 +23,39 @@ export function StatusMark({ status, idle = false }: MarkProps) {
   return <i class={`mark ${status}`} role="img" aria-label={label} title={label} />;
 }
 
-/** エージェントか、ほかの端末か。 */
-export const ProgramIcon = ({ isAgent }: { isAgent: boolean }) => (
-  <span class={`program ${isAgent ? "agent" : ""}`}>
-    <Icon name={isAgent ? "agent" : "terminal"} />
-  </span>
+/**
+ * 組み立てに入れた絵。ファイルの名前（`claude.svg`）から、公開する場所へ。どれも別のファイルにして、同じところから読む。
+ * Content-Security-Policy が、data: の画像を許さないため。
+ */
+const PICTURES: ReadonlyMap<string, string> = new Map(
+  Object.entries(import.meta.glob<string>("./programs/*.svg", { query: "?no-inline", import: "default", eager: true })).map(
+    ([path, url]) => [path.slice("./programs/".length), url],
+  ),
 );
+
+/**
+ * プログラムの絵。名前は、指を載せたときと読み上げに出す。Herdr アプリと同じに、単色の絵は周りの文字の色で、
+ * ほかは絵の色のまま描く。絵を入れていないプログラムと、まだわからない端末は、端末の絵にする。
+ */
+export function ProgramIcon({ terminal }: { terminal: Terminal | null }) {
+  const program = terminal && programOf(terminal);
+  if (!program) {
+    return (
+      <span class="program" aria-hidden="true">
+        <Icon name="terminal" />
+      </span>
+    );
+  }
+  const picture = PICTURES.get(program.icon);
+  return (
+    <span class="program" role="img" aria-label={program.name} title={program.name}>
+      {!picture ? (
+        <Icon name="terminal" />
+      ) : program.tint ? (
+        <i class="tint" style={{ "--picture": `url("${picture}")` }} />
+      ) : (
+        <img src={picture} alt="" />
+      )}
+    </span>
+  );
+}

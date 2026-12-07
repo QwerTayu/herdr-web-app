@@ -1,6 +1,7 @@
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { Terminal } from "../../protocol/index.ts";
-import { type AgentStatus, tabName, tabStatus, terminalsOf } from "../layout.ts";
+import { type AgentStatus, leadOf, tabName, tabStatus } from "../layout.ts";
 import type { TabPlace } from "../overview.ts";
 import { shortNameOf } from "../terminals.ts";
 import type { View, ViewedTerminal } from "../view.ts";
@@ -12,20 +13,20 @@ import { ProgramIcon, StatusMark } from "./Mark.tsx";
 type TabProps = {
   readonly name: string;
   readonly status: AgentStatus | null;
-  /** 端末のないタブでは null。 */
-  readonly isAgent: boolean | null;
+  /** プログラムの絵。 */
+  readonly icon: ComponentChildren;
   readonly isCurrent: boolean;
   readonly press: () => void;
 };
 
-function Tab({ name, status, isAgent, isCurrent, press }: TabProps) {
+function Tab({ name, status, icon, isCurrent, press }: TabProps) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (isCurrent) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [isCurrent, name]);
   return (
     <button type="button" class="tab" ref={button} aria-current={isCurrent} onMouseDown={keepFocus} onClick={press}>
-      {isAgent !== null && <ProgramIcon isAgent={isAgent} />}
+      {icon}
       <span class="name">{name}</span>
       <StatusMark status={status} />
     </button>
@@ -46,13 +47,13 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
   return (
     <nav class="tabs" aria-label="タブ">
       {space.tabs.map((tab) => {
-        const status = tabStatus(tab, terminals);
+        const lead = leadOf(tab, terminals);
         return (
           <Tab
             key={tab.id}
             name={tabName(space, tab, terminals)}
-            status={status}
-            isAgent={terminalsOf(tab).length > 0 ? status !== null : null}
+            status={tabStatus(tab, terminals)}
+            icon={lead && <ProgramIcon terminal={lead} />}
             isCurrent={tab === current}
             press={() => go(() => workspace.openTab({ machine, space, tab }))}
           />
@@ -77,7 +78,7 @@ export function TerminalRow({ view: { terminals, active }, workspace, go }: Term
           key={viewed.key}
           name={nameOfViewed(viewed)}
           status={viewed.status}
-          isAgent={viewed.status !== null}
+          icon={<ProgramIcon terminal={viewed.terminal} />}
           isCurrent={viewed.key === active?.key}
           press={() => go(() => workspace.choose(viewed.key))}
         />

@@ -123,10 +123,15 @@ export function tabStatus(tab: Tab, terminals: readonly Terminal[]): AgentStatus
   return worstStatus(terminalsIn(tab, terminals).map(agentStatus));
 }
 
+/** タブの代わりに名前と絵を見せる端末。エージェントがあれば最初のもの、なければ最初の端末。 */
+export function leadOf(tab: Tab, terminals: readonly Terminal[]): Terminal | null {
+  const found = terminalsIn(tab, terminals);
+  return found.find(agentStatus) ?? found[0] ?? null;
+}
+
 /** 人が付けた名前。なければ、エージェントか、最初の端末の名前。端末もなければ、何番目のタブか。 */
 export function tabName(space: Space, tab: Tab, terminals: readonly Terminal[]): string {
-  const found = terminalsIn(tab, terminals);
-  const lead = found.find(agentStatus) ?? found[0];
+  const lead = leadOf(tab, terminals);
   return tab.name || (lead ? shortNameOf(lead) : String(space.tabs.indexOf(tab) + 1));
 }
 
