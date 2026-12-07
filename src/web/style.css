@@ -1526,6 +1526,7 @@ small {
   border-radius: 12px;
   box-shadow: 0 12px 40px #000a;
   font-size: 13px;
+  outline: none;
 }
 
 .dialog[data-action="open"] {

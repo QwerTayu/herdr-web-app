@@ -133,6 +133,23 @@ function useAppKeys(workspace: Workspace, actions: Actions, openMenu: (target: T
   }, [workspace]);
 }
 
+/** 中で止まるフォーカスの行き先。 */
+const STOPS = "button:not(:disabled), input:not(:disabled)";
+
+/**
+ * 開いている間は、フォーカスを中に閉じ込める。抜けると、後ろの端末に移り、
+ * メニューを開いたまま打った文字や Esc が端末に届いてしまう。行き先がなければ、器そのものに戻す。
+ */
+function trapTab(root: HTMLElement | null, event: KeyboardEvent): void {
+  if (event.key !== "Tab" || !root) return;
+  event.preventDefault();
+  const stops = [...root.querySelectorAll<HTMLElement>(STOPS)];
+  if (stops.length === 0) return root.focus({ preventScroll: true });
+  const at = stops.indexOf(document.activeElement as HTMLElement);
+  const next = event.shiftKey ? (at < 0 ? stops.length - 1 : at - 1) : at + 1;
+  stops[(next + stops.length) % stops.length]?.focus();
+}
+
 /** 「+」のボタン。 */
 export function NewButton({ control, target }: { control: NewMenuControl; target: Target | null }) {
   return (
@@ -184,6 +201,7 @@ function Menu({ workspace, target, anchor, sheet, close, actions }: MenuProps) {
         return actions.agent(target, agent);
       }
     }
+    trapTab(root.current, event);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const buttons = [...(root.current?.querySelectorAll<HTMLButtonElement>("button.item:not(:disabled)") ?? [])];
@@ -286,6 +304,7 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
   const [busy, setBusy] = useState(false);
   const [at, setAt] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -311,7 +330,8 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
       live = false;
     };
   }, []);
-  useLayoutEffect(() => input.current?.focus(), [repo]);
+  // 読み込み中、git の外、エラーのときは入力欄が出ない。小窓そのものにフォーカスを移し、Esc を受けられるようにする。
+  useLayoutEffect(() => (input.current ?? root.current)?.focus({ preventScroll: true }), [repo]);
 
   const shown = useMemo(() => filterCheckouts(checkouts ?? [], text), [checkouts, text]);
   const terminals = source?.terminals ?? [];
@@ -345,6 +365,7 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
       event.preventDefault();
       return close();
     }
+    trapTab(root.current, event);
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
       return action === "new" ? void create() : open(shown[at]);
@@ -378,7 +399,16 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
   return (
     <>
       <div class="scrim" onClick={close} />
-      <div class={sheet ? "dialog sheet" : "dialog"} data-action={action} role="dialog" aria-modal="true" aria-label={title} onKeyDown={keyDown}>
+      <div
+        ref={root}
+        class={sheet ? "dialog sheet" : "dialog"}
+        data-action={action}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        onKeyDown={keyDown}
+      >
         <header>
           <h2>{title}</h2>
           {action === "open" && checkouts && <small>{shown.length === checkouts.length ? `${checkouts.length} checkouts` : `${shown.length}/${checkouts.length} checkouts`}</small>}

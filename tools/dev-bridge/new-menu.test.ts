@@ -195,6 +195,9 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await until(async () => !(await items()).includes("Checking installed agents…"));
   }
   const attachOf = (core: Core, address: string) => until(() => lineOf(core).attaches.findLast((attach) => attach.terminal === address));
+  /** その core の端末に届いた打鍵を、全部つなげたもの。 */
+  const typedTo = (core: Core) => lineOf(core).attaches.map(({ channel }) => lineOf(core).typed(channel)).join("");
+  const focusedIn = (selector: string) => page.evaluate((selector) => document.activeElement?.closest(selector) !== null, selector);
 
   test("PC: タブが 1 つでもタブの段を出し、右端の「+」でアプリと同じ中身のメニューを出す", async () => {
     await openWeb(DEVICES.desktop);
@@ -269,6 +272,16 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     lineOf(box).documentChanged();
     await until(async () => (await tabNames()).join() === "zsh,t100");
     expect(lineOf(box).attaches.filter(({ terminal }) => terminal === "t100")).toHaveLength(1);
+  });
+
+  test("PC: メニューを開いている間は、Tab で後ろの端末にフォーカスが抜けない", async () => {
+    box.exec.answer = (call) => (isStatus(call) ? NO_WINDOW : isCheck(call) ? installed("claude") : { refuse: "spawn_failed" });
+    await openWeb(DEVICES.desktop);
+    await openMenu(".tabs .new");
+    for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
+    expect(await focusedIn(".menu")).toBe(true);
+    await page.keyboard.type("ls");
+    expect(typedTo(box)).toBe("");
   });
 
   test("PC: 打っている端末の cwd が空なら、その space のフォルダで始める", async () => {
@@ -471,6 +484,31 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await page.locator(".dialog ::-p-text(やめる)").click();
       await until(async () => (await page.$(".dialog")) === null);
       expect(box.exec.calls.some(({ argv }) => argv[1] === "worktree")).toBe(false);
+    });
+
+    test("入力欄のない小窓も、Esc で閉じて、Tab で後ろの端末に抜けない", async () => {
+      // git の外。入力欄もボタンも出ないので、フォーカスの行き先がなくなっていた。
+      box.exec.answer = (call) =>
+        call.argv[0] === "git"
+          ? { code: 128, stderr: "fatal: not a git repository" }
+          : isHome(call)
+            ? { code: 0, stdout: "/home/me" }
+            : isStatus(call)
+              ? NO_WINDOW
+              : isCheck(call)
+                ? installed()
+                : { refuse: "spawn_failed" };
+      await openWeb(DEVICES.desktop);
+      await openMenu(".tabs .new");
+      await press("New worktree…");
+      await page.waitForSelector(".dialog ::-p-text(git のリポジトリの中ではありません)");
+      await shot("pc-not-git");
+      for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+      expect(await focusedIn(".dialog")).toBe(true);
+      await page.keyboard.type("ls");
+      expect(typedTo(box)).toBe("");
+      await page.keyboard.press("Escape");
+      await until(async () => (await page.$(".dialog")) === null);
     });
 
     test("New worktree（横向きの iPhone でキーボードが出たとき）: 見える高さに収め、中をスクロールしてボタンに届く", async () => {
