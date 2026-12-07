@@ -24,7 +24,6 @@ export {
   readText,
   resolveRelativePath,
   stampOf,
-  statFile,
 } from "./file.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 export {

@@ -173,14 +173,12 @@ export async function readText(call: Call, options: ReadOptions): Promise<string
 }
 
 /**
- * ファイルの大きさと、書き換えた時刻（秒）をつないだもの。書き換わったかを比べるためだけに使う。
+ * 書き換わったかを比べるための見分け。`STAT` が出す大きさ・inode・更新時刻をつないだもの。
+ * 読む前と後を比べる `readFile` と同じものを見るので、見る部品は 1 つで足りる。
  * リンクは、その先のファイルを見る。読めなければ FileError。
  */
 export async function stampOf(call: Call, file: FilePlace): Promise<string> {
-  const { code, stdout, stderr } = await run(call, file.on, ["sh", "-c", STAMP, "sh", file.path]);
-  const stamp = new TextDecoder().decode(stdout).trim();
-  if (code === 0 && /^\d+ \d+$/.test(stamp)) return stamp;
-  throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
+  return (await statOf(call, file)).identity;
 }
 
 /** フォルダの中の、ふつうのファイルの名前。`.` で始まるものは入らない。並びは決まっていない。 */
@@ -211,25 +209,13 @@ const STAT = [
 const PIECE = `[ -f "$1" ] || exit ${NOT_FILE}; exec dd if="$1" bs=${BLOCK} skip="$2" count="$3"`;
 /** リンクと `..` は、dd がファイルを開くときと同じに、リンクの先でたどる（`-P`）。 */
 const LIST = `cd -P -- "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
-// stat の書き方は、Linux（GNU）と macOS（BSD）で違う。GNU の形を先に試す。BSD の stat は -c を知らずに失敗する。
-const STAMP = `[ -f "$1" ] || exit ${GONE}; stat -L -c '%s %Y' "$1" 2>/dev/null || exec stat -L -f '%z %m' "$1"`;
 const CURL_TOO_BIG = 63;
-/** 大きさと書き換えた時刻の指紋。`statFile` が使う。 */
-const FINGERPRINT = `[ -d "$1" ] && exit ${FOLDER}; [ -e "$1" ] || exit ${GONE}; [ -f "$1" ] || exit ${NOT_FILE}; [ -r "$1" ] || exit ${DENIED}; stat -L -c '%s:%y' "$1" 2>/dev/null || stat -L -f '%z:%Fm' "$1" 2>/dev/null || stat -L -f '%z:%m' "$1"`;
 const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [GONE, "missing"],
   [FOLDER, "folder"],
   [NOT_FILE, "notFile"],
   [DENIED, "denied"],
 ]);
-
-/** ファイルの大きさと書き換えた時刻の指紋。macOS と Linux の両方で動く。 */
-export async function statFile(call: Call, { path, on }: FilePlace): Promise<string> {
-  const { code, stdout, stderr } = await run(call, on, ["sh", "-c", FINGERPRINT, "sh", path]);
-  const stamp = new TextDecoder().decode(stdout).trim();
-  if (code === 0 && /^\d+:.+$/.test(stamp)) return stamp;
-  throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
-}
 
 /** ネットの画像をマシンが `curl` で取って返す。http と https のほかは取らない。 */
 export async function fetchRemoteFile(call: Call, url: HttpUrl, on: string | null = null): Promise<Uint8Array<ArrayBuffer>> {

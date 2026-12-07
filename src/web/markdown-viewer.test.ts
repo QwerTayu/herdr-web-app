@@ -159,7 +159,7 @@ class FakeViewerFiles implements ViewerFiles {
   readonly files = new Map<string, { bytes: Uint8Array<ArrayBuffer>; stamp: string }>();
   readonly remote = new Map<string, Uint8Array<ArrayBuffer>>();
   readonly reads: string[] = [];
-  readonly stats: string[] = [];
+  readonly stamps: string[] = [];
   readonly remotes: string[] = [];
   offline = false;
   #online: (() => void)[] = [];
@@ -181,12 +181,8 @@ class FakeViewerFiles implements ViewerFiles {
     return [];
   }
 
-  stamp(target: AbsolutePath): Promise<string> {
-    return this.stat(target);
-  }
-
-  async stat(target: AbsolutePath): Promise<string> {
-    this.stats.push(target);
+  async stamp(target: AbsolutePath): Promise<string> {
+    this.stamps.push(target);
     if (this.offline) throw new DisconnectedError("切れている");
     const entry = this.files.get(target);
     if (!entry) throw new FileError("missing");

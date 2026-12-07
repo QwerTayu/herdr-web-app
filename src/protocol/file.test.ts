@@ -31,7 +31,6 @@ import {
   readText,
   resolveRelativePath,
   stampOf,
-  statFile,
 } from "./file.ts";
 
 type Params = { readonly argv: readonly string[]; readonly on?: string; readonly timeout?: number };
@@ -359,21 +358,29 @@ describe("書き換わったかを見る", () => {
     writeFileSync(file, "first");
     utimesSync(file, 1_700_000_000, 1_700_000_000);
     const before = await stamp("watched.pdf");
-    expect(before).toBe("5 1700000000");
+    // 大きさ・inode・更新時刻。読む前と後を比べる readFile と同じもの。
+    expect(before).toMatch(/^5 \d+ 1700000000$/);
     expect(await stamp("watched.pdf")).toBe(before);
     utimesSync(file, 1_700_000_000, 1_700_000_100);
-    expect(await stamp("watched.pdf")).toBe("5 1700000100");
+    expect(await stamp("watched.pdf")).toMatch(/^5 \d+ 1700000100$/);
     writeFileSync(file, "second");
     utimesSync(file, 1_700_000_100, 1_700_000_100);
-    expect(await stamp("watched.pdf")).toBe("6 1700000100");
+    expect(await stamp("watched.pdf")).toMatch(/^6 \d+ 1700000100$/);
   });
 
-  test("リンクは、その先のファイルを見る。ないファイルとフォルダは、missing", async () => {
+  test("リンクは、その先のファイルを見る。ないファイルは missing、フォルダは folder", async () => {
     writeFileSync(join(root, "target.pdf"), "target!");
     symlinkSync(join(root, "target.pdf"), join(root, "linked.pdf"));
     expect((await stamp("linked.pdf")).split(" ")[0]).toBe("7");
     mkdirSync(join(root, "a-folder"));
-    expect(await Promise.all(["no-such.pdf", "a-folder"].map((name) => stamp(name).catch(problemOf)))).toEqual(["missing", "missing"]);
+    expect(await Promise.all(["no-such.pdf", "a-folder"].map((name) => stamp(name).catch(problemOf)))).toEqual(["missing", "folder"]);
+  });
+
+  test("md-preview も同じ見分けで、書き換えると変わる", async () => {
+    writeFileSync(join(root, "watch.md"), "# 初め\n");
+    const first = await stamp("watch.md");
+    writeFileSync(join(root, "watch.md"), "# 書き換えたあと\n");
+    expect(await stamp("watch.md")).not.toBe(first);
   });
 });
 
@@ -428,20 +435,7 @@ describe("パス", () => {
   });
 });
 
-describe("更新の指紋とネットの画像", () => {
-  test("大きさと書き換えた時刻の指紋を返し、書き換えると変わる。ないファイルとフォルダは断る", async () => {
-    writeFileSync(join(root, "watch.md"), "# 初め\n");
-    const first = await statFile(coreWith().call, here("watch.md"));
-    expect(first).toMatch(/^\d+:.+$/);
-    writeFileSync(join(root, "watch.md"), "# 書き換えたあと\n");
-    const second = await statFile(coreWith().call, here("watch.md"));
-    expect(second).not.toBe(first);
-
-    mkdirSync(join(root, "watch-dir"), { recursive: true });
-    expect(await statFile(coreWith().call, here("no-such.md")).catch(problemOf)).toBe("missing");
-    expect(await statFile(coreWith().call, here("watch-dir")).catch(problemOf)).toBe("folder");
-  });
-
+describe("ネットの画像", () => {
   test("http と https の URL だけを認め、curl にシェルの外から -- の後ろの 1 要素として渡す", async () => {
     for (const bad of [
       "",

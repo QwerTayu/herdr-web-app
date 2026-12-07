@@ -173,7 +173,7 @@ export class MarkdownViewer {
   }
 
   async #primeStamp(): Promise<void> {
-    const stamp = await this.#files.stat(this.#path).catch(() => null);
+    const stamp = await this.#files.stamp(this.#path).catch(() => null);
     if (!this.#disposed && stamp !== null && this.#stamp === null) {
       this.#stamp = stamp;
     }
@@ -186,7 +186,7 @@ export class MarkdownViewer {
     if (current.load.kind !== "read") return;
     this.#checking = true;
     try {
-      const nextStamp = await this.#files.stat(this.#path);
+      const nextStamp = await this.#files.stamp(this.#path);
       if (this.#disposed) return;
       if (this.#stamp === null) {
         this.#stamp = nextStamp;
