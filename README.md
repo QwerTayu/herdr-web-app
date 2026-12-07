@@ -88,6 +88,7 @@ Herdr アプリの並びは、マシンごとの herdr-core に入っている�
 | 貼り付ける | Cmd+V | Ctrl+V |
 | `^C` を送る | Ctrl+C | 文字を選ばずに Ctrl+C |
 | `^V` を送る | Ctrl+V | Ctrl+Shift+V |
+| 送らずに改行する（Claude Code など） | Shift+Enter か Option+Enter | Shift+Enter か Alt+Enter |
 | ファイルを送っているときに出る、知らせのボタンに移る | Fn+F6 | F6 |
 
 F6 は、知らせが出ていなければ、そのまま端末に届く。もう一度押すか、ボタンを押すと、打つ先の端末に戻る。

@@ -237,6 +237,16 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("\r\r\r\x03\r");
     });
 
+    test("Shift+Enter は、Alt+Enter と同じく改行として届き、Enter は Enter のまま", async () => {
+      await page.keyboard.type("ls");
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("Enter");
+      await page.keyboard.up("Shift");
+      await page.keyboard.type("-a");
+      await page.keyboard.press("Enter");
+      expect(await typedSoFar()).toBe("ls\x1b\r-a\r");
+    });
+
     test("IME が、決めた文字を 1 文字消す", async () => {
       await commit("あい");
       const key = { code: "Backspace", key: "Process", windowsVirtualKeyCode: 229 };

@@ -253,6 +253,19 @@ export class Screen {
     textarea.addEventListener("focus", () => setFocused(true));
     textarea.addEventListener("blur", () => setFocused(false));
     element.addEventListener("keydown", correctKeyCode, { capture: true });
+    // xterm は Shift+Enter を Enter と同じ \r で送るので、Claude Code などで改行できない。Alt+Enter と同じ \x1b\r にする。
+    // 変換中の Enter は、IME が決めるのに使う。
+    element.addEventListener(
+      "keydown",
+      (event) => {
+        const { key, shiftKey, ctrlKey, altKey, metaKey, isComposing, keyCode } = event;
+        if (key !== "Enter" || !shiftKey || ctrlKey || altKey || metaKey || isComposing || keyCode === 229) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.#xterm.input("\x1b\r");
+      },
+      { capture: true },
+    );
     takeTypedText(this.#xterm, element, textarea);
     // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
     const pass = (event: MouseEvent) => {
