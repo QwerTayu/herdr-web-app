@@ -221,7 +221,10 @@ const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
 export async function fetchRemoteFile(call: Call, url: HttpUrl, on: string | null = null): Promise<Uint8Array<ArrayBuffer>> {
   const argv = [
     "curl",
-    "-fsSL",
+    // -q は、いちばん初めの引数でないと効かない。マシンの ~/.curlrc を読ませず、
+    // -g で、URL の [] と {} を curl が複数の URL に展開しないようにする。
+    "-q",
+    "-fsSLg",
     "--proto",
     "=http,https",
     "--proto-redir",

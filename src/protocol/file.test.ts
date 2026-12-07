@@ -1,4 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   appendFileSync,
   chmodSync,
@@ -51,6 +53,19 @@ const runHere = ({ argv: [program = "", ...args], timeout = 60 }: Params, env = 
     timed_out: (ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
     ms: 1,
   };
+};
+
+/** 同じ。ただし、同じプロセスの中のサーバーが答えられるように、待っている間も止めない。 */
+const runThere = async ({ argv: [program = "", ...args] }: Params, env = process.env) => {
+  const ran = await new Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }>((resolve) => {
+    const child = spawn(program, args, { env });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (piece: Buffer) => stdout.push(piece));
+    child.stderr.on("data", (piece: Buffer) => stderr.push(piece));
+    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }));
+  });
+  return { ...ran, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64"), truncated: false, timed_out: false, ms: 1 };
 };
 
 /** 頼まれたものを `exec` に渡し、何を頼まれたかを覚える core。 */
@@ -470,7 +485,8 @@ describe("ネットの画像", () => {
         on: "box2",
         argv: [
           "curl",
-          "-fsSL",
+          "-q",
+          "-fsSLg",
           "--proto",
           "=http,https",
           "--proto-redir",
@@ -492,5 +508,35 @@ describe("ネットの画像", () => {
     expect(await fetchRemoteFile(truncated.call, url).catch(problemOf)).toBe("tooBig");
     const failed = coreWith(() => ({ code: 22, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 }));
     expect(await fetchRemoteFile(failed.call, url).catch(problemOf)).toBe("failed");
+  });
+
+  test("本物の curl で、URL の [] を展開せず、マシンの ~/.curlrc も読まない", async () => {
+    // 127.0.0.1 の小さなサーバーだけを相手にする。外には出さない。
+    const asked: string[] = [];
+    const leaked: (string | undefined)[] = [];
+    const server = createServer((request, response) => {
+      asked.push(request.url ?? "");
+      leaked.push(request.headers["x-curlrc"] as string | undefined);
+      response.writeHead(200, { "Content-Type": "image/png" });
+      response.end("x");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const home = mkdtempSync(join(tmpdir(), "herdr-curlrc-"));
+    writeFileSync(join(home, ".curlrc"), 'header = "X-Curlrc: leaked"\n');
+    try {
+      // 同じプロセスのサーバーが答えられるように、spawnSync ではなく待てる形で動かす。
+      const core = coreWith((params) => runThere(params, { ...process.env, HOME: home, CURL_HOME: home }));
+      const url = readHttpUrl(`http://127.0.0.1:${port}/img[1-3].png`) as HttpUrl;
+      expect(await fetchRemoteFile(core.call, url)).toEqual(new TextEncoder().encode("x"));
+      // 展開していれば、img1・img2・img3 の 3 回になる。
+      expect(asked).toEqual(["/img[1-3].png"]);
+      expect(leaked).toEqual([undefined]);
+      // -q は、curl の決まりで、いちばん初めの引数でないと効かない。
+      expect(core.calls[0]?.argv[1]).toBe("-q");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
