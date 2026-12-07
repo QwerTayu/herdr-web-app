@@ -357,11 +357,13 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       expect((await drawnPages()).length).toBeLessThanOrEqual(4);
 
       const before = await rectOf('.viewer .page[data-page="2"]');
-      const { x, y, width, height } = await rectOf(".viewer .pdf");
+      // ページの頭の色の帯と「Page 2」の字の間（上から 94 pt ほど。幅に合わせて 0.59 倍）を、2 本の指で広げる。
+      const { x, y } = await rectOf('.viewer .page[data-page="2"]');
+      const at = { x: x + 90, y: y + 56 };
       const cdp = await page.createCDPSession();
       const fingers = (spread: number) => [
-        { x: x + width / 2 - spread, y: y + height / 2, id: 1 },
-        { x: x + width / 2 + spread, y: y + height / 2, id: 2 },
+        { x: at.x - spread / 2, y: at.y, id: 1 },
+        { x: at.x + spread / 2, y: at.y, id: 2 },
       ];
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(20) });
       for (const spread of [50, 90, 130]) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(spread) });
