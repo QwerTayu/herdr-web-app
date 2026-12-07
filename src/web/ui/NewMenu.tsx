@@ -94,7 +94,7 @@ export function useNewMenu(workspace: Workspace): NewMenuControl {
       overlay?.kind === "menu" ? (
         <Menu workspace={workspace} target={overlay.target} anchor={overlay.anchor} sheet={!wide} close={close} actions={actions} />
       ) : overlay?.kind === "worktree" ? (
-        <WorktreeDialog workspace={workspace} target={overlay.target} action={overlay.action} sheet={!wide} close={close} />
+        <WorktreeDialog workspace={workspace} target={overlay.target} action={overlay.action} sheet={!wide} close={close} make={make} />
       ) : null,
   };
 }
@@ -294,10 +294,12 @@ type DialogProps = {
   readonly action: "new" | "open";
   readonly sheet: boolean;
   readonly close: () => void;
+  /** 足して開く。メニューから足すときと同じ道を通り、できた端末に打てるようになる。 */
+  readonly make: (wanted: Wanted) => void;
 };
 
 /** アプリの worktree の小窓と同じ。New は、ブランチの名前から作って space にする。Open は、チェックアウトを選んで開く。 */
-function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps) {
+function WorktreeDialog({ workspace, target, action, sheet, close, make }: DialogProps) {
   const machine = machineOf(workspace, target.machine);
   const exec: Exec = (argv, options) => machine.exec(argv, options);
   const { sources } = useStore(workspace.state);
@@ -353,8 +355,7 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
     try {
       const created = await createWorktree(exec, repo, home, text.trim());
       if ("problem" in created) return setError(created.problem);
-      close();
-      void workspace.maker.make({ kind: "space", machine: target.machine, folder: created.path }, newTerminalSize(workspace));
+      make({ kind: "space", machine: target.machine, folder: created.path });
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown));
     } finally {
@@ -363,10 +364,10 @@ function WorktreeDialog({ workspace, target, action, sheet, close }: DialogProps
   };
   const open = (checkout: Checkout | undefined) => {
     if (!checkout) return;
-    close();
     const space = spaceOf(checkout);
-    if (space) workspace.openSpace(target.machine, space);
-    else void workspace.maker.make({ kind: "space", machine: target.machine, folder: checkout.path }, newTerminalSize(workspace));
+    if (!space) return make({ kind: "space", machine: target.machine, folder: checkout.path });
+    close();
+    workspace.openSpace(target.machine, space);
   };
   const keyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {

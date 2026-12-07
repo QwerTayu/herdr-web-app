@@ -467,6 +467,9 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await page.keyboard.press("Enter");
       const [run] = await until(() => (box.runs.calls.length > 0 ? box.runs.calls : null));
       expect(run?.cwd).toBe("/home/me/.herdr/worktrees/web/new-menu");
+      // Terminal で足したときと同じに、作った端末に打てるようになる。
+      await attachOf(box, "t100");
+      await until(async () => await focusedIn("[data-pane]"));
       expect(run?.labels["herdr.space"]).toMatch(/^sp[0-9a-f]{32}$/);
       const add = box.exec.calls.find(({ argv }) => argv[1] === "worktree" && argv[2] === "add");
       expect(add).toMatchObject({ argv: ["git", "worktree", "add", "-b", "new-menu", "/home/me/.herdr/worktrees/web/new-menu", "HEAD"], cwd: "/home/me/web", timeout: 600 });
