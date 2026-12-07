@@ -295,6 +295,27 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await until(async () => (await page.$(".made")) === null);
   });
 
+  test("PC: アプリが 2 秒で答えなければ、答えないとみなして、ラベルを付けて端末を始める", async () => {
+    box.exec.answer = (call) => (isStatus(call) ? { code: null, timedOut: true } : isCheck(call) ? installed() : { refuse: "spawn_failed" });
+    await openWeb(DEVICES.desktop);
+    await openMenu(".tabs .new");
+    await press("Terminal");
+    await until(() => box.runs.calls.length === 1);
+    expect(box.exec.calls.find(isStatus)?.timeout).toBe(2);
+    expect(box.exec.calls.filter(isDo)).toEqual([]);
+    await until(async () => (await tabNames()).join() === "zsh,t100（仮）");
+  });
+
+  test("PC: 頼んだあとでアプリが時間切れになったら、2 つ作らないように端末は始めず、わからないと出す", async () => {
+    box.exec.answer = (call) => (isStatus(call) ? { code: 0, stdout: "{}" } : isDo(call) ? { code: null, timedOut: true } : { refuse: "spawn_failed" });
+    await openWeb(DEVICES.desktop);
+    await openMenu(".tabs .new");
+    await press("Terminal");
+    await page.waitForSelector(".made ::-p-text(足せたかどうかはわかりません)");
+    expect(box.exec.calls.find(isDo)?.timeout).toBe(15);
+    expect(box.runs.calls).toEqual([]);
+  });
+
   test("PC: ほかのマシンに New space を作るときは、そのマシンを足した Mac のアプリに頼む", async () => {
     box.exec.answer = (call) => {
       if (isStatus(call)) return { code: 0, stdout: "{}" };
