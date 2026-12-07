@@ -32,6 +32,8 @@ export const readRecord: Reader<Record<string, unknown>> = (value, path) =>
 export const readString: Reader<string> = (value, path) =>
   typeof value === "string" ? value : mismatch(path, "文字列");
 
+export const readBoolean: Reader<boolean> = (value, path) => (typeof value === "boolean" ? value : mismatch(path, "true か false"));
+
 export const readInteger: Reader<number> = (value, path) =>
   typeof value === "number" && Number.isSafeInteger(value) ? value : mismatch(path, "整数");
 

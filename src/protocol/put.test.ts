@@ -256,8 +256,25 @@ test("base64 にない文字があれば、読めないとする", () => {
   expect(() => decodeBase64("YWJj\nZA==")).toThrow(ProtocolError);
 });
 
-test("machine.exec の答えは、出力を UTF-8 の文字に直し、時間切れを読む", () => {
+test("長さや埋めの合わない base64 は、読めないとする", () => {
+  // 4 で割って 1 余る長さと、埋めが 3 つあるものは、途中で切れているか壊れている。
+  expect(() => decodeBase64("A")).toThrow(ProtocolError);
+  expect(() => decodeBase64("YWJj===")).toThrow(ProtocolError);
+  expect(() => decodeBase64("YWJ")).toThrow(ProtocolError);
+});
+
+test("machine.exec の答えは、出力を UTF-8 の文字に直し、時間切れと途中で切れたことを読む", () => {
   const encode = (value: string) => Buffer.from(value).toString("base64");
   const result = { code: null, signal: 15, stdout: encode("日本語\n"), stderr: encode(""), timed_out: true, truncated: false, ms: 2060 };
-  expect(readExecResult(result, "machine.exec")).toEqual({ code: null, stdout: "日本語\n", stderr: "", timedOut: true });
+  expect(readExecResult(result, "machine.exec")).toEqual({ code: null, stdout: "日本語\n", stderr: "", timedOut: true, truncated: false });
+  expect(readExecResult({ ...result, timed_out: false, truncated: true }, "machine.exec")).toMatchObject({ timedOut: false, truncated: true });
+});
+
+test("machine.exec の timed_out と truncated が true か false でなければ、読めないとする", () => {
+  const base = { code: 0, stdout: "", stderr: "" };
+  expect(() => readExecResult({ ...base, timed_out: "true" }, "machine.exec")).toThrow(ProtocolError);
+  expect(() => readExecResult({ ...base, timed_out: 1 }, "machine.exec")).toThrow(ProtocolError);
+  expect(() => readExecResult({ ...base, truncated: "false" }, "machine.exec")).toThrow(ProtocolError);
+  // 送らない core でも読めるように、ない項目は false にする。
+  expect(readExecResult(base, "machine.exec")).toMatchObject({ timedOut: false, truncated: false });
 });

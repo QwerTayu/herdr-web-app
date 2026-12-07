@@ -74,9 +74,12 @@ function readPath(result: unknown): string {
 const DIGITS = new TextEncoder().encode("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
 const PADDING = 0x3d;
 
-/** `machine.exec` の出力など。base64 の文字のほかがあれば、ProtocolError。 */
+/** `machine.exec` の出力など。base64 の文字のほかや、長さと埋めが合わないものは、ProtocolError。 */
 export function decodeBase64(text: string): Uint8Array {
-  const digits = new TextEncoder().encode(text.replace(/=+$/, ""));
+  // base64 は 4 文字ずつで、末尾の埋めは 2 つまで。合わないものは、途中で切れているか壊れている。
+  const padding = (/=*$/.exec(text)?.[0] ?? "").length;
+  if (text.length % 4 !== 0 || padding > 2) throw new ProtocolError("base64 の長さが合わない");
+  const digits = new TextEncoder().encode(text.slice(0, text.length - padding));
   const bytes = new Uint8Array(Math.floor((digits.length * 3) / 4));
   let value = 0;
   let bits = 0;

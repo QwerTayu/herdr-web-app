@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { readLayout, type Space } from "../protocol/index.ts";
+import { type ExecResult, readLayout, type Space } from "../protocol/index.ts";
 import { AGENTS } from "./agents.ts";
 import type { MachineLayout } from "./layout-watch.ts";
 import { Machine } from "./machine.ts";
@@ -78,7 +78,7 @@ describe("アプリに渡すコマンド", () => {
 
 describe("アプリの答えの読み方", () => {
   const route = { machine: "box", prefix: "srv/" };
-  const result = (code: number | null, stdout: string, fields = {}) => ({ code, stdout, stderr: "", timedOut: false, ...fields });
+  const result = (code: number | null, stdout: string, fields = {}): ExecResult => ({ code, stdout, stderr: "", timedOut: false, truncated: false, ...fields });
 
   test("頭の呼び名を外して、足す先のマシンでの id にする", () => {
     const answer = JSON.stringify({ space: "srv/spweb", tab: "srv/tbnew", terminal: "srv/t9" });
@@ -260,6 +260,12 @@ describe("足して開く", () => {
     expect(run).toMatchObject({ machine: "server", argv: [], cwd: "/home/me", keep: true });
     expect(run?.labels["herdr.space"]).toMatch(/^sp[0-9a-f]{32}$/);
     expect(run?.labels["herdr.tab"]).toMatch(/^tb[0-9a-f]{32}$/);
+  });
+
+  test("ホームを調べた出力が途中で切れていたら、そのパスを使わない", async () => {
+    answers.server = { "herdr-app status": NO_WINDOW, sh: { code: 0, stdout: "/home/m", truncated: true } };
+    expect(await maker.make({ kind: "space", machine: "server", folder: null })).toBe(true);
+    expect(hub.runs.calls[0]?.cwd).toBeUndefined();
   });
 
   test("仮の space は、まだアプリの文書にないので、アプリに聞かずに、同じ space の id のラベルで足す", async () => {

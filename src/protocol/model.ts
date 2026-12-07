@@ -1,4 +1,4 @@
-import { listOf, mapOf, orNull, type Reader, readInteger, readRecord, readString } from "./json.ts";
+import { listOf, mapOf, orNull, type Reader, readBoolean, readInteger, readRecord, readString } from "./json.ts";
 import { decodeBase64 } from "./put.ts";
 
 // herdr-core の返事のうち、画面が使う項目だけ。知らない項目は捨てる。
@@ -122,6 +122,8 @@ export type ExecResult = {
   readonly stderr: string;
   /** 時間切れで終わらせた。出力は、そこまでのもの。 */
   readonly timedOut: boolean;
+  /** 出力が長すぎて、core が途中で切った。残りの行は届いていない。 */
+  readonly truncated: boolean;
 };
 
 export const readExecResult: Reader<ExecResult> = (value, path) => {
@@ -130,7 +132,8 @@ export const readExecResult: Reader<ExecResult> = (value, path) => {
     code: orNull(readInteger)(result.code, `${path}.code`),
     stdout: decodeBase64Text(readString(result.stdout, `${path}.stdout`)),
     stderr: decodeBase64Text(readString(result.stderr, `${path}.stderr`)),
-    timedOut: result.timed_out === true,
+    timedOut: orNull(readBoolean)(result.timed_out, `${path}.timed_out`) ?? false,
+    truncated: orNull(readBoolean)(result.truncated, `${path}.truncated`) ?? false,
   };
 };
 

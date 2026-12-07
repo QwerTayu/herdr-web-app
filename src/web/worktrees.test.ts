@@ -10,6 +10,7 @@ import {
   type Exec,
   filterCheckouts,
   folderName,
+  listCheckouts,
   readCheckouts,
   readRepo,
   spaceOfCheckout,
@@ -17,8 +18,8 @@ import {
   worktreePath,
 } from "./worktrees.ts";
 
-const ok = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false });
-const failed = { code: 128, stdout: "", stderr: "fatal: not a git repository", timedOut: false };
+const ok = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, truncated: false });
+const failed = { code: 128, stdout: "", stderr: "fatal: not a git repository", timedOut: false, truncated: false };
 
 describe("リポジトリ", () => {
   test("元のチェックアウトと、その名前", () => {
@@ -31,6 +32,12 @@ describe("リポジトリ", () => {
 
   test("git の外なら null", () => {
     expect(readRepo(failed, failed)).toBeNull();
+  });
+
+  test("出力が途中で切れていたら、切れたパスを使わずに null", () => {
+    const cut = (stdout: string) => ({ ...ok(stdout), truncated: true });
+    expect(readRepo(cut("/home/me/wt/x\n"), ok("/home/me/code/app/.git\n"))).toBeNull();
+    expect(readRepo(ok("/home/me/wt/x\n"), cut("/home/me/code/app/.git\n"))).toBeNull();
   });
 });
 
@@ -142,7 +149,7 @@ describe("worktree を作る", () => {
     const calls: { argv: readonly string[]; cwd: string | undefined; timeout: number | undefined }[] = [];
     const exec: Exec = async (argv, options) => {
       calls.push({ argv, cwd: options?.cwd, timeout: options?.timeout });
-      return { code: 0, stdout: "", stderr: "", timedOut: false, ...answers[argv[1] ?? ""] };
+      return { code: 0, stdout: "", stderr: "", timedOut: false, truncated: false, ...answers[argv[1] ?? ""] };
     };
     return { exec, calls };
   };
@@ -173,6 +180,11 @@ describe("worktree を作る", () => {
     const { exec, calls } = fakeExec({});
     expect(await createWorktree(exec, REPO, "/home/me", "-f")).toHaveProperty("problem");
     expect(calls).toEqual([]);
+  });
+
+  test("一覧の出力が途中で切れていたら、切れた一覧を出さずに空にする", async () => {
+    const cut = fakeExec({ worktree: { stdout: "worktree /code/app\nbranch refs/heads/ma", truncated: true } });
+    expect(await listCheckouts(cut.exec, REPO)).toEqual([]);
   });
 
   test("git worktree add の失敗は、git の言葉のまま出す。時間切れは、そう出す", async () => {

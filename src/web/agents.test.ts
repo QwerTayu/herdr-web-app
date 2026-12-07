@@ -4,7 +4,7 @@ import { AGENTS, AgentChecks, CHECK_SECONDS, checkArgv, forgetAgentChecks, readC
 import { Machine } from "./machine.ts";
 import { type ExecAnswer, FakeHub, settle } from "./test/fake-hub.ts";
 
-const answered = (stdout: string, fields: Partial<ExecResult> = {}): ExecResult => ({ code: 0, stdout, stderr: "", timedOut: false, ...fields });
+const answered = (stdout: string, fields: Partial<ExecResult> = {}): ExecResult => ({ code: 0, stdout, stderr: "", timedOut: false, truncated: false, ...fields });
 
 describe("入っているかを調べる argv", () => {
   test("表の 4 つを、始めるプログラムの名前で、シェルの文の外の引数として渡す", () => {

@@ -20,9 +20,9 @@ export const COMMON_ARGV = ["git", "rev-parse", "--path-format=absolute", "--git
 /** そのマシンのホーム。worktree を置くフォルダの頭に使う。 */
 export const HOME_ARGV = ["sh", "-c", 'printf %s "$HOME"'] as const;
 
-/** git の外なら null。 */
+/** git の外なら null。途中で切れた出力は、パスが切れているかもしれないので使わない。 */
 export function readRepo(top: ExecResult, common: ExecResult): Repo | null {
-  if (top.code !== 0 || common.code !== 0) return null;
+  if (top.code !== 0 || common.code !== 0 || top.truncated || common.truncated) return null;
   const main = common.stdout.trim().replace(/\/\.git$/, "");
   const parts = main.split("/");
   // 隠した bare のリポジトリ（<project>/.bare）は、その project の名前で呼ぶ。
@@ -176,10 +176,10 @@ export async function createWorktree(exec: Exec, repo: Repo, home: string, branc
   return { path };
 }
 
-/** そのリポジトリのチェックアウト。読めなければ空。 */
+/** そのリポジトリのチェックアウト。読めなければ空。途中で切れた一覧は、パスが切れているかもしれないので使わない。 */
 export async function listCheckouts(exec: Exec, repo: Repo): Promise<readonly Checkout[]> {
   const list = await exec(LIST_ARGV, { cwd: repo.main });
-  if (list.code !== 0) return [];
+  if (list.code !== 0 || list.truncated) return [];
   const refs = await exec(REFS_ARGV, { cwd: repo.main });
-  return readCheckouts(list.stdout, refs.code === 0 ? refs.stdout : "");
+  return readCheckouts(list.stdout, refs.code === 0 && !refs.truncated ? refs.stdout : "");
 }

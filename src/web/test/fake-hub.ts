@@ -153,7 +153,7 @@ export class FakeLayout {
 
 /** `machine.exec` への答え方。`hold` なら、`release` まで答えない。 */
 export type ExecAnswer =
-  | { readonly code: number | null; readonly stdout?: string; readonly stderr?: string; readonly timedOut?: boolean }
+  | { readonly code: number | null; readonly stdout?: string; readonly stderr?: string; readonly timedOut?: boolean; readonly truncated?: boolean }
   | { readonly refuse: string }
   | "hold";
 
@@ -186,8 +186,8 @@ export class FakeExec {
     const respond = (answer: ExecAnswer) => {
       if (answer === "hold") return void this.#held.push(() => respond(this.answer(call)));
       if ("refuse" in answer) return reply({ error: { code: -32000, message: answer.refuse, data: { kind: answer.refuse, hint: "" } } });
-      const { code, stdout = "", stderr = "", timedOut = false } = answer;
-      reply({ result: { code, stdout: encodeBase64(stdout), stderr: encodeBase64(stderr), timed_out: timedOut, truncated: false, ms: 1 } });
+      const { code, stdout = "", stderr = "", timedOut = false, truncated = false } = answer;
+      reply({ result: { code, stdout: encodeBase64(stdout), stderr: encodeBase64(stderr), timed_out: timedOut, truncated, ms: 1 } });
     };
     respond(this.answer(call));
   }

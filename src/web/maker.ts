@@ -243,10 +243,10 @@ async function appAnswers(machine: Machine): Promise<boolean> {
   }
 }
 
-/** そのマシンのホーム。わからなければ null。 */
+/** そのマシンのホーム。わからなければ null。途中で切れた出力は、パスが切れているかもしれないので使わない。 */
 export async function homeOf(machine: Machine): Promise<string | null> {
   const result = await machine.exec(HOME_ARGV, { timeout: 10 }).catch(() => null);
-  const home = result?.code === 0 ? result.stdout.trim() : "";
+  const home = result?.code === 0 && !result.truncated ? result.stdout.trim() : "";
   return home.startsWith("/") ? home : null;
 }
 
