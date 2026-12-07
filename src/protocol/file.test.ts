@@ -1,5 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -13,8 +24,8 @@ type Exec = (params: Params) => unknown;
 const pattern = (length: number) => Uint8Array.from({ length }, (_, i) => (i * 31 + (i >> 8) * 7) & 0xff);
 
 /** 手元のマシンで、本物の sh と dd を、core と同じに動かす。答えは core と同じ形。 */
-const runHere: Exec = ({ argv: [program = "", ...args] }) => {
-  const ran = spawnSync(program, args, { maxBuffer: 100 * 1024 * 1024 });
+const runHere = ({ argv: [program = "", ...args] }: Params, env = process.env) => {
+  const ran = spawnSync(program, args, { maxBuffer: 100 * 1024 * 1024, env });
   return {
     code: ran.status,
     signal: null,
@@ -47,6 +58,11 @@ const options = (name: string) => {
   return { file: here(name), signal: aborting.signal, onProgress, aborting, progress };
 };
 const problemOf = (error: unknown) => (error instanceof FileError ? error.problem : error);
+/** 200,000 バイトの、元とは違う中身を書く。 */
+const writeOther = (file: string) => {
+  writeFileSync(file, pattern(200_000).reverse());
+  return file;
+};
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "herdr-file-"));
@@ -61,7 +77,8 @@ describe("ファイルを読む", () => {
     expect(await readFile(core.call, read)).toEqual(pattern(length));
     expect(read.progress.at(-1)).toEqual([length, length]);
     expect(read.progress.map(([received]) => received)).toEqual(read.progress.map(([received]) => received).toSorted((a, b) => a - b));
-    const pieces = core.calls.slice(1).map(({ argv }) => Object.fromEntries(argv.slice(1).map((arg) => arg.split(/=(.*)/))));
+    const reads = core.calls.filter(({ argv }) => argv[0] === "dd");
+    const pieces = reads.map(({ argv }) => Object.fromEntries(argv.slice(1).map((arg) => arg.split(/=(.*)/))));
     let offset = 0;
     for (const { if: path, bs, skip, count } of pieces) {
       expect([path, Number(bs), Number(skip) * 4096]).toEqual([at("a.bin"), 4096, offset]);
@@ -107,6 +124,42 @@ describe("ファイルを読む", () => {
       return runHere(params);
     });
     expect(await readFile(core.call, options("shrinking.bin")).catch(problemOf)).toBe("changed");
+  });
+
+  test.each([0, 4096])("大きさがかたまりのちょうど倍数の %i バイトのファイルが、読んでいる間に伸びたら、changed", async (length) => {
+    const name = `growing-${length}.bin`;
+    writeFileSync(join(root, name), pattern(length));
+    let calls = 0;
+    const core = coreWith((params) => {
+      // 1 つ目は大きさを見る。2 つ目から中身を読む。
+      if (++calls === 2) appendFileSync(join(root, name), pattern(4096));
+      return runHere(params);
+    });
+    expect(await readFile(core.call, options(name)).catch(problemOf)).toBe("changed");
+  });
+
+  test.each([
+    ["名前を替えて置き換えた", (file: string) => renameSync(writeOther(`${file}.new`), file)],
+    ["中身を書き換えた", (file: string) => void writeOther(file)],
+  ])("読んでいる間に、同じ大きさの別の中身に%sら、changed", async (_, replace) => {
+    const file = join(root, "replaced.bin");
+    writeFileSync(file, pattern(200_000));
+    utimesSync(file, new Date(2020, 0, 1), new Date(2020, 0, 1));
+    let calls = 0;
+    const core = coreWith((params) => {
+      if (++calls === 3) replace(file);
+      return runHere(params);
+    });
+    expect(await readFile(core.call, options("replaced.bin")).catch(problemOf)).toBe("changed");
+  });
+
+  test("stat を使えないマシンでも、大きさだけを見て読める", async () => {
+    const bin = join(root, "bin-without-stat");
+    mkdirSync(bin);
+    for (const program of ["sh", "dd", "wc"]) symlinkSync(execFileSync("which", [program], { encoding: "utf8" }).trim(), join(bin, program));
+    writeFileSync(join(root, "plain.bin"), pattern(5000));
+    const core = coreWith((params) => runHere(params, { PATH: bin }));
+    expect(await readFile(core.call, options("plain.bin"))).toEqual(pattern(5000));
   });
 
   test("やめたら、続きを読まずに null を返す", async () => {

@@ -51,7 +51,7 @@ export type FileProblem =
   | "denied"
   | "tooBig"
   | "notText"
-  /** 読んでいる間に、大きさが変わったか、消えた。 */
+  /** 読んでいる間に、大きさか中身が変わったか、消えた。 */
   | "changed"
   /** core の先のマシンに届かない。 */
   | "unreachable"
@@ -81,18 +81,24 @@ export type ReadOptions = {
 /** やめたら null。読めなければ FileError。 */
 export async function readFile(call: Call, { file, signal, onProgress }: ReadOptions): Promise<Uint8Array<ArrayBuffer> | null> {
   if (signal.aborted) return null;
-  const total = await sizeOf(call, file);
+  const before = await statOf(call, file);
+  const total = before.bytes;
   if (total > MAX_READ_BYTES) throw new FileError("tooBig", `${total} バイト`);
   if (signal.aborted) return null;
   onProgress(0, total);
   const bytes = new Uint8Array(total);
   const size = new PieceSize(BLOCK);
-  for (let offset = 0; offset < total; ) {
+  let offset = 0;
+  do {
     // 進み具合を見て、やめることがある。
     if (signal.aborted) return null;
-    const wanted = Math.min(size.bytes, total - offset);
+    const rest = total - offset;
+    // 最後のかたまりは、ファイルの終わりより先まで頼む。伸びていたら、頼んだより多く届く。
+    const isLast = rest <= size.bytes;
+    const wanted = isLast ? rest : size.bytes;
+    const blocks = isLast ? Math.floor(rest / BLOCK) + 1 : size.bytes / BLOCK;
     const startedAt = Date.now();
-    const argv = ["dd", `if=${file.path}`, `bs=${BLOCK}`, `skip=${offset / BLOCK}`, `count=${size.bytes / BLOCK}`];
+    const argv = ["dd", `if=${file.path}`, `bs=${BLOCK}`, `skip=${offset / BLOCK}`, `count=${blocks}`];
     const { code, stdout } = await run(call, file.on, argv);
     if (signal.aborted) return null;
     if (code !== 0 || stdout.length !== wanted) throw new FileError("changed");
@@ -100,7 +106,13 @@ export async function readFile(call: Call, { file, signal, onProgress }: ReadOpt
     bytes.set(stdout, offset);
     offset += wanted;
     onProgress(offset, total);
-  }
+  } while (offset < total);
+  // 同じ大きさの別のファイルに置き換わったか、書き換えられたかは、読む前と比べてわかる。
+  const after = await statOf(call, file).catch((error: unknown) => {
+    throw error instanceof FileError ? new FileError("changed") : error;
+  });
+  if (signal.aborted) return null;
+  if (after.identity !== before.identity) throw new FileError("changed");
   return bytes;
 }
 
@@ -127,7 +139,17 @@ const GONE = 10;
 const FOLDER = 11;
 const NOT_FILE = 12;
 const DENIED = 13;
-const SIZE = `[ -d "$1" ] && exit ${FOLDER}; [ -e "$1" ] || exit ${GONE}; [ -f "$1" ] || exit ${NOT_FILE}; [ -r "$1" ] || exit ${DENIED}; exec wc -c < "$1"`;
+/**
+ * 大きさ・inode・更新時刻を、空白で区切って出す。stat の書き方は、GNU と BusyBox が `-c`、macOS（BSD）が `-f`。
+ * どちらの書き方かは `/` で試して決める（GNU の `-f` は、別の意味で、ほかのことを出すため）。
+ * どちらも使えないマシンでは、wc で大きさだけを出す。そのときは、同じ大きさの置き換えに気づけない。
+ */
+const STAT = [
+  `[ -d "$1" ] && exit ${FOLDER}; [ -e "$1" ] || exit ${GONE}; [ -f "$1" ] || exit ${NOT_FILE}; [ -r "$1" ] || exit ${DENIED}`,
+  `if stat -c %s / >/dev/null 2>&1; then exec stat -L -c '%s %i %Y' "$1"; fi`,
+  `if stat -f %z / >/dev/null 2>&1; then exec stat -L -f '%z %i %m' "$1"; fi`,
+  `exec wc -c < "$1"`,
+].join("\n");
 const LIST = `cd "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
 const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [GONE, "missing"],
@@ -136,10 +158,14 @@ const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [DENIED, "denied"],
 ]);
 
-async function sizeOf(call: Call, { path, on }: FilePlace): Promise<number> {
-  const { code, stdout, stderr } = await run(call, on, ["sh", "-c", SIZE, "sh", path]);
-  const total = Number(new TextDecoder().decode(stdout).trim());
-  if (code === 0 && Number.isSafeInteger(total) && total >= 0) return total;
+/** ファイルの大きさと、置き換えや書き換えで変わる見分け。 */
+type Stat = { readonly bytes: number; readonly identity: string };
+
+async function statOf(call: Call, { path, on }: FilePlace): Promise<Stat> {
+  const { code, stdout, stderr } = await run(call, on, ["sh", "-c", STAT, "sh", path]);
+  const identity = new TextDecoder().decode(stdout).trim();
+  const bytes = Number(identity.split(" ")[0]);
+  if (code === 0 && Number.isSafeInteger(bytes) && bytes >= 0) return { bytes, identity };
   throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
 }
 
