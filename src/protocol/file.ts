@@ -248,7 +248,7 @@ export async function fetchRemoteFile(call: Call, url: HttpUrl, on: string | nul
     "--",
     url,
   ];
-  const { code, stdout, stderr, truncated } = await run(call, on, argv);
+  const { code, stdout, stderr, truncated } = await run(call, on, argv, true);
   if (truncated || code === CURL_TOO_BIG || stdout.length > MAX_REMOTE_BYTES) throw new FileError("tooBig");
   if (code !== 0) throw new FileError("failed", stderr);
   const bytes = new Uint8Array(stdout.length);
@@ -279,8 +279,11 @@ export type Ran = { readonly code: number | null; readonly stdout: Uint8Array; r
  */
 const TIMEOUT_SECONDS = 10;
 
-/** 動かした結果。終わらなかったときと、core に断られたときは FileError。 */
-export async function run(call: Call, on: string | null, argv: readonly string[]): Promise<Ran> {
+/**
+ * 動かした結果。終わらなかったときと、core に断られたときは FileError。
+ * 出力が途中で切れたものも断る。切れた分だけでも読める読み手（git の差分、ネットの画像）が、`allowTruncated` で受け取る。
+ */
+export async function run(call: Call, on: string | null, argv: readonly string[], allowTruncated = false): Promise<Ran> {
   const params = on === null ? { argv, timeout: TIMEOUT_SECONDS } : { argv, timeout: TIMEOUT_SECONDS, on };
   const result = await call("machine.exec", params).catch((error: unknown) => {
     throw error instanceof HcError ? refusal(error) : error;
@@ -292,11 +295,11 @@ export async function run(call: Call, on: string | null, argv: readonly string[]
     code: orNull(readInteger)(ran.code, "machine.exec.code"),
     stdout: decodeBase64(readString(ran.stdout, "machine.exec.stdout")),
     stderr: new TextDecoder().decode(decodeBase64(readString(ran.stderr, "machine.exec.stderr"))),
-    truncated: ran.truncated === true,
+    truncated,
   };
   if (timedOut) throw new FileError("failed", "時間内に終わらなかった");
   // 大きさも、かたまりも、フォルダの一覧も、途中で切れたものは使えない。
-  if (truncated) throw new FileError("failed", "出力が多すぎて、途中で切れた");
+  if (truncated && !allowTruncated) throw new FileError("failed", "出力が多すぎて、途中で切れた");
   return done;
 }
 

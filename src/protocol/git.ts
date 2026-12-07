@@ -170,7 +170,8 @@ export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status
       : isNew
         ? ["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", path]
         : ["diff", "HEAD", ...PLAIN_DIFF, "--", path];
-  const ran = await git(call, repo.on, inRepo(repo, ...args));
+  // 差分は、8 MB で切れても、切れた印を付けて出せる。履歴や一覧は、切れたら読み違えるので断る。
+  const ran = await git(call, repo.on, inRepo(repo, ...args), true);
   // --no-index は、差があると 1 で終わる。
   if (!(isNew && ran.code === 1 && ran.stdout.length > 0)) succeeded(ran);
   const text = textOf(ran);
@@ -187,9 +188,9 @@ function inRepo(repo: FilePlace, ...args: string[]): string[] {
   return [...GIT, "-C", repo.path, ...args];
 }
 
-async function git(call: Call, on: string | null, argv: readonly string[]): Promise<Ran> {
+async function git(call: Call, on: string | null, argv: readonly string[], allowTruncated = false): Promise<Ran> {
   try {
-    return await run(call, on, argv);
+    return await run(call, on, argv, allowTruncated);
   } catch (error) {
     if (!(error instanceof FileError)) throw error;
     throw new GitError(error.problem === "unreachable" ? "unreachable" : "failed", error.message);

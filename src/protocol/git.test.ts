@@ -54,6 +54,16 @@ const commit = (message: string, day: number) => {
 const place = (path: string): FilePlace => ({ path: readAbsolutePath(path) as AbsolutePath, on: null });
 const problemOf = (error: unknown) => (error instanceof GitError ? error.problem : error);
 
+/** 出力が 8 MB で切れたと答える core。 */
+function coreCut(stdout: string) {
+  return {
+    call: async (method: string) => {
+      if (method !== "machine.exec") throw new Error(method);
+      return { code: 0, signal: null, stdout: Buffer.from(stdout).toString("base64"), stderr: "", truncated: true, timed_out: false, ms: 1 };
+    },
+  };
+}
+
 /** git の後ろに、いつも付けるもの。 */
 const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C"];
 
@@ -288,6 +298,17 @@ describe("コミットの中身と差分", () => {
       git("config", "--remove-section", "diff.evil");
       rmSync(join(repo.path, ".gitattributes"));
     }
+  });
+
+  test("8 MB で切れた差分は、切れた印を付けて、届いた分を出す", async () => {
+    const diff = await readDiff(coreCut("@@ -0,0 +1 @@\n+huge\n").call, repo, "work", { status: "A", path: "huge.bin", lines: null });
+    expect(diff).toEqual({ kind: "lines", lines: ["@@ -0,0 +1 @@", "+huge"], cut: true });
+  });
+
+  test("8 MB で切れた履歴と一覧は、読み違えないように断る", async () => {
+    const cut = coreCut("deadbeef\0").call;
+    expect(await readLog(cut, repo, null).catch(problemOf)).toBe("failed");
+    expect(await readWork(cut, repo, []).catch(problemOf)).toBe("failed");
   });
 
   test("長い差分は、決まった行で切る", async () => {
