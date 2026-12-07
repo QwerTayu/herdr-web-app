@@ -347,12 +347,18 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await untilDrawn();
       await shoot("iphone-viewer");
       expect(await page.$$eval(".slot", (slots) => slots.map((slot) => slot.getAttribute("aria-label")))).toEqual(["a.png"]);
-      expect(await keysOf()).toEqual(["←", "→", "収める", "1:1"]);
+      expect(await keysOf()).toEqual(["←", "→", "−", "+", "収める", "1:1"]);
       expect(await textOf(".viewer-keys .num")).toBe("1 / 2");
       // 端末の帯と同じ高さなので、画面の高さは変わらない。
       expect(await rectOf(".keys")).toEqual(terminalKeys);
       // ビューアーを押しても、ソフトキーボードは出ない。
       expect(await page.evaluate("document.activeElement.tagName")).not.toBe("TEXTAREA");
+
+      const fitted = await rectOf(".viewer img");
+      await tap('.keys [aria-label="拡大"]');
+      await until(async () => (await rectOf(".viewer img")).width > fitted.width * 1.2);
+      await tap('.keys [aria-label="縮小"]');
+      await until(async () => Math.abs((await rectOf(".viewer img")).width - fitted.width) < 1);
 
       await tap('.keys [aria-label="次の画像"]');
       await page.waitForFunction(`document.querySelector(".terminals [aria-current=true] .name")?.textContent === "a.png"`);
@@ -400,7 +406,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
     await untilDrawn();
     await tap(".viewer .picture");
     await until(async () => (await active()).join() === "a.png");
-    expect(await texts(".keys button")).toEqual(["←", "→", "収める", "1:1"]);
+    expect(await texts(".keys button")).toEqual(["←", "→", "−", "+", "収める", "1:1"]);
     await shoot("ipad-viewer");
     await tap(`${slotOf("claude")} .xterm-screen`);
     await until(async () => (await active()).join() === "claude");

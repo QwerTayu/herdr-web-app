@@ -201,7 +201,19 @@ export function ImageKeys({ model }: { model: ImageViewer }) {
     <div class="keys viewer-keys" role="toolbar" aria-label="ビューアーの操作" onMouseDown={(event) => event.preventDefault()}>
       <div class="grow">
         <Steps model={model} state={state} className="" />
-        {isDrawn ? <Fits model={model} state={state} className="" /> : <span class="num">読み終えると、ここに操作が出ます</span>}
+        {isDrawn ? (
+          <>
+            <button type="button" aria-label="縮小" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
+              −
+            </button>
+            <button type="button" aria-label="拡大" onClick={() => model.zoomBy(ZOOM_STEP)}>
+              +
+            </button>
+            <Fits model={model} state={state} className="" />
+          </>
+        ) : (
+          <span class="num">読み終えると、ここに操作が出ます</span>
+        )}
       </div>
     </div>
   );
