@@ -12,7 +12,7 @@ const row = (...children: object[]) => ({ type: "row", children });
 /** タブの id と、その中身。 */
 function box(tabs: Record<string, object>, terminals: readonly Terminal[], name = "box"): Source {
   const spaces = readLayout({ spaces: [{ id: "web", name: "web", tabs: Object.entries(tabs).map(([id, root]) => ({ id, name: id, root })) }] });
-  return { name, online: true, terminals, layout: { spaces, core: { id: `id-${name}`, name }, machines: [] } };
+  return { name, online: true, terminals, layout: { spaces, core: { id: `id-${name}`, name }, machines: [], placed: new Set() } };
 }
 
 const PC = { wide: true, zoomed: null, picked: new Set<string>() };
@@ -127,7 +127,7 @@ describe.each([
     const direct = box({ dev: row(block("t1")) }, [terminal("t1")], "server");
     const mac: Source = {
       ...box({}, [terminal("srv/t1")], "mac"),
-      layout: { spaces: [], core: { id: "id-mac", name: "mac" }, machines: [{ name: "srv", core: { id: "id-server", name: "server" } }] },
+      layout: { spaces: [], core: { id: "id-mac", name: "mac" }, machines: [{ name: "srv", core: { id: "id-server", name: "server" } }], placed: new Set() },
     };
     const open = (server: Source) => viewOf([mac, server], { machine: "server", tab: "dev", address: "t1" }, options)?.active;
     expect(open(direct)?.route).toEqual({ machine: "server", address: "t1" });

@@ -52,7 +52,7 @@ const spaces = readLayout(value);
 const tabs = spaces.flatMap((space) => space.tabs);
 const nodes = tabs.flatMap(({ root }) => walk(root));
 const panes = tabs.flatMap(panesOf);
-const local: Source = { name: "local", online: true, terminals, layout: { spaces, core: connection.hello.core, machines } };
+const local: Source = { name: "local", online: true, terminals, layout: { spaces, core: connection.hello.core, machines, placed: new Set() } };
 
 const addresses = panes.flatMap(({ content }) => (content.kind === "terminal" ? [content.address] : []));
 const unplaced = unplacedTerminals([local]);

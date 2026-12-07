@@ -27,6 +27,7 @@ const layoutOf = (name: string, added: Record<string, string> = {}): MachineLayo
   spaces: [SPACE],
   core: { id: `core-${name}`, name },
   machines: Object.entries(added).map(([as, id]) => ({ name: as, core: { id, name: as } })),
+  placed: new Set(),
 });
 const source = (name: string, layout: MachineLayout | null, online = true): Source => ({ name, online, terminals: [], layout });
 

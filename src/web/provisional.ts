@@ -12,14 +12,23 @@ export const TAB_LABEL = "herdr.tab";
 
 /** `layout` は、`terminals` と同じマシンのもの。足すものがなければ、`layout` をそのまま返す。 */
 export function withLabeledTabs(layout: MachineLayout, terminals: readonly Terminal[]): MachineLayout {
-  const placed = new Set(layout.spaces.flatMap((space) => space.tabs.flatMap(terminalsOf)));
+  const shown = new Set(layout.spaces.flatMap((space) => space.tabs.flatMap(terminalsOf)));
   const tabIds = new Set(layout.spaces.flatMap((space) => space.tabs.map(({ id }) => id)));
+  /** 仮のタブの id が space をまたいで重ならないように、先に出てきた space のものにする。 */
+  const claimed = new Map<string, string>();
   const waiting = terminals.filter((terminal) => {
     const { address, state, labels } = terminal;
     // ほかのマシンの端末のラベルは、そのマシンの中の id。
-    if (state !== "live" || address.includes("/") || placed.has(address)) return false;
+    if (state !== "live" || address.includes("/") || shown.has(address)) return false;
+    const space = labels[SPACE_LABEL];
     const tab = labels[TAB_LABEL];
-    return Boolean(labels[SPACE_LABEL]) && Boolean(tab) && !tabIds.has(tab ?? "");
+    if (!space || !tab || tabIds.has(tab)) return false;
+    // アプリが一度このタブを文書に書いたのなら、今ないのは人が閉じたから。端末が残っていても戻さない。
+    if (layout.placed.has(`${space}/${tab}`)) return false;
+    const owner = claimed.get(tab);
+    if (owner !== undefined && owner !== space) return false;
+    claimed.set(tab, space);
+    return true;
   });
   if (waiting.length === 0) return layout;
 

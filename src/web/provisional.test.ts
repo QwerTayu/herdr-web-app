@@ -11,6 +11,7 @@ const LAYOUT: MachineLayout = {
   spaces: readLayout({ spaces: [{ id: "spweb", name: "web", folder: "/w", tabs: [{ id: "tbdev", root: { type: "row", children: [block("t1")] } }] }] }),
   core: { id: "core-box", name: "box" },
   machines: [],
+  placed: new Set(["spweb/tbdev"]),
 };
 const labeled = (address: string, space: string, tab: string, fields: Partial<Terminal> = {}) =>
   terminal(address, { labels: { "herdr.space": space, "herdr.tab": tab }, cwd: "/w/sub", ...fields });
@@ -47,6 +48,28 @@ describe("アプリがまだ拾っていない端末", () => {
   test("アプリが拾ったあと（文書に同じ id のタブがある）は、足さない", () => {
     const layout = withLabeledTabs(LAYOUT, [labeled("t1", "spweb", "tbdev"), labeled("t5", "spweb", "tbdev")]);
     expect(layout).toBe(LAYOUT);
+  });
+
+  test("アプリの文書に一度入ったタブは、文書から消えても、端末が生きていても、戻さない", () => {
+    // アプリでタブを閉じたのに、端末が live のまま残っているとき。仮のタブとして復活させない。
+    const layout: MachineLayout = { ...LAYOUT, placed: new Set(["spweb/tbclosed"]) };
+    expect(withLabeledTabs(layout, [labeled("t2", "spweb", "tbclosed")])).toBe(layout);
+    // 同じタブの id でも、別の space なら、まだ拾われていない。
+    expect(shape(withLabeledTabs(layout, [labeled("t2", "spother", "tbclosed")])).at(-1)?.id).toBe("spother");
+  });
+
+  test("同じタブのラベルが別の space に付いていても、タブの id は重ねない", () => {
+    const layout = withLabeledTabs(LAYOUT, [labeled("t2", "spweb", "tbnew"), labeled("t3", "spother", "tbnew")]);
+    expect(shape(layout)).toEqual([
+      {
+        id: "spweb",
+        provisional: undefined,
+        tabs: [
+          { id: "tbdev", provisional: undefined, terminals: ["t1"] },
+          { id: "tbnew", provisional: true, terminals: ["t2"] },
+        ],
+      },
+    ]);
   });
 
   test("並びのどこかにある端末は、ラベルが古くても、足さない", () => {
