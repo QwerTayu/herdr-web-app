@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ExecResult } from "../protocol/index.ts";
 import { AGENTS, AgentChecks, CHECK_SECONDS, checkArgv, forgetAgentChecks, readCheck } from "./agents.ts";
@@ -13,18 +12,6 @@ describe("入っているかを調べる argv", () => {
     expect(argv.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(argv.slice(3)).toEqual(["sh", "claude", "agy", "codex", "pi"]);
     for (const name of ["claude", "agy", "codex"]) expect(argv[2]).not.toContain(name);
-  });
-
-  test("ログインシェルの設定が末尾の改行なしに何か書いても、本物の sh で調べられる", async () => {
-    const [, , script = "", ...names] = checkArgv();
-    // `$SHELL` が表にない名前なので、ログインシェルの設定ファイルを読まない sh の枝を通る。
-    const run = (before: string) =>
-      new Promise<string>((resolve, reject) => {
-        const env = { PATH: process.env.PATH ?? "", SHELL: "/nonexistent/unknown-shell" };
-        execFile("sh", ["-c", `${before}${script}`, "sh", ...names], { env }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
-      });
-    expect(readCheck(answered(await run('printf "rc said something";')))).not.toBeNull();
-    expect(readCheck(answered(await run("")))).not.toBeNull();
   });
 
   test("表は Claude Code・Antigravity・Codex・Pi で、argv はアプリの表と同じ", () => {
