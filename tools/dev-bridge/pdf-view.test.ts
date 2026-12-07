@@ -13,12 +13,14 @@ import { type Attach, FakeFiles, type FakeExec, FakeLayout, FakeSocket, terminal
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
-import { makePdf, type PdfPage } from "./sample-files.ts";
+import { makePdf, makePng, type PdfPage } from "./sample-files.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 /** ほかのテストが使う dist とは分ける。 */
 const BUILT = "dist/pdf-view-test";
 const SHOTS = process.env.VIEWER_SHOTS;
+/** JPEG 2000 の絵は、macOS の sips で作る。 */
+const SIPS = "/usr/bin/sips";
 const PDFJS_VERSION = (JSON.parse(readFileSync(join(ROOT, "node_modules/pdfjs-dist/package.json"), "utf8")) as { version: string }).version;
 
 /** マシンのファイルを置く、一時のフォルダ。 */
@@ -125,6 +127,11 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
     writeFileSync(onDisk("hundred.pdf"), makePdf(numbered(100)));
     writeFileSync(onDisk("broken.pdf"), "これは PDF ではありません。\n");
     writeFileSync(onDisk("locked.pdf"), makePdf([{ lines: ["Secret"] }], "pass"));
+    if (existsSync(SIPS)) {
+      writeFileSync(onDisk("red.png"), makePng(32, 32, () => [220, 30, 60]));
+      spawnSync(SIPS, ["-s", "format", "jp2", onDisk("red.png"), "--out", onDisk("red.jp2")]);
+      writeFileSync(onDisk("jpx.pdf"), makePdf([{ lines: ["JPEG 2000"], jpx: readFileSync(onDisk("red.jp2")) }]));
+    }
   }, 60_000);
 
   afterAll(async () => {
@@ -220,6 +227,23 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       expect(pdfjs).toContainEqual([`/pdfjs/${PDFJS_VERSION}/cmaps/UniJIS-UCS2-H.bcmap`, 200]);
       expect(served.filter(([, status]) => status !== 200)).toEqual([]);
       expect(served.some(([url]) => url.endsWith(".wasm"))).toBe(false);
+    });
+
+    test.skipIf(!existsSync(SIPS))("JPEG 2000 の絵を、WebAssembly を使わずに描く", async () => {
+      core.layout.write(layoutWith("jpx.pdf"));
+      await openSpace(DEVICES.desktop);
+      await untilDrawn();
+      // 絵は、上から 120 + 36 + 20 pt の所から 200pt 四方。その真ん中の色。
+      const [red, green, blue] = await page.$eval(drawnPage(1), (canvas) => {
+        const element = canvas as HTMLCanvasElement;
+        const scale = element.width / 595;
+        const context = element.getContext("2d") as CanvasRenderingContext2D;
+        return [...context.getImageData(Math.round(150 * scale), Math.round(276 * scale), 1, 1).data];
+      });
+      expect([red, green, blue].map((value) => Math.round((value ?? 0) / 20) * 20)).toEqual([220, 40, 60]);
+      expect(served).toContainEqual([`/pdfjs/${PDFJS_VERSION}/wasm/openjpeg_nowasm_fallback.js`, 200]);
+      expect(served.some(([url]) => url.endsWith(".wasm"))).toBe(false);
+      await shoot("pc-pdf-jpx");
     });
 
     test("100 ページの PDF は、見えているあたりのページだけを描く。End で最後のページに移り、上のページは捨てる", async () => {
