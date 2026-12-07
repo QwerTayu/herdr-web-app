@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { HcError } from "./errors.ts";
 import { encodeFrame, type Frame, FrameDecoder, HcConnection, type Transport, type TransportReceiver } from "./index.ts";
-import { encodeBase64 } from "./put.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
 const untext = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -237,10 +236,4 @@ describe("ファイルを端末のそばに置く", () => {
     expect(error).toMatchObject({ kind: "finished" });
     expect(core.landed).toEqual([]);
   });
-});
-
-test("base64 は、どの長さでも Node と同じになる", () => {
-  for (let length = 0; length < 70; length++) {
-    expect(encodeBase64(pattern(length))).toBe(Buffer.from(pattern(length)).toString("base64"));
-  }
 });

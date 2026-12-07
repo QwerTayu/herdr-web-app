@@ -1,3 +1,4 @@
+import { encodeBase64 } from "./base64.ts";
 import { readRecord, readString } from "./json.ts";
 import { PieceSize } from "./pieces.ts";
 
@@ -56,17 +57,4 @@ export async function putInPieces(call: Call, options: PutOptions): Promise<stri
 
 function readPath(result: unknown): string {
   return readString(readRecord(result, "terminal.put").path, "terminal.put.path");
-}
-
-const DIGITS = new TextEncoder().encode("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
-const PADDING = 0x3d;
-
-export function encodeBase64(bytes: Uint8Array): string {
-  const digits = new Uint8Array(Math.ceil(bytes.length / 3) * 4).fill(PADDING);
-  for (let from = 0, to = 0; from < bytes.length; from += 3, to += 4) {
-    const rest = bytes.length - from;
-    const group = ((bytes[from] ?? 0) << 16) | ((bytes[from + 1] ?? 0) << 8) | (bytes[from + 2] ?? 0);
-    for (let i = 0; i <= Math.min(rest, 3); i++) digits[to + i] = DIGITS[(group >> (18 - 6 * i)) & 63] ?? 0;
-  }
-  return new TextDecoder().decode(digits);
 }
