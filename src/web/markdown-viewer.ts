@@ -48,10 +48,7 @@ export class MarkdownViewer {
       remoteImages: new Map(),
     });
     this.#unwatchLoad = this.#load.state.subscribe((load) => {
-      if (load.kind === "read") {
-        this.#resetLocalImages();
-      }
-      this.#set({ load });
+      this.#set(load.kind === "read" ? { load, localImages: this.#dropLocalImages() } : { load });
     });
   }
 
@@ -166,7 +163,7 @@ export class MarkdownViewer {
     this.#reloadSignal.aborted = true;
     this.#unwatchLoad();
     this.#load.dispose();
-    this.#resetLocalImages();
+    this.#dropLocalImages();
     for (const asset of this.#state.get().remoteImages.values()) {
       if (asset.kind === "read") URL.revokeObjectURL(asset.url);
     }
@@ -208,10 +205,9 @@ export class MarkdownViewer {
       // ここで画像を捨てると「画像を読んでいます」のまま戻らなくなる。何も変えずに終える。
       const shown = this.#state.get().load;
       if (shown.kind === "read" && shown.value === text) return;
-      this.#resetLocalImages();
       this.#set({
         load: { kind: "read", value: text, bytes: bytes.length },
-        localImages: new Map(),
+        localImages: this.#dropLocalImages(),
       });
     } catch {
       // 保存の途中や一時的な切断では、今見えている本文を消さず、次の見直しで確かめる。
@@ -220,7 +216,11 @@ export class MarkdownViewer {
     }
   }
 
-  #resetLocalImages(): void {
+  /**
+   * 読み込み済みのローカルの画像を捨て、入れ替える空の Map を返す。解放した blob の URL が state に
+   * 残らないように、捨てることと入れ替えることを 1 つにしている。
+   */
+  #dropLocalImages(): Map<AbsolutePath, AssetState> {
     this.#localSignal.aborted = true;
     this.#localSignal = { aborted: false };
     for (const stop of this.#onlineStops) stop();
@@ -228,6 +228,7 @@ export class MarkdownViewer {
     for (const asset of this.#state.get().localImages.values()) {
       if (asset.kind === "read") URL.revokeObjectURL(asset.url);
     }
+    return new Map();
   }
 
   #setLocalImage(path: AbsolutePath, state: AssetState): void {

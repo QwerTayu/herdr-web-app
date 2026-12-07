@@ -290,6 +290,23 @@ describe("MarkdownViewer", () => {
     viewer.dispose();
   });
 
+  test("もう一度読み直すと、解放した blob の URL は localImages に残らない", async () => {
+    files.put("/docs/a.md", "![a](pic.png)\n");
+    files.put("/docs/pic.png", encode("png1"));
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+    viewer.requestLocalImage(path("/docs/pic.png"));
+    await flush();
+    expect(viewer.state.get().localImages.get(path("/docs/pic.png"))).toEqual({ kind: "read", url: "blob:md-1" });
+
+    viewer.retry();
+    await flush();
+    expect(revoked).toEqual(["blob:md-1"]);
+    expect([...viewer.state.get().localImages]).toEqual([]);
+    viewer.dispose();
+  });
+
   test("時刻だけ変わって本文が同じなら、読み込み済みのローカルの画像をそのまま出し続ける", async () => {
     const body = "![a](pic.png)\n";
     files.put("/docs/a.md", body, "14 1 100");
