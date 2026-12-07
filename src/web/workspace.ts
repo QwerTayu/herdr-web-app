@@ -215,7 +215,8 @@ export class Workspace {
       goTo(this.#selection);
     } else if (selection.address === null && active) {
       // 打つ先が決まっていなくても、狭い画面では、初めの端末を見せる。並びが変わっても、打つ先が替わらないように、決めておく。
-      this.#selection = { ...selection, address: active.address };
+      // 打つ先だったビューアーが消えたときもここに来る。同じ場所が戻っても、人が押すまで、ビューアーには移らない。
+      this.#selection = { ...selection, address: active.address, viewer: null };
     }
     this.#remember(view);
     const wanted = new Map<string, Target>();

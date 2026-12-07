@@ -327,6 +327,20 @@ describe("ビューアー", () => {
     expect([workspace.viewers.shown.size, dispose.mock.calls.length]).toEqual([0, 1]);
   });
 
+  test("狭い画面で、打つ先のビューアーが消えて端末に替わったら、同じビューアーが戻っても、打つ先は端末のまま", async () => {
+    wide.set(false);
+    await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
+    openTab("dev");
+    await mount();
+    workspace.chooseViewer(viewerKey("photo"));
+    expect(target()).toBe("photo");
+    await rewrite(only(block("t1")));
+    await mount();
+    expect([active(), target()]).toEqual(["t1", "t1"]);
+    await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
+    expect([active(), target()]).toEqual(["t1", "t1"]);
+  });
+
   test("開き直すと、前に打つ先だったビューアーに戻る", async () => {
     await rewrite(only(block("t1"), image("photo", "/home/me/a.png")));
     workspace.follow({ machine: "box", tab: "dev", address: null, viewer: "photo" }, true);
