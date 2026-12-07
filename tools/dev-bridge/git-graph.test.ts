@@ -322,6 +322,21 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       expect(await page.evaluate("visualViewport.scale")).toBe(1);
     });
 
+    test("見出しの検索欄がない iPhone でも、斜線のキーで下の帯の検索欄にフォーカスする", async () => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector(".terminals .tab:nth-child(2)");
+      await tap(".terminals .tab:nth-child(2)");
+      await untilRows();
+      // 狭い画面には、見出しそのものがない。
+      expect(await page.$(".viewer .head .git-search")).toBeNull();
+
+      await page.keyboard.press("/");
+      await page.waitForFunction('document.activeElement?.classList.contains("git-search")');
+      expect(await page.evaluate('Boolean(document.activeElement?.closest(".git-keys"))')).toBe(true);
+      await page.keyboard.type("git-graph");
+      await until(async () => (await page.$$('.git-row[data-hit="true"]')).length === 2);
+    });
+
     test("400 行を指でなぞっても、描く行は見えている分だけで、長く止まらない（CPU を 4 倍遅くして測る）", async () => {
       await openPage(DEVICES.iphone);
       await tap(".terminals .tab:nth-child(2)");
@@ -388,5 +403,11 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
     await page.waitForSelector(".git-file");
     expect(await page.$$eval(".git-keys :is(select, input, button)", (tools) => tools.length)).toBe(4);
     await shoot("ipad-viewer");
+
+    // 場所が狭いと、見出しの検索欄は隠れている。斜線のキーは、下の帯の検索欄にフォーカスする。
+    expect(await page.$eval(".viewer .head .git-search", (input) => getComputedStyle(input).display)).toBe("none");
+    await page.keyboard.press("/");
+    await page.waitForFunction('document.activeElement?.classList.contains("git-search")');
+    expect(await page.evaluate('Boolean(document.activeElement?.closest(".git-keys"))')).toBe(true);
   });
 });

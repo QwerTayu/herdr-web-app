@@ -80,8 +80,18 @@ const KEYS: Readonly<Record<string, (model: GitGraph, slot: Element | null) => v
   ArrowUp: (model) => model.step(-1),
   k: (model) => model.step(-1),
   Escape: (model) => model.back(),
-  "/": (_, slot) => slot?.querySelector<HTMLInputElement>(".git-search")?.focus(),
+  "/": (_, slot) => focusSearch(slot),
 };
+
+/**
+ * 検索欄にフォーカスする。iPhone には見出しがなく、指で使う狭い場所では見出しの検索欄が隠れているので、
+ * 見えていなければ下の帯の検索欄にする。帯に出るのは、打つ先のビューアーの分だけ。
+ */
+function focusSearch(slot: Element | null): void {
+  const inHead = slot?.querySelector<HTMLInputElement>(".git-search");
+  if (inHead && inHead.getClientRects().length > 0) return inHead.focus();
+  document.querySelector<HTMLInputElement>(".git-keys .git-search")?.focus();
+}
 
 type ToolProps = { readonly model: GitGraph; readonly state: GitGraphState; readonly className: string };
 
