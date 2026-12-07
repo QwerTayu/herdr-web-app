@@ -1,8 +1,11 @@
 import {
   type CoreEvent,
+  type ExecOptions,
+  type ExecResult,
   HcConnection,
   HcError,
   LAYOUT_DOCUMENT,
+  type RunOptions,
   type Terminal,
   type TerminalEvent,
 } from "../protocol/index.ts";
@@ -88,6 +91,20 @@ export class Machine {
   onEvent(listener: (event: TerminalEvent) => void): () => void {
     this.#listeners.add(listener);
     return () => void this.#listeners.delete(listener);
+  }
+
+  /** そのマシンで、端末なしにプログラムを動かす。つながっていなければ断る。 */
+  exec(argv: readonly string[], options?: ExecOptions): Promise<ExecResult> {
+    const state = this.#state.get();
+    if (state.kind !== "online") return Promise.reject(new OfflineError(this.name));
+    return state.connection.exec(argv, options);
+  }
+
+  /** そのマシンで、端末を始める。つながっていなければ断る。 */
+  run(options: RunOptions): Promise<Terminal> {
+    const state = this.#state.get();
+    if (state.kind !== "online") return Promise.reject(new OfflineError(this.name));
+    return state.connection.run(options);
   }
 
   /** 人が「今すぐ」を選んだ。止まっていても、つなぎ直す。 */
@@ -222,6 +239,15 @@ export class Machine {
     const state = this.#state.get();
     if (state.kind === "online") state.connection.close();
     line?.close();
+  }
+}
+
+/** マシンとつながっていないので、頼めなかった。 */
+export class OfflineError extends Error {
+  override readonly name = "OfflineError";
+
+  constructor(machine: string) {
+    super(`${machine} とつながっていません。`);
   }
 }
 

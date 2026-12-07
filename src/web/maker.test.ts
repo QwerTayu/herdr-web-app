@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { readLayout, type Space } from "../protocol/index.ts";
+import { AGENTS } from "./agents.ts";
+import type { MachineLayout } from "./layout-watch.ts";
+import { Machine } from "./machine.ts";
+import {
+  appCommand,
+  appRoutes,
+  DO_SECONDS,
+  launchArgv,
+  type Made,
+  Maker,
+  PROBE_ARGV,
+  PROBE_SECONDS,
+  readAppAnswer,
+  type Wanted,
+} from "./maker.ts";
+import type { Source } from "./overview.ts";
+import { DISPLAY } from "./screen.ts";
+import { type ExecAnswer, type ExecCall, FakeHub, settle } from "./test/fake-hub.ts";
+
+const [CLAUDE] = AGENTS;
+const SPACE: Space = readLayout({ spaces: [{ id: "spweb", name: "web", tabs: [{ id: "tbdev", root: { type: "row", children: [] } }] }] })[0] as Space;
+
+/** `name` の core。`added` は、その core が足したマシン（その core での名前と、core の id）。 */
+const layoutOf = (name: string, added: Record<string, string> = {}): MachineLayout => ({
+  spaces: [SPACE],
+  core: { id: `core-${name}`, name },
+  machines: Object.entries(added).map(([as, id]) => ({ name: as, core: { id, name: as } })),
+});
+const source = (name: string, layout: MachineLayout | null, online = true): Source => ({ name, online, terminals: [], layout });
+
+describe("どのマシンのアプリに頼むか", () => {
+  test("足す先のマシンが先。次に、そのマシンを足したマシンで、そのアプリでの呼び名を頭に付ける", () => {
+    const sources = [source("box", layoutOf("box", { srv: "core-server" })), source("server", layoutOf("server")), source("other", layoutOf("other"))];
+    expect(appRoutes(sources, "server")).toEqual([
+      { machine: "server", prefix: "" },
+      { machine: "box", prefix: "srv/" },
+    ]);
+    expect(appRoutes(sources, "box")).toEqual([{ machine: "box", prefix: "" }]);
+  });
+
+  test("並びがまだ読めていないマシンは、足したかどうかわからないので、頼まない", () => {
+    const sources = [source("box", null), source("server", layoutOf("server"))];
+    expect(appRoutes(sources, "server")).toEqual([{ machine: "server", prefix: "" }]);
+  });
+});
+
+describe("アプリに渡すコマンド", () => {
+  test("エージェントのタブは、名前と argv を渡し、Mac の画面は替えない", () => {
+    const wanted: Wanted = { kind: "tab", machine: "server", space: SPACE, folder: "/home/me/web", agent: CLAUDE ?? null };
+    expect(appCommand(wanted, { machine: "box", prefix: "srv/" })).toEqual([
+      "herdr-app",
+      "do",
+      "tab.new",
+      JSON.stringify({ space: "srv/spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web", focus: false }),
+    ]);
+  });
+
+  test("シェルのタブは、名前も argv も渡さない。フォルダがわからなければ渡さない", () => {
+    const wanted: Wanted = { kind: "tab", machine: "box", space: SPACE, folder: null, agent: null };
+    expect(appCommand(wanted, { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "tab.new", JSON.stringify({ space: "spweb", focus: false })]);
+  });
+
+  test("New space は、アプリでのマシンの名前を渡す。アプリのマシン自身なら空", () => {
+    const wanted: Wanted = { kind: "space", machine: "server", folder: "/home/me" };
+    expect(appCommand(wanted, { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ machine: "srv", folder: "/home/me", focus: false }));
+    expect(appCommand({ ...wanted, machine: "box" }, { machine: "box", prefix: "" })[3]).toBe(JSON.stringify({ machine: "", folder: "/home/me", focus: false }));
+  });
+
+  test("人が入れたフォルダの文字は、JSON の中の文字のまま、1 つの要素で渡る", () => {
+    const folder = `/home/me/a "b"; rm -rf ~ $(x)`;
+    const argv = appCommand({ kind: "space", machine: "box", folder }, { machine: "box", prefix: "" });
+    expect(argv).toHaveLength(4);
+    expect(JSON.parse(argv[3] ?? "").folder).toBe(folder);
+  });
+});
+
+describe("アプリの答えの読み方", () => {
+  const route = { machine: "box", prefix: "srv/" };
+  const result = (code: number | null, stdout: string, fields = {}) => ({ code, stdout, stderr: "", timedOut: false, ...fields });
+
+  test("頭の呼び名を外して、足す先のマシンでの id にする", () => {
+    const answer = JSON.stringify({ space: "srv/spweb", tab: "srv/tbnew", terminal: "srv/t9" });
+    expect(readAppAnswer(result(0, answer), route, "server")).toEqual({ machine: "server", tab: "tbnew", address: "t9", route: "app" });
+  });
+
+  test("アプリの断りは、そのわけを出す", () => {
+    expect(() => readAppAnswer(result(1, JSON.stringify({ error: 'no space "srv/spweb"' })), route, "server")).toThrow(
+      'アプリに断られました: no space "srv/spweb"',
+    );
+  });
+
+  test("時間切れは、作られたかどうかわからないと出す", () => {
+    expect(() => readAppAnswer(result(null, "", { timedOut: true }), route, "server")).toThrow("足せたかどうかはわかりません");
+  });
+
+  test("ほかのマシンの id が返ってきたら、読めないとする", () => {
+    const answer = JSON.stringify({ space: "x/spweb", tab: "x/tbnew", terminal: "x/t9" });
+    expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("読めませんでした");
+  });
+});
+
+describe("足して開く", () => {
+  let hub: FakeHub;
+  let machines: Machine[];
+  let sources: Source[];
+  let opened: Made[];
+  let maker: Maker;
+
+  /** マシンごと、argv の頭ごとの答え。決めていないものは、始められない。 */
+  let answers: Record<string, Record<string, ExecAnswer>>;
+  const answerOf = ({ machine, argv }: ExecCall): ExecAnswer => {
+    const key = argv[0] === "herdr-app" ? `herdr-app ${argv[1]}` : (argv[0] ?? "");
+    return answers[machine]?.[key] ?? { refuse: "spawn_failed" };
+  };
+  const callsTo = (machine: string) => hub.exec.calls.filter((call) => call.machine === machine).map(({ argv }) => argv);
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { visibilityState: "visible" });
+    hub = new FakeHub();
+    hub.exec.answer = answerOf;
+    answers = {};
+    machines = ["box", "server"].map((name) => new Machine(name, () => {}));
+    for (const socket of hub.sockets) socket.open();
+    await settle();
+    sources = [source("box", layoutOf("box", { srv: "core-server" })), source("server", layoutOf("server"))];
+    opened = [];
+    maker = new Maker({ machines, sources: () => sources, opened: (made) => opened.push(made) });
+  });
+
+  afterEach(() => {
+    for (const machine of machines) machine.dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const STATUS_OK: ExecAnswer = { code: 0, stdout: "{}" };
+  const NO_WINDOW: ExecAnswer = { code: 2, stderr: "herdr-app: no Herdr window at /x/herdr-app.sock: No such file or directory (os error 2)\n" };
+  const claudeTab = (machine: string): Wanted => ({ kind: "tab", machine, space: SPACE, folder: "/home/me/web", agent: CLAUDE ?? null });
+
+  test("足す先のマシンでアプリが答えれば、アプリに頼み、作ったタブを開く。端末は自分で始めない", async () => {
+    answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 0, stdout: JSON.stringify({ space: "spweb", tab: "tbnew", terminal: "t9" }) } };
+    expect(await maker.make(claudeTab("box"))).toBe(true);
+    expect(opened).toEqual([{ machine: "box", tab: "tbnew", address: "t9", route: "app" }]);
+    expect(hub.exec.calls.find(({ argv }) => argv[0] === "herdr-app" && argv[1] === "status")).toMatchObject({ timeout: PROBE_SECONDS });
+    expect(hub.exec.calls.find(({ argv }) => argv[1] === "do")).toMatchObject({ machine: "box", timeout: DO_SECONDS });
+    expect(hub.runs.calls).toEqual([]);
+    expect(maker.state.get()).toEqual({ kind: "idle" });
+  });
+
+  test("ほかのマシンの space は、そのマシンを足した Mac のアプリに、Mac での呼び名を付けて頼む", async () => {
+    answers.server = {};
+    answers.box = {
+      "herdr-app status": STATUS_OK,
+      "herdr-app do": { code: 0, stdout: JSON.stringify({ space: "srv/spweb", tab: "srv/tbnew", terminal: "srv/t3" }) },
+    };
+    expect(await maker.make(claudeTab("server"))).toBe(true);
+    expect(callsTo("server")).toEqual([[...PROBE_ARGV]]);
+    expect(callsTo("box")).toEqual([[...PROBE_ARGV], appCommand(claudeTab("server"), { machine: "box", prefix: "srv/" })]);
+    expect(opened).toEqual([{ machine: "server", tab: "tbnew", address: "t3", route: "app" }]);
+  });
+
+  test.each([
+    ["アプリがない", { refuse: "spawn_failed" }],
+    ["アプリが動いていない", NO_WINDOW],
+    ["アプリが 2 秒で答えない", { code: null, timedOut: true }],
+  ] as const)("%s なら、ラベルと keep を付けて、足す先のマシンで端末を始める", async (_, status) => {
+    answers.box = { "herdr-app status": status };
+    answers.server = { "herdr-app status": status };
+    expect(await maker.make(claudeTab("server"), { cols: 120, rows: 40 })).toBe(true);
+    expect(hub.exec.calls.filter(({ argv }) => argv[1] === "do")).toEqual([]);
+    expect(hub.runs.calls).toHaveLength(1);
+    const [run] = hub.runs.calls;
+    expect(run).toEqual({
+      machine: "server",
+      argv: launchArgv(["claude"]),
+      cwd: "/home/me/web",
+      labels: { "herdr.space": "spweb", "herdr.tab": expect.stringMatching(/^tb[0-9a-f]{32}$/) },
+      keep: true,
+      size: { cols: 120, rows: 40 },
+      display: JSON.parse(JSON.stringify(DISPLAY)),
+    });
+    expect(opened).toEqual([{ machine: "server", tab: run?.labels["herdr.tab"], address: "t100", route: "labels" }]);
+  });
+
+  test("アプリが時間切れになったら、2 つ作らないように、ラベルの道に替えずに知らせる", async () => {
+    answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: null, timedOut: true } };
+    expect(await maker.make(claudeTab("box"))).toBe(false);
+    expect(hub.runs.calls).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(maker.state.get()).toEqual({ kind: "failed", message: `アプリが ${DO_SECONDS} 秒たっても答えませんでした。足せたかどうかはわかりません。` });
+    maker.dismiss();
+    expect(maker.state.get()).toEqual({ kind: "idle" });
+  });
+
+  test("アプリが断ったら、ラベルの道に替えずに、そのわけを出す", async () => {
+    answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 1, stdout: JSON.stringify({ error: 'no space "spweb"' }) } };
+    expect(await maker.make(claudeTab("box"))).toBe(false);
+    expect(hub.runs.calls).toEqual([]);
+    expect(maker.state.get()).toEqual({ kind: "failed", message: 'アプリに断られました: no space "spweb"' });
+  });
+
+  test("New space をラベルで作るとき、フォルダがわからなければ、そのマシンのホームで始める。space の id も作る", async () => {
+    answers.server = { sh: { code: 0, stdout: "/home/me" } };
+    expect(await maker.make({ kind: "space", machine: "server", folder: null })).toBe(true);
+    const [run] = hub.runs.calls;
+    expect(run).toMatchObject({ machine: "server", argv: [], cwd: "/home/me", keep: true });
+    expect(run?.labels["herdr.space"]).toMatch(/^sp[0-9a-f]{32}$/);
+    expect(run?.labels["herdr.tab"]).toMatch(/^tb[0-9a-f]{32}$/);
+  });
+
+  test("仮の space は、まだアプリの文書にないので、アプリに聞かずに、同じ space の id のラベルで足す", async () => {
+    answers.box = { "herdr-app status": STATUS_OK };
+    const provisional: Space = { ...SPACE, id: "spnew", provisional: true };
+    expect(await maker.make({ kind: "tab", machine: "box", space: provisional, folder: "/w", agent: null })).toBe(true);
+    expect(hub.exec.calls).toEqual([]);
+    expect(hub.runs.calls[0]?.labels["herdr.space"]).toBe("spnew");
+  });
+
+  test("足す先のマシンとつながっていなければ、何も頼まずに知らせる", async () => {
+    machines[1]?.pause();
+    expect(await maker.make(claudeTab("server"))).toBe(false);
+    expect(hub.exec.calls).toEqual([]);
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "server とつながっていないので、足せません。" });
+  });
+
+  test("足している間に、もう 1 つ頼まれても、重ねて足さない", async () => {
+    answers.box = { "herdr-app status": "hold" };
+    const first = maker.make(claudeTab("box"));
+    expect(await maker.make(claudeTab("box"))).toBe(false);
+    answers.box = { "herdr-app status": NO_WINDOW };
+    hub.exec.release();
+    expect(await first).toBe(true);
+    expect(hub.runs.calls).toHaveLength(1);
+  });
+
+  test("core が端末を始められなければ、そのわけを出す", async () => {
+    hub.runs.refuse = "spawn_failed";
+    expect(await maker.make(claudeTab("box"))).toBe(false);
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "マシンに断られました: spawn_failed" });
+  });
+});
