@@ -166,6 +166,17 @@ describe("画像", () => {
     ]);
   });
 
+  test.each([
+    ["/home/me/shots/svg", ""],
+    ["/home/me/shots/.svg", ""],
+    ["/home/me/shots/a.constructor", ""],
+    ["/home/me/shots/__proto__", ""],
+    ["/home/me/shots/a.b.Png", "image/png"],
+  ])("%s は、%j の種類の blob にする。拡張子は、名前の先頭でない . のあとだけ", async (file, type) => {
+    await opened(file);
+    expect(made.map((blob) => blob.type)).toEqual([type]);
+  });
+
   test("同じフォルダの画像を、数を数として名前の順に並べる。画像でないものと . で始まるものは入らない", async () => {
     files.names = ["shot-10.png", "notes.md", "shot-2.JPG", ".shot-1.png", "b.png", "Shot-1.webp", "movie.mp4"];
     const viewer = await opened();

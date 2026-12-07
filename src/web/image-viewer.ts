@@ -5,24 +5,22 @@ import { type Readable, Store } from "./store.ts";
 // Herdr アプリの image-view と同じに見せる。収める・1:1・拡大と縮小、同じフォルダの前後の画像。
 // 倍率と前後の決め方は、アプリの mod（~/.config/herdr-app/mods/image-view/main.js）に合わせた。
 
-/** アプリが画像として開く拡張子。 */
-const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
-/** 拡張子から決める種類。SVG は、種類がないと描かれない。 */
-const TYPES: Readonly<Record<string, string>> = {
-  svg: "image/svg+xml",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  heic: "image/heic",
-  heif: "image/heif",
-};
+/** アプリが画像として開く拡張子と、そこから決める種類。SVG は、種類がないと描かれない。 */
+const TYPES: ReadonlyMap<string, string> = new Map([
+  ["svg", "image/svg+xml"],
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["bmp", "image/bmp"],
+  ["ico", "image/x-icon"],
+  ["tif", "image/tiff"],
+  ["tiff", "image/tiff"],
+  ["heic", "image/heic"],
+  ["heif", "image/heif"],
+]);
 /** 画像のまわりの余白。 */
 export const PAD = 16;
 export const ZOOM_STEP = 1.25;
@@ -131,7 +129,7 @@ export class ImageViewer {
   }
 
   #loadOf(path: AbsolutePath): FileLoad<string> {
-    const type = TYPES[fileName(path).split(".").at(-1)?.toLowerCase() ?? ""] ?? "";
+    const type = TYPES.get(extensionOf(fileName(path))) ?? "";
     return new FileLoad(
       this.#files,
       path,
@@ -165,7 +163,7 @@ export class ImageViewer {
     const { path } = this.#state.get();
     if (parentFolder(path) !== folder) return;
     const current = fileName(path);
-    const images = names.filter((name) => name === current || (!name.startsWith(".") && IMAGE_FILE.test(name)));
+    const images = names.filter((name) => name === current || (!name.startsWith(".") && TYPES.has(extensionOf(name))));
     if (!images.includes(current)) images.push(current);
     const siblings = images.toSorted(NAMES.compare).flatMap((name) => inFolder(folder, name) ?? []);
     this.#set({ siblings });
@@ -174,6 +172,12 @@ export class ImageViewer {
   #set(change: Partial<ImageState>): void {
     this.#state.set({ ...this.#state.get(), ...change });
   }
+}
+
+/** 名前の先頭でない、最後の `.` のあとを、小文字で。なければ空。`.svg` という名前は、拡張子を持たない。 */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
 /** 今の倍率。描く前か、置く場所を測る前なら null。 */
