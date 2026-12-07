@@ -68,7 +68,7 @@ export class FileError extends Error {
   }
 }
 
-type Call = (method: string, params: object) => Promise<unknown>;
+export type Call = (method: string, params: object) => Promise<unknown>;
 
 export type ReadOptions = {
   readonly file: FilePlace;
@@ -188,7 +188,8 @@ async function statOf(call: Call, { path, on }: FilePlace): Promise<Stat> {
   throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
 }
 
-type Ran = { readonly code: number | null; readonly stdout: Uint8Array; readonly stderr: string };
+/** `truncated` は、出力が多すぎて、初めの 8 MB だけを受け取った。 */
+export type Ran = { readonly code: number | null; readonly stdout: Uint8Array; readonly stderr: string; readonly truncated: boolean };
 
 /**
  * core が、動かしたものを止めるまでの秒数（既定は 60 秒）。どのコマンドも、ふつうは 1 秒もかからない。
@@ -197,7 +198,7 @@ type Ran = { readonly code: number | null; readonly stdout: Uint8Array; readonly
 const TIMEOUT_SECONDS = 10;
 
 /** 動かした結果。終わらなかったときと、core に断られたときは FileError。 */
-async function run(call: Call, on: string | null, argv: readonly string[]): Promise<Ran> {
+export async function run(call: Call, on: string | null, argv: readonly string[]): Promise<Ran> {
   const params = on === null ? { argv, timeout: TIMEOUT_SECONDS } : { argv, timeout: TIMEOUT_SECONDS, on };
   const result = await call("machine.exec", params).catch((error: unknown) => {
     throw error instanceof HcError ? refusal(error) : error;
@@ -209,6 +210,7 @@ async function run(call: Call, on: string | null, argv: readonly string[]): Prom
     code: orNull(readInteger)(ran.code, "machine.exec.code"),
     stdout: decodeBase64(readString(ran.stdout, "machine.exec.stdout")),
     stderr: new TextDecoder().decode(decodeBase64(readString(ran.stderr, "machine.exec.stderr"))),
+    truncated: ran.truncated === true,
   };
   if (timedOut) throw new FileError("failed", "時間内に終わらなかった");
   // 大きさも、かたまりも、フォルダの一覧も、途中で切れたものは使えない。
