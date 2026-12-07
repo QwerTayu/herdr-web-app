@@ -9,16 +9,22 @@ export {
   type Call,
   type FilePlace,
   type FileProblem,
+  fetchRemoteFile,
   fileName,
+  type HttpUrl,
   inFolder,
   listFolder,
   MAX_READ_BYTES,
+  MAX_REMOTE_BYTES,
   parentFolder,
   type ReadOptions,
   readAbsolutePath,
   readFile,
+  readHttpUrl,
   readText,
+  resolveRelativePath,
   stampOf,
+  statFile,
 } from "./file.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 export {

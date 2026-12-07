@@ -18,14 +18,20 @@ import { DisconnectedError, HcError, ProtocolError } from "./errors.ts";
 import {
   type AbsolutePath,
   FileError,
+  fetchRemoteFile,
   fileName,
+  type HttpUrl,
   inFolder,
   listFolder,
+  MAX_REMOTE_BYTES,
   parentFolder,
   readAbsolutePath,
   readFile,
+  readHttpUrl,
   readText,
+  resolveRelativePath,
   stampOf,
+  statFile,
 } from "./file.ts";
 
 type Params = { readonly argv: readonly string[]; readonly on?: string; readonly timeout?: number };
@@ -393,5 +399,103 @@ describe("パス", () => {
     expect(inFolder(parentFolder(path), "b.png")).toBe("/home/me/shots/b.png");
     expect(inFolder(readAbsolutePath("/") as AbsolutePath, "b.png")).toBe("/b.png");
     expect(["", ".", "..", "x/y", "a\0"].map((name) => inFolder(parentFolder(path), name))).toEqual([null, null, null, null, null]);
+  });
+
+  test("Markdown のあるフォルダからの相対パスを絶対パスに直す。スキーマ付きや / 始まりや外への脱出は断る", () => {
+    const md = readAbsolutePath("/home/me/docs/notes.md") as AbsolutePath;
+    expect(resolveRelativePath(md, "a.png")).toBe("/home/me/docs/a.png");
+    expect(resolveRelativePath(md, "./shots/b.png")).toBe("/home/me/docs/shots/b.png");
+    expect(resolveRelativePath(md, "../img/%E5%9B%B3%201.svg?raw=1#dark")).toBe("/home/me/img/図 1.svg");
+    expect(resolveRelativePath(readAbsolutePath("/notes.md") as AbsolutePath, "shots/a.png")).toBe("/shots/a.png");
+    for (const bad of [
+      "",
+      ".",
+      "..",
+      "shots/",
+      "/etc/passwd",
+      "//evil.example/a.png",
+      "%2fetc/passwd",
+      "../../../../etc/passwd",
+      "https://example.com/a.png",
+      "javascript:alert(1)",
+      "data:image/png;base64,AAAA",
+      "a\\b.png",
+      "a\0b.png",
+      "#section",
+    ]) {
+      expect(resolveRelativePath(md, bad)).toBeNull();
+    }
+  });
+});
+
+describe("更新の指紋とネットの画像", () => {
+  test("大きさと書き換えた時刻の指紋を返し、書き換えると変わる。ないファイルとフォルダは断る", async () => {
+    writeFileSync(join(root, "watch.md"), "# 初め\n");
+    const first = await statFile(coreWith().call, here("watch.md"));
+    expect(first).toMatch(/^\d+:.+$/);
+    writeFileSync(join(root, "watch.md"), "# 書き換えたあと\n");
+    const second = await statFile(coreWith().call, here("watch.md"));
+    expect(second).not.toBe(first);
+
+    mkdirSync(join(root, "watch-dir"), { recursive: true });
+    expect(await statFile(coreWith().call, here("no-such.md")).catch(problemOf)).toBe("missing");
+    expect(await statFile(coreWith().call, here("watch-dir")).catch(problemOf)).toBe("folder");
+  });
+
+  test("http と https の URL だけを認め、curl にシェルの外から -- の後ろの 1 要素として渡す", async () => {
+    for (const bad of [
+      "",
+      "javascript:alert(1)",
+      "data:image/png;base64,AAAA",
+      "file:///etc/passwd",
+      "ftp://example.com/a.png",
+      "https://",
+      "https:///a.png",
+      "https://example.com/a b.png",
+      "https://example.com/a\nb.png",
+      "--output=/tmp/evil",
+    ]) {
+      expect(readHttpUrl(bad)).toBeNull();
+    }
+    const url = readHttpUrl("https://img.example.com/chart.png?v=1") as HttpUrl;
+    expect(url).toBe("https://img.example.com/chart.png?v=1");
+
+    const sample = pattern(128);
+    const core = coreWith(() => ({
+      code: 0,
+      signal: null,
+      stdout: Buffer.from(sample).toString("base64"),
+      stderr: "",
+      truncated: false,
+      timed_out: false,
+      ms: 1,
+    }));
+    expect(await fetchRemoteFile(core.call, url, "box2")).toEqual(sample);
+    expect(core.calls).toEqual([
+      {
+        on: "box2",
+        argv: [
+          "curl",
+          "-fsSL",
+          "--proto",
+          "=http,https",
+          "--proto-redir",
+          "=http,https",
+          "--max-time",
+          "20",
+          "--max-filesize",
+          String(MAX_REMOTE_BYTES),
+          "--",
+          "https://img.example.com/chart.png?v=1",
+        ],
+      },
+    ]);
+
+    const tooBig = coreWith(() => ({ code: 63, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 }));
+    expect(await fetchRemoteFile(tooBig.call, url).catch(problemOf)).toBe("tooBig");
+    const truncated = coreWith(() => ({ code: 0, signal: null, stdout: "", stderr: "", truncated: true, timed_out: false, ms: 1 }));
+    expect(await fetchRemoteFile(truncated.call, url).catch(problemOf)).toBe("tooBig");
+    const failed = coreWith(() => ({ code: 22, signal: null, stdout: "", stderr: "", truncated: false, timed_out: false, ms: 1 }));
+    expect(await fetchRemoteFile(failed.call, url).catch(problemOf)).toBe("failed");
   });
 });

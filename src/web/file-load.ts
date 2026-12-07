@@ -4,9 +4,12 @@ import {
   DisconnectedError,
   FileError,
   type FileProblem,
+  fetchRemoteFile,
+  type HttpUrl,
   listFolder,
   readFile,
   stampOf,
+  statFile,
 } from "../protocol/index.ts";
 import type { Machine } from "./machine.ts";
 import { type Readable, Store } from "./store.ts";
@@ -29,6 +32,12 @@ export interface Files {
   whenOnline(then: () => void): () => void;
 }
 
+/** 見直しの指紋と、ネットの画像をマシンで取る道も持つ `Files`。 */
+export interface ViewerFiles extends Files {
+  stat(path: AbsolutePath): Promise<string>;
+  fetchRemote(url: HttpUrl): Promise<Uint8Array<ArrayBuffer>>;
+}
+
 /** `machine` の core に頼む。つながっていなければ DisconnectedError。 */
 export function callOn(machine: Machine): Call {
   return (method, params) => {
@@ -39,12 +48,14 @@ export function callOn(machine: Machine): Call {
 }
 
 /** `machine` のファイル。`on` は、その core が足した別のマシンの名前。 */
-export function filesOn(machine: Machine, on: string | null = null): Files {
+export function filesOn(machine: Machine, on: string | null = null): ViewerFiles {
   const call = callOn(machine);
   return {
     read: (path, signal, onProgress) => readFile(call, { file: { path, on }, signal, onProgress }),
     list: (folder) => listFolder(call, { path: folder, on }),
     stamp: (path) => stampOf(call, { path, on }),
+    stat: (path) => statFile(call, { path, on }),
+    fetchRemote: (url) => fetchRemoteFile(call, url, on),
     whenOnline(then) {
       const stop = machine.state.subscribe(({ kind }) => {
         if (kind !== "online") return;
