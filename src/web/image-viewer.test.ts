@@ -17,7 +17,8 @@ type Read = {
 class FakeFiles implements Files {
   readonly reads: Read[] = [];
   readonly lists: AbsolutePath[] = [];
-  names: readonly string[] | Error = [];
+  /** 一覧の答え。Promise なら、それが決まるまで答えない。 */
+  names: readonly string[] | Error | Promise<readonly string[]> = [];
   #online: (() => void)[] = [];
 
   read(path: AbsolutePath, signal: { readonly aborted: boolean }, progress: Read["progress"]) {
@@ -219,6 +220,21 @@ describe("画像", () => {
     files.last.resolve(bytes(10));
     await settle();
     expect(viewer.state.get().siblings).toEqual(["/home/me/shots/a.png", "/home/me/shots/b.png", "/home/me/shots/c.png"]);
+  });
+
+  test("一覧を読んでいる間は、読み直しても、次の一覧を頼まない", async () => {
+    let answer = (_: readonly string[]) => {};
+    files.names = new Promise((resolve) => (answer = resolve));
+    const viewer = new ImageViewer(files, path("/home/me/shots/b.png"));
+    viewer.open();
+    files.last.reject(new FileError("failed"));
+    await settle();
+    viewer.retry();
+    viewer.retry();
+    expect(files.lists).toHaveLength(1);
+    answer(["a.png", "b.png"]);
+    await settle();
+    expect(viewer.state.get().siblings).toEqual(["/home/me/shots/a.png", "/home/me/shots/b.png"]);
   });
 
   test("収める倍率は、余白を残して置く場所に入る大きさで、等倍より大きくしない", async () => {

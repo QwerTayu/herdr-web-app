@@ -98,7 +98,7 @@ export async function readFile(call: Call, { file, signal, onProgress }: ReadOpt
     const wanted = isLast ? rest : size.bytes;
     const blocks = isLast ? Math.floor(rest / BLOCK) + 1 : size.bytes / BLOCK;
     const startedAt = Date.now();
-    const argv = ["dd", `if=${file.path}`, `bs=${BLOCK}`, `skip=${offset / BLOCK}`, `count=${blocks}`];
+    const argv = ["sh", "-c", PIECE, "sh", file.path, String(offset / BLOCK), String(blocks)];
     const { code, stdout } = await run(call, file.on, argv);
     if (signal.aborted) return null;
     if (code !== 0 || stdout.length !== wanted) throw new FileError("changed");
@@ -150,6 +150,8 @@ const STAT = [
   `if stat -f %z / >/dev/null 2>&1; then exec stat -L -f '%z %i %m' "$1"; fi`,
   `exec wc -c < "$1"`,
 ].join("\n");
+/** かたまり 1 つ。読む間に名前付きパイプなどに替わっていたら、dd に開かせない（開くと、書く側が来るまで止まる）。 */
+const PIECE = `[ -f "$1" ] || exit ${NOT_FILE}; exec dd if="$1" bs=${BLOCK} skip="$2" count="$3"`;
 const LIST = `cd "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
 const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [GONE, "missing"],
@@ -171,9 +173,15 @@ async function statOf(call: Call, { path, on }: FilePlace): Promise<Stat> {
 
 type Ran = { readonly code: number | null; readonly stdout: Uint8Array; readonly stderr: string };
 
+/**
+ * core が、動かしたものを止めるまでの秒数（既定は 60 秒）。どのコマンドも、ふつうは 1 秒もかからない。
+ * 止まったものが、やめたあとも長く残ったり、積み上がったりしないようにする。
+ */
+const TIMEOUT_SECONDS = 10;
+
 /** 動かした結果。終わらなかったときと、core に断られたときは FileError。 */
 async function run(call: Call, on: string | null, argv: readonly string[]): Promise<Ran> {
-  const params = on === null ? { argv } : { argv, on };
+  const params = on === null ? { argv, timeout: TIMEOUT_SECONDS } : { argv, timeout: TIMEOUT_SECONDS, on };
   const result = await call("machine.exec", params).catch((error: unknown) => {
     throw error instanceof HcError ? refusal(error) : error;
   });

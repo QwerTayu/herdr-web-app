@@ -49,14 +49,16 @@ const layoutWith = (...images: object[]) => ({
 let answering: number | null = null;
 let heldExecs: (() => void)[] = [];
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
+/** かたまりを読んだ exec。 */
+const pieces = () => execs.filter(({ argv }) => argv[2]?.includes("exec dd"));
 
-/** 一時のフォルダの中のファイルを読む、決まった形のコマンドだけを、本物の sh と dd で動かす。 */
+/** 一時のフォルダの中のファイルを読む、決まった形のコマンド（sh -c <文> sh <パス> ...）だけを、本物の sh で動かす。 */
 const exec: FakeExec = async (params) => {
   execs.push(params);
   const [program = "", ...args] = params.argv;
-  const path = program === "dd" ? (args.find((arg) => arg.startsWith("if="))?.slice(3) ?? "") : (args.at(-1) ?? "");
+  const path = args[3] ?? "";
   const isOnDisk = path === DISK || path.startsWith(`${DISK}/`);
-  if (!["sh", "dd"].includes(program) || !isOnDisk) return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
+  if (program !== "sh" || !isOnDisk) return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   if (answering !== null) {
     if (answering === 0) await new Promise<void>((resolve) => heldExecs.push(resolve));
     else answering--;
@@ -211,7 +213,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await page.keyboard.type("ls");
       await until(async () => (await typed("t1")) === "ls");
       // 分けて読む。外のホストには何も取りに行かない（CSP が止めれば problems に入る）。
-      expect(execs.map(({ argv }) => argv[0])).toEqual(expect.arrayContaining(["sh", "dd"]));
+      expect(pieces().length).toBeGreaterThan(0);
     });
 
     test("押すと打つ先がビューアーに移り、打った文字は端末に入らない。← → で前後の画像、1 で 1:1、0 で収める。端末を押すと戻る", async () => {
@@ -274,7 +276,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await openSpace(DEVICES.desktop);
       await page.waitForSelector(".viewer .state .err");
       expect(await textOf(".viewer .state .err")).toBe("読めませんでした。64 MB を超えるので、読みません。");
-      expect(execs.filter(({ argv }) => argv[0] === "dd")).toEqual([]);
+      expect(pieces()).toEqual([]);
       await shoot("pc-too-big");
     });
 

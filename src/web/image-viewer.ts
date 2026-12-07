@@ -55,7 +55,7 @@ export class ImageViewer {
   readonly #state: Store<ImageState>;
   #load: FileLoad<string>;
   #unwatch: () => void;
-  /** 一覧を読んでいるか、読めた。読めなければ false に戻し、画像が読めたときにもう一度読む。 */
+  /** 一覧を読んでいるか、読めた。読んでいる間は次を頼まない。読めなければ false に戻し、画像が読めたときか、読み直すときに読む。 */
   #listed = false;
 
   constructor(files: Files, path: AbsolutePath) {
@@ -118,7 +118,7 @@ export class ImageViewer {
 
   retry(): void {
     this.#load.retry();
-    if (this.#state.get().siblings.length <= 1) void this.#list();
+    this.#listOnce();
   }
 
   stop(): void {

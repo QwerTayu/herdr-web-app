@@ -17,22 +17,22 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { DisconnectedError, HcError } from "./errors.ts";
 import { type AbsolutePath, FileError, fileName, inFolder, listFolder, parentFolder, readAbsolutePath, readFile, readText } from "./file.ts";
 
-type Params = { readonly argv: readonly string[]; readonly on?: string };
+type Params = { readonly argv: readonly string[]; readonly on?: string; readonly timeout?: number };
 type Exec = (params: Params) => unknown;
 
 /** 中身がどこかでずれたり入れ替わったりすると、わかる並び。 */
 const pattern = (length: number) => Uint8Array.from({ length }, (_, i) => (i * 31 + (i >> 8) * 7) & 0xff);
 
-/** 手元のマシンで、本物の sh と dd を、core と同じに動かす。答えは core と同じ形。 */
-const runHere = ({ argv: [program = "", ...args] }: Params, env = process.env) => {
-  const ran = spawnSync(program, args, { maxBuffer: 100 * 1024 * 1024, env });
+/** 手元のマシンで、本物の sh と dd を、core と同じに動かす。答えは core と同じ形。`timeout` は、core と同じに秒で、既定は 60。 */
+const runHere = ({ argv: [program = "", ...args], timeout = 60 }: Params, env = process.env) => {
+  const ran = spawnSync(program, args, { maxBuffer: 100 * 1024 * 1024, env, timeout: timeout * 1000 });
   return {
     code: ran.status,
     signal: null,
     stdout: ran.stdout.toString("base64"),
     stderr: ran.stderr.toString("base64"),
     truncated: false,
-    timed_out: false,
+    timed_out: (ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
     ms: 1,
   };
 };
@@ -77,11 +77,11 @@ describe("ファイルを読む", () => {
     expect(await readFile(core.call, read)).toEqual(pattern(length));
     expect(read.progress.at(-1)).toEqual([length, length]);
     expect(read.progress.map(([received]) => received)).toEqual(read.progress.map(([received]) => received).toSorted((a, b) => a - b));
-    const reads = core.calls.filter(({ argv }) => argv[0] === "dd");
-    const pieces = reads.map(({ argv }) => Object.fromEntries(argv.slice(1).map((arg) => arg.split(/=(.*)/))));
+    // 初めと終わりは、大きさを見る。間が、かたまり。argv は sh -c <文> sh <パス> <skip> <count>。
+    const pieces = core.calls.slice(1, -1).map(({ argv: [, , , , path, skip, count] }) => ({ path, skip, count }));
     let offset = 0;
-    for (const { if: path, bs, skip, count } of pieces) {
-      expect([path, Number(bs), Number(skip) * 4096]).toEqual([at("a.bin"), 4096, offset]);
+    for (const { path, skip, count } of pieces) {
+      expect([path, Number(skip) * 4096]).toEqual([at("a.bin"), offset]);
       expect(Number(count) * 4096).toBeLessThanOrEqual(1024 * 1024);
       offset += Number(count) * 4096;
     }
@@ -118,9 +118,9 @@ describe("ファイルを読む", () => {
 
   test("読んでいる間に短くなったら、changed", async () => {
     writeFileSync(join(root, "shrinking.bin"), pattern(200_000));
-    let pieces = 0;
+    let calls = 0;
     const core = coreWith((params) => {
-      if (params.argv[0] === "dd" && ++pieces === 2) truncateSync(join(root, "shrinking.bin"), 10_000);
+      if (++calls === 3) truncateSync(join(root, "shrinking.bin"), 10_000);
       return runHere(params);
     });
     expect(await readFile(core.call, options("shrinking.bin")).catch(problemOf)).toBe("changed");
@@ -153,6 +153,29 @@ describe("ファイルを読む", () => {
     expect(await readFile(core.call, options("replaced.bin")).catch(problemOf)).toBe("changed");
   });
 
+  test("読んでいる間に名前付きパイプに置き換わっても、開いて待たずに、changed", async () => {
+    const file = join(root, "piped.bin");
+    writeFileSync(file, pattern(200_000));
+    let calls = 0;
+    const core = coreWith((params) => {
+      if (++calls === 3) {
+        rmSync(file);
+        execFileSync("mkfifo", [file]);
+      }
+      // 直す前は core の既定の 60 秒まで止まるので、ここでは 2 秒で切る。
+      return runHere({ ...params, timeout: Math.min(params.timeout ?? 60, 2) });
+    });
+    expect(await readFile(core.call, options("piped.bin")).catch(problemOf)).toBe("changed");
+  });
+
+  test("どの exec も、core に 10 秒までの時間切れを頼む", async () => {
+    writeFileSync(join(root, "timed.bin"), pattern(20_000));
+    const core = coreWith();
+    await readFile(core.call, options("timed.bin"));
+    await listFolder(core.call, here(""));
+    expect(core.calls.map(({ timeout }) => timeout !== undefined && timeout > 0 && timeout <= 10)).toEqual(core.calls.map(() => true));
+  });
+
   test("stat を使えないマシンでも、大きさだけを見て読める", async () => {
     const bin = join(root, "bin-without-stat");
     mkdirSync(bin);
@@ -171,7 +194,8 @@ describe("ファイルを読む", () => {
       if (received > 0) read.aborting.abort();
     };
     expect(await readFile(core.call, { ...read, onProgress })).toBeNull();
-    expect(core.calls.map(({ argv }) => argv[0])).toEqual(["sh", "dd"]);
+    // 大きさを見たのと、かたまり 1 つだけ。
+    expect(core.calls).toHaveLength(2);
   });
 
   test("core の先のマシンのファイルなら、どの exec にもそのマシンの名前を付ける。つないだマシンなら付けない", async () => {
