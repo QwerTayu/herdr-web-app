@@ -56,21 +56,15 @@ const JAPANESE: PdfPage[] = [{ lines: ["Japanese PDF", "日本語の PDF です�
 
 /** dd を止めておく。止めている間は、大きさと時刻（sh）だけに答える。 */
 let holdingReads = false;
-/** 1 回に、この数だけ答えて、あとは止める。null なら止めない。 */
-let answering: number | null = null;
 let held: (() => void)[] = [];
-const execs: { readonly argv: readonly string[] }[] = [];
 
 /** 一時のフォルダの中のファイルを読む、決まった形のコマンドだけを、本物の sh と dd で動かす。 */
 const exec: FakeExec = async (params) => {
-  execs.push(params);
   const [program = "", ...args] = params.argv;
   const path = program === "dd" ? (args.find((arg) => arg.startsWith("if="))?.slice(3) ?? "") : (args.at(-1) ?? "");
   const isOnDisk = path === DISK || path.startsWith(`${DISK}/`);
   if (!["sh", "dd"].includes(program) || !isOnDisk) return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
-  const waits = (program === "dd" && holdingReads) || answering === 0;
-  if (waits) await new Promise<void>((resolve) => held.push(resolve));
-  else if (answering !== null) answering--;
+  if (program === "dd" && holdingReads) await new Promise<void>((resolve) => held.push(resolve));
   const ran = spawnSync(program, args);
   return { result: { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64"), truncated: false, timed_out: false, ms: 1 } };
 };
@@ -143,9 +137,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
   beforeEach(() => {
     core.layout.write(layoutWith("ja.pdf"));
     holdingReads = false;
-    answering = null;
     held = [];
-    execs.length = 0;
     served.length = 0;
     problems = [];
   });
@@ -158,7 +150,6 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
 
   function release(): void {
     holdingReads = false;
-    answering = null;
     for (const resolve of held.splice(0)) resolve();
   }
 
