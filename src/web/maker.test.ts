@@ -99,6 +99,25 @@ describe("アプリの答えの読み方", () => {
     const answer = JSON.stringify({ space: "x/spweb", tab: "x/tbnew", terminal: "x/t9" });
     expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("読めませんでした");
   });
+
+  test("頭の呼び名を外すと空になる id は、読めないとする", () => {
+    const answer = JSON.stringify({ space: "srv/spweb", tab: "srv/", terminal: "srv/" });
+    expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("読めませんでした");
+  });
+
+  test("アプリ自身のマシンに頼んだのに、ほかのマシンの id が返ってきたら、読めないとする", () => {
+    const here = { machine: "box", prefix: "" };
+    expect(() => readAppAnswer(result(0, JSON.stringify({ tab: "", terminal: "" })), here, "box")).toThrow("読めませんでした");
+    expect(() => readAppAnswer(result(0, JSON.stringify({ tab: "other/tb1", terminal: "other/t9" })), here, "box")).toThrow("読めませんでした");
+  });
+
+  test("配列の答えは、読めないとする", () => {
+    expect(() => readAppAnswer(result(0, "[]"), route, "server")).toThrow("読めませんでした");
+  });
+
+  test("シグナルで終わったときは、終了コードを出さずに、わからないと伝える", () => {
+    expect(() => readAppAnswer(result(null, ""), route, "server")).toThrow("アプリが途中で終わりました。足せたかどうかはわかりません。");
+  });
 });
 
 describe("足して開く", () => {

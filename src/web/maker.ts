@@ -80,11 +80,18 @@ export function appCommand(wanted: Wanted, { prefix }: AppRoute): readonly strin
 export function readAppAnswer(result: ExecResult, { prefix }: AppRoute, machine: string): Made {
   if (result.timedOut) throw new MakeError(`アプリが ${DO_SECONDS} 秒たっても答えませんでした。足せたかどうかはわかりません。`);
   const answer = parseObject(result.stdout);
+  // シグナルで終わったときは、終了コードがない。アプリが頼みを受けたあとで終わったかもしれない。
+  if (result.code === null) throw new MakeError("アプリが途中で終わりました。足せたかどうかはわかりません。");
   if (result.code !== 0) {
     const why = typeof answer?.error === "string" ? answer.error : result.stderr.trim() || `終了コード ${result.code}`;
     throw new MakeError(`アプリに断られました: ${why}`);
   }
-  const local = (value: unknown) => (typeof value === "string" && value.startsWith(prefix) ? value.slice(prefix.length) : null);
+  // 頭の呼び名を外した残りが、そのマシンの中の id であること。空でも、ほかのマシンの `name/id` でもない。
+  const local = (value: unknown) => {
+    if (typeof value !== "string" || !value.startsWith(prefix)) return null;
+    const rest = value.slice(prefix.length);
+    return rest !== "" && !rest.includes("/") ? rest : null;
+  };
   const tab = local(answer?.tab);
   const address = local(answer?.terminal);
   if (tab === null || address === null) throw new MakeError("アプリの答えが読めませんでした。");
