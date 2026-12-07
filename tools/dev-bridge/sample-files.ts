@@ -1,4 +1,5 @@
 // 確かめに使うファイルを作る。人の写真は使わない。
+import { createHash } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
 type Pixel = readonly [red: number, green: number, blue: number, alpha?: number];
@@ -75,3 +76,108 @@ export const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntraile
 
 /** HEIC を名乗るだけの、開けないファイル。 */
 export const UNREADABLE_HEIC = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic\0\0\0\0mif1heic", "latin1"), Buffer.alloc(5000, 7)]);
+
+/** PDF の 1 ページ。 */
+export type PdfPage = {
+  /** 大きさ（pt）。既定は A4 の縦。 */
+  readonly width?: number;
+  readonly height?: number;
+  /** 上から並べる行。ASCII だけの行は Helvetica、ほかは日本語の字形の集まり（Adobe-Japan1）で書く。 */
+  readonly lines: readonly string[];
+  /** 上に塗る帯の色（0 から 1 の RGB）。ページの見分けに使う。 */
+  readonly band?: readonly [number, number, number];
+};
+
+/**
+ * フォントを入れない PDF を作る。日本語の行は、ブラウザが持つフォントで描かれ、文字コードから字形を引くのに
+ * pdf.js の CMap（UniJIS-UCS2-H）が要る。`password` を渡すと、その利用者パスワードを付けて暗号化する（40 bit の RC4）。
+ */
+export function makePdf(pages: readonly PdfPage[], password?: string): Buffer {
+  const objects: (string | Buffer)[] = [];
+  /** 足したものの番号。 */
+  const add = (body: string | Buffer) => objects.push(body);
+  add("<< /Type /Catalog /Pages 2 0 R >>");
+  const list = add(""); // ページの一覧は、ページを作ってから書く。
+  const latin = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const descriptor = add(
+    "<< /Type /FontDescriptor /FontName /KozMinPr6N-Regular /Flags 6 /FontBBox [-437 -340 1147 1317] /ItalicAngle 0 /Ascent 1317 /Descent -349 /CapHeight 742 /StemV 80 >>",
+  );
+  const cid = add(
+    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /KozMinPr6N-Regular /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> /FontDescriptor ${descriptor} 0 R /DW 1000 >>`,
+  );
+  const japanese = add(`<< /Type /Font /Subtype /Type0 /BaseFont /KozMinPr6N-Regular /Encoding /UniJIS-UCS2-H /DescendantFonts [${cid} 0 R] >>`);
+  const id = createHash("md5").update(JSON.stringify(pages)).digest();
+  const lock = password === undefined ? null : standardSecurity(password, id);
+
+  const kids = pages.map(({ width = 595, height = 842, lines, band }) => {
+    const text = lines.map((line, index) => {
+      const ascii = /^[\x20-\x7e]*$/.test(line);
+      const codes = [...line].map((char) => (char.codePointAt(0) ?? 0).toString(16).padStart(4, "0")).join("");
+      const shown = ascii ? `(${line.replace(/[\\()]/g, "\\$&")})` : `<${codes}>`;
+      return `BT /${ascii ? "F1" : "F2"} 24 Tf 50 ${height - 120 - index * 36} Td ${shown} Tj ET`;
+    });
+    const paint = band ? [`${band.join(" ")} rg 50 ${height - 80} ${width - 100} 30 re f`, "0 g"] : [];
+    const plain = Buffer.from([...paint, ...text].join("\n"), "latin1");
+    const content = lock ? lock.encrypt(objects.length + 1, plain) : plain;
+    const contents = add(Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`, "latin1"), content, Buffer.from("\nendstream", "latin1")]));
+    const fonts = `/Font << /F1 ${latin} 0 R /F2 ${japanese} 0 R >>`;
+    return add(`<< /Type /Page /Parent ${list} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << ${fonts} >> /Contents ${contents} 0 R >>`);
+  });
+  objects[list - 1] = `<< /Type /Pages /Kids [${kids.map((kid) => `${kid} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+  const encrypt = lock && add(lock.dictionary);
+
+  const head = Buffer.from("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", "latin1");
+  const parts = [head];
+  let length = head.length;
+  const offsets = objects.map((body, index) => {
+    const at = length;
+    const bytes = Buffer.concat([Buffer.from(`${index + 1} 0 obj\n`, "latin1"), Buffer.from(body), Buffer.from("\nendobj\n", "latin1")]);
+    parts.push(bytes);
+    length += bytes.length;
+    return at;
+  });
+  const entries = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  const xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${entries}`;
+  const hexId = id.toString("hex");
+  const locked = encrypt ? ` /Encrypt ${encrypt} 0 R` : "";
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /ID [<${hexId}> <${hexId}>]${locked} >>\nstartxref\n${length}\n%%EOF\n`;
+  return Buffer.concat([...parts, Buffer.from(xref + trailer, "latin1")]);
+}
+
+/** PDF の Standard security handler の R2（40 bit の RC4）。持ち主のパスワードは、利用者のものと同じにする。 */
+function standardSecurity(password: string, id: Buffer) {
+  const PADDING = Buffer.from("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a", "hex");
+  const padded = Buffer.concat([Buffer.from(password, "latin1"), PADDING]).subarray(0, 32);
+  const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
+  const owner = rc4(md5(padded).subarray(0, 5), padded);
+  const permissions = Buffer.alloc(4);
+  permissions.writeInt32LE(-4);
+  const key = md5(padded, owner, permissions, id).subarray(0, 5);
+  const user = rc4(key, PADDING);
+  return {
+    dictionary: `<< /Filter /Standard /V 1 /R 2 /O <${owner.toString("hex")}> /U <${user.toString("hex")}> /P -4 >>`,
+    /** オブジェクト `objectId`（世代 0）の中身を暗号化する。 */
+    encrypt(objectId: number, data: Buffer): Buffer {
+      const number = Buffer.from([objectId & 0xff, (objectId >> 8) & 0xff, (objectId >> 16) & 0xff, 0, 0]);
+      return rc4(md5(key, number).subarray(0, 10), data);
+    },
+  };
+}
+
+function rc4(key: Buffer, data: Buffer): Buffer {
+  const state = Array.from({ length: 256 }, (_, index) => index);
+  const at = (index: number) => state[index & 0xff] ?? 0;
+  const swap = (i: number, j: number) => ([state[i], state[j]] = [at(j), at(i)]);
+  for (let i = 0, j = 0; i < 256; i++) {
+    j = (j + at(i) + (key[i % key.length] ?? 0)) & 0xff;
+    swap(i, j);
+  }
+  const out = Buffer.alloc(data.length);
+  for (let n = 0, i = 0, j = 0; n < data.length; n++) {
+    i = (i + 1) & 0xff;
+    j = (j + at(i)) & 0xff;
+    swap(i, j);
+    out[n] = (data[n] ?? 0) ^ at(at(i) + at(j));
+  }
+  return out;
+}
