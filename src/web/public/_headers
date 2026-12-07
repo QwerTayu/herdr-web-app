@@ -1,7 +1,8 @@
 # 画面のファイルに Cloudflare が付けるヘッダー。Worker の答えには付かない。
 # style-src の 'unsafe-inline' は、xterm が端末の色と大きさを <style> で書き込むために要る。
+# img-src の blob: は、ビューアーがマシンから読んだ画像を出すために要る。外のホストの画像は読まない。
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Strict-Transport-Security: max-age=31536000
