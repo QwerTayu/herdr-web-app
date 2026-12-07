@@ -126,6 +126,17 @@ export async function readText(call: Call, options: ReadOptions): Promise<string
   }
 }
 
+/**
+ * ファイルの大きさと、書き換えた時刻（秒）をつないだもの。書き換わったかを比べるためだけに使う。
+ * リンクは、その先のファイルを見る。読めなければ FileError。
+ */
+export async function stampOf(call: Call, file: FilePlace): Promise<string> {
+  const { code, stdout, stderr } = await run(call, file.on, ["sh", "-c", STAMP, "sh", file.path]);
+  const stamp = new TextDecoder().decode(stdout).trim();
+  if (code === 0 && /^\d+ \d+$/.test(stamp)) return stamp;
+  throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
+}
+
 /** フォルダの中の、ふつうのファイルの名前。`.` で始まるものは入らない。並びは決まっていない。 */
 export async function listFolder(call: Call, folder: FilePlace): Promise<string[]> {
   const { code, stdout } = await run(call, folder.on, ["sh", "-c", LIST, "sh", folder.path]);
@@ -154,6 +165,8 @@ const STAT = [
 const PIECE = `[ -f "$1" ] || exit ${NOT_FILE}; exec dd if="$1" bs=${BLOCK} skip="$2" count="$3"`;
 /** リンクと `..` は、dd がファイルを開くときと同じに、リンクの先でたどる（`-P`）。 */
 const LIST = `cd -P -- "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
+// stat の書き方は、Linux（GNU）と macOS（BSD）で違う。GNU の形を先に試す。BSD の stat は -c を知らずに失敗する。
+const STAMP = `[ -f "$1" ] || exit ${GONE}; stat -L -c '%s %Y' "$1" 2>/dev/null || exec stat -L -f '%z %m' "$1"`;
 const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [GONE, "missing"],
   [FOLDER, "folder"],

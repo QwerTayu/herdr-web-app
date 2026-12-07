@@ -31,6 +31,10 @@ class FakeFiles implements Files {
     return this.names;
   }
 
+  async stamp(): Promise<string> {
+    throw new Error("見ない");
+  }
+
   whenOnline(then: () => void) {
     this.#online.push(then);
     return () => void (this.#online = this.#online.filter((each) => each !== then));

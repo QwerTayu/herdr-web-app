@@ -17,6 +17,7 @@ export {
   readAbsolutePath,
   readFile,
   readText,
+  stampOf,
 } from "./file.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 export {

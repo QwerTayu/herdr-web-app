@@ -5,6 +5,7 @@ import {
   type FileProblem,
   listFolder,
   readFile,
+  stampOf,
 } from "../protocol/index.ts";
 import type { Machine } from "./machine.ts";
 import { type Readable, Store } from "./store.ts";
@@ -21,6 +22,8 @@ export interface Files {
   ): Promise<Uint8Array<ArrayBuffer> | null>;
   /** フォルダの中の、ふつうのファイルの名前。 */
   list(folder: AbsolutePath): Promise<readonly string[]>;
+  /** 大きさと書き換えた時刻。書き換わったかを比べるだけに使う。 */
+  stamp(path: AbsolutePath): Promise<string>;
   /** 次にマシンとつながったら、1 度だけ `then` を呼ぶ。返した関数で取りやめる。 */
   whenOnline(then: () => void): () => void;
 }
@@ -35,6 +38,7 @@ export function filesOn(machine: Machine, on: string | null = null): Files {
   return {
     read: (path, signal, onProgress) => readFile(call, { file: { path, on }, signal, onProgress }),
     list: (folder) => listFolder(call, { path: folder, on }),
+    stamp: (path) => stampOf(call, { path, on }),
     whenOnline(then) {
       const stop = machine.state.subscribe(({ kind }) => {
         if (kind !== "online") return;

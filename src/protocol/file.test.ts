@@ -15,7 +15,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { DisconnectedError, HcError, ProtocolError } from "./errors.ts";
-import { type AbsolutePath, FileError, fileName, inFolder, listFolder, parentFolder, readAbsolutePath, readFile, readText } from "./file.ts";
+import {
+  type AbsolutePath,
+  FileError,
+  fileName,
+  inFolder,
+  listFolder,
+  parentFolder,
+  readAbsolutePath,
+  readFile,
+  readText,
+  stampOf,
+} from "./file.ts";
 
 type Params = { readonly argv: readonly string[]; readonly on?: string; readonly timeout?: number };
 type Exec = (params: Params) => unknown;
@@ -331,6 +342,32 @@ describe("フォルダの中を見る", () => {
     mkdirSync(join(root, "empty"));
     expect(await listFolder(coreWith().call, here("empty"))).toEqual([]);
     expect(await listFolder(coreWith().call, here("gone")).catch(problemOf)).toBe("missing");
+  });
+});
+
+describe("書き換わったかを見る", () => {
+  const stamp = (name: string) => stampOf(coreWith().call, here(name));
+
+  test("中身を書き換えると変わり、触らなければ変わらない。時刻だけ変わっても、大きさだけ変わっても、わかる", async () => {
+    const file = join(root, "watched.pdf");
+    writeFileSync(file, "first");
+    utimesSync(file, 1_700_000_000, 1_700_000_000);
+    const before = await stamp("watched.pdf");
+    expect(before).toBe("5 1700000000");
+    expect(await stamp("watched.pdf")).toBe(before);
+    utimesSync(file, 1_700_000_000, 1_700_000_100);
+    expect(await stamp("watched.pdf")).toBe("5 1700000100");
+    writeFileSync(file, "second");
+    utimesSync(file, 1_700_000_100, 1_700_000_100);
+    expect(await stamp("watched.pdf")).toBe("6 1700000100");
+  });
+
+  test("リンクは、その先のファイルを見る。ないファイルとフォルダは、missing", async () => {
+    writeFileSync(join(root, "target.pdf"), "target!");
+    symlinkSync(join(root, "target.pdf"), join(root, "linked.pdf"));
+    expect((await stamp("linked.pdf")).split(" ")[0]).toBe("7");
+    mkdirSync(join(root, "a-folder"));
+    expect(await Promise.all(["no-such.pdf", "a-folder"].map((name) => stamp(name).catch(problemOf)))).toEqual(["missing", "missing"]);
   });
 });
 
