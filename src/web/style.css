@@ -1456,13 +1456,16 @@ small {
   }
 }
 
-/* iPhone では、親指が届くように、下から出す。 */
+/* iPhone では、親指が届くように、下から出す。ソフトキーボードが出ていたら、その上に。 */
 .menu.sheet {
+  /* 見えている範囲（viewport.ts）の下端に、下の辺を合わせる。 */
+  top: calc(var(--view-top, 0px) + var(--view-height, 100dvh));
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: auto;
   width: auto;
-  max-height: 85%;
+  transform: translateY(-100%);
+  max-height: calc(var(--view-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px);
   padding: 6px calc(8px + var(--right)) calc(10px + var(--bottom)) calc(8px + var(--left));
   border-width: 1px 0 0;
   border-radius: 14px 14px 0 0;
@@ -1514,6 +1517,9 @@ small {
   width: min(460px, calc(100% - 32px));
   height: min(280px, calc(100% - 32px));
   padding: 16px;
+  /* 長い git のエラーやソフトキーボードで中身があふれても、ボタンに届くように。 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transform: translate(-50%, -50%);
   background: var(--raise);
   border: 1px solid var(--input);
@@ -1636,7 +1642,8 @@ small {
   left: 0;
   width: 100%;
   height: auto;
-  max-height: calc(var(--view-height, 100dvh) - 16px);
+  /* 上端がノッチや時計に重ならないように、安全な余白も引く。 */
+  max-height: calc(var(--view-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px);
   padding: 14px calc(14px + var(--right)) calc(12px + var(--bottom)) calc(14px + var(--left));
   transform: translateY(-100%);
   border-width: 1px 0 0;

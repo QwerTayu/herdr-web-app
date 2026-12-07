@@ -473,6 +473,45 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       expect(box.exec.calls.some(({ argv }) => argv[1] === "worktree")).toBe(false);
     });
 
+    test("New worktree（横向きの iPhone でキーボードが出たとき）: 見える高さに収め、中をスクロールしてボタンに届く", async () => {
+      const long = `fatal: ${"very long git error ".repeat(40)}`;
+      box.exec.answer = (call) => {
+        if (call.argv[1] === "worktree" && call.argv[2] === "add") return { code: 128, stderr: long };
+        return git(call) ?? (isHome(call) ? { code: 0, stdout: "/home/me" } : isStatus(call) ? NO_WINDOW : isCheck(call) ? installed() : { refuse: "spawn_failed" });
+      };
+      await openWeb(DEVICES.iphoneLandscape);
+      await openMenu(".main .bar .new");
+      await press("New worktree…");
+      await page.waitForSelector(".dialog.sheet .field");
+      // 横向きの iPhone の Safari でソフトキーボードを出すと、114 ピクセルしか残らない。
+      await page.evaluate("showKeyboard(114, 0)");
+      await page.locator(".dialog .field").fill("x");
+      await page.locator(".dialog ::-p-text(作る)").click();
+      await page.waitForSelector(".dialog .error");
+      await shot("iphone-landscape-keyboard-error");
+
+      const seen = () =>
+        page.evaluate(() => {
+          const view = window.visualViewport;
+          if (!view) throw new Error("visualViewport がない");
+          const dialog = document.querySelector<HTMLElement>(".dialog");
+          if (!dialog) throw new Error("小窓がない");
+          const box = dialog.getBoundingClientRect();
+          const go = document.querySelector(".dialog .actions .go")?.getBoundingClientRect();
+          const inside = (rect: DOMRect | undefined) =>
+            Boolean(rect && rect.height > 0 && rect.top >= view.offsetTop - 1 && rect.bottom <= view.offsetTop + view.height + 1);
+          return { 小窓が収まる: inside(box), 中をスクロールできる: dialog.scrollHeight > dialog.clientHeight, 作るが見える: inside(go) };
+        });
+      // 直す前は、小窓の枠は収まるが、中身が枠からはみ出し、スクロールもできないのでボタンに届かない。
+      expect(await seen()).toMatchObject({ 小窓が収まる: true, 作るが見える: false });
+      await page.evaluate(() => {
+        const dialog = document.querySelector(".dialog");
+        if (dialog) dialog.scrollTop = dialog.scrollHeight;
+      });
+      expect(await seen()).toEqual({ 小窓が収まる: true, 中をスクロールできる: true, 作るが見える: true });
+      await shot("iphone-landscape-keyboard-scrolled");
+    });
+
     test("Open worktree: 元のチェックアウトを先に並べ、開いている space はそこを開き、なければ space を作る", async () => {
       await openWeb(DEVICES.desktop);
       await openMenu(".tabs .new");

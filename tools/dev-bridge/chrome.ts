@@ -5,6 +5,7 @@ export const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Con
 
 export const DEVICES = {
   iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+  iphoneLandscape: { width: 852, height: 393, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
   ipad: { width: 820, height: 1180, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
   desktop: { width: 1280, height: 800 },
 } satisfies Readonly<Record<string, Viewport>>;
