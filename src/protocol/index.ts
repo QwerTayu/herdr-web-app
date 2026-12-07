@@ -6,6 +6,7 @@ export type { CoreEvent, DocumentEvent, TerminalEvent } from "./events.ts";
 export {
   type AbsolutePath,
   FileError,
+  type Call,
   type FilePlace,
   type FileProblem,
   fileName,
@@ -20,6 +21,26 @@ export {
   stampOf,
 } from "./file.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
+export {
+  type Change,
+  type Commit,
+  type CommitHash,
+  type CommitInfo,
+  type Diff,
+  type DiffAt,
+  findRepo,
+  GitError,
+  type GitProblem,
+  MAX_COMMITS,
+  readCommit,
+  readDiff,
+  readLog,
+  readTips,
+  readWork,
+  type RefName,
+  type Tips,
+  type WorkStatus,
+} from "./git.ts";
 export {
   LAYOUT_DOCUMENT,
   type LayoutNode,

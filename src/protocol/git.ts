@@ -1,0 +1,239 @@
+import { type Call, FileError, type FilePlace, type Ran, readAbsolutePath, run } from "./file.ts";
+
+// Herdr アプリの git-graph と同じ履歴を、見るためだけに読む。core の `machine.exec` で git を動かす。
+// 動かすのは、ここで作る決まった形の argv だけ。外から来る値（フォルダ・ref・コミット・ファイルのパス）は、確かめてから
+// argv の 1 要素として渡し、シェルの文や `-c` の値には入れない。ref はいつも `refs/` で始まる名前、コミットは 16 進の名前で
+// 渡すので、オプションと取り違えない。ファイルのパスは `--` のあとに、パターンではなく文字どおりに渡す。
+// どれも読むだけ。`--no-optional-locks` で index も書き換えず、diff の外のプログラム（外の diff と textconv）も動かさない。
+
+/** 読むコミットの数。アプリと同じ。 */
+export const MAX_COMMITS = 400;
+/** 差分を見せる行の数。超えたら、残りは省く。 */
+export const MAX_DIFF_LINES = 5000;
+
+const GIT = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false"];
+const DATE = "--date=format:%Y-%m-%d %H:%M";
+/** 題は、区切りの文字を含んでも読めるように、最後に置く。 */
+const LOG_FORMAT = "--format=%H%x1f%P%x1f%h%x1f%D%x1f%an%x1f%ad%x1f%s";
+/** 差分を出すときに、リポジトリの設定で外のプログラムを動かさない。 */
+const PLAIN_DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
+
+declare const commitHash: unique symbol;
+/** 16 進の 40 文字（SHA-1）か 64 文字（SHA-256）。 */
+export type CommitHash = string & { readonly [commitHash]: true };
+
+declare const refName: unique symbol;
+/** `refs/` で始まり、空白と制御文字を含まない名前。 */
+export type RefName = string & { readonly [refName]: true };
+
+const isHash = (value: string): value is CommitHash => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+const isRefName = (value: string): value is RefName => /^refs\/[^\x00-\x20\x7f]+$/.test(value);
+
+export type Commit = {
+  readonly hash: CommitHash;
+  readonly parents: readonly CommitHash[];
+  readonly short: string;
+  /** git log の %D を分けたもの（`HEAD -> main`・`origin/main`・`tag: v1`）。 */
+  readonly refs: readonly string[];
+  readonly subject: string;
+  readonly author: string;
+  readonly date: string;
+};
+
+/** 5 秒ごとに見る、軽いもの。log を読み直すかは、`head`・`current`・`refs` で決める。 */
+export type Tips = {
+  /** HEAD のコミット。まだ 1 つもコミットしていなければ null。 */
+  readonly head: CommitHash | null;
+  /** HEAD が指すブランチ。HEAD を切り離していれば null。 */
+  readonly current: RefName | null;
+  /** ブランチ・リモート・タグなど、すべての ref と、指す先の名前。 */
+  readonly refs: readonly { readonly name: RefName; readonly target: string }[];
+  readonly status: WorkStatus;
+};
+
+export type WorkStatus = {
+  /** 変わったファイルの数。まだ git に入れていないファイルも数える。 */
+  readonly count: number;
+  /** まだ git に入れていないファイル。入れ子のリポジトリは `/` で終わる。 */
+  readonly untracked: readonly string[];
+};
+
+export type CommitInfo = { readonly hash: CommitHash; readonly author: string; readonly date: string; readonly message: string };
+
+export type Change = {
+  /** `A`・`M`・`D`・`T` などの 1 文字。まだ git に入れていないファイルは `?`。 */
+  readonly status: string;
+  /** リポジトリのいちばん上のフォルダから見たパス。 */
+  readonly path: string;
+  /** 足した行と消した行。バイナリと、まだ git に入れていないファイルは null。 */
+  readonly lines: { readonly added: number; readonly deleted: number } | null;
+};
+
+export type Diff =
+  /** `@@` から始まる行。長すぎて先を省いたら `cut`。 */
+  | { readonly kind: "lines"; readonly lines: readonly string[]; readonly cut: boolean }
+  | { readonly kind: "binary" }
+  /** このファイルに変わったところがない。 */
+  | { readonly kind: "none" }
+  /** まだ git に入れていない、入れ子のリポジトリ。差分を出せない。 */
+  | { readonly kind: "nested" };
+
+/** 差分を見る所。コミットか、まだコミットしていない変更（`"work"`）。 */
+export type DiffAt = CommitHash | "work";
+
+/** `noRepo` は、フォルダがリポジトリの中にないか、git が開けなかった。 */
+export type GitProblem = "noRepo" | "unreachable" | "failed";
+
+/** git で読めなかったわけ。マシンにつながっていないときは、DisconnectedError のまま伝える。 */
+export class GitError extends Error {
+  override readonly name = "GitError";
+  readonly problem: GitProblem;
+
+  constructor(problem: GitProblem, message: string) {
+    super(message);
+    this.problem = problem;
+  }
+}
+
+/** フォルダのあるリポジトリの、いちばん上のフォルダ。 */
+export async function findRepo(call: Call, folder: FilePlace): Promise<FilePlace> {
+  const ran = await git(call, folder.on, [...GIT, "-C", folder.path, "rev-parse", "--show-toplevel"]);
+  if (ran.code !== 0) throw new GitError("noRepo", ran.stderr.trim());
+  const root = readAbsolutePath(textOf(ran).replace(/\n$/, ""));
+  if (!root) throw new GitError("failed", "git rev-parse --show-toplevel の答えが、パスではない");
+  return { path: root, on: folder.on };
+}
+
+export async function readTips(call: Call, repo: FilePlace): Promise<Tips> {
+  const [refs, head, status] = await Promise.all([
+    git(call, repo.on, inRepo(repo, "for-each-ref", "--format=%(HEAD) %(objectname) %(refname)")),
+    git(call, repo.on, inRepo(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")),
+    git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")),
+  ]);
+  for (const ran of [refs, status]) succeeded(ran);
+  // まだ 1 つもコミットしていなければ、1 で終わる。
+  if (head.code !== 0 && head.code !== 1) succeeded(head);
+  const listed = textOf(refs)
+    .split("\n")
+    .flatMap((line) => {
+      // HEAD の印は、`*` か空白 1 つ。
+      const [target = "", name = ""] = line.slice(2).split(" ");
+      return isRefName(name) ? [{ isHead: line.startsWith("*"), name, target }] : [];
+    });
+  const hash = textOf(head).trim();
+  return {
+    head: head.code === 0 && isHash(hash) ? hash : null,
+    current: listed.find(({ isHead }) => isHead)?.name ?? null,
+    refs: listed.map(({ name, target }) => ({ name, target })),
+    status: readStatus(textOf(status)),
+  };
+}
+
+/** `branch` が null なら、stash のほかのすべての ref から。 */
+export async function readLog(call: Call, repo: FilePlace, branch: RefName | null): Promise<Commit[]> {
+  const from = branch ? [branch] : ["--exclude=refs/stash", "--all"];
+  const ran = await git(call, repo.on, inRepo(repo, "log", ...from, "--date-order", `--max-count=${MAX_COMMITS}`, "-z", DATE, LOG_FORMAT, "--"));
+  return textOf(succeeded(ran))
+    .split("\0")
+    .flatMap((record) => {
+      const [hash = "", parents = "", short = "", refs = "", author = "", date = "", ...subject] = record.split("\x1f");
+      if (!isHash(hash)) return [];
+      const parentHashes = parents.split(" ").filter(isHash);
+      return [{ hash, parents: parentHashes, short, refs: refs ? refs.split(", ") : [], author, date, subject: subject.join("\x1f") }];
+    });
+}
+
+/** コミットのメッセージと、変わったファイル。マージは、1 つ目の親との差。 */
+export async function readCommit(call: Call, repo: FilePlace, hash: CommitHash): Promise<{ info: CommitInfo; changes: Change[] }> {
+  const [info, changes] = await Promise.all([
+    git(call, repo.on, inRepo(repo, "show", "-s", DATE, "--format=%H%n%an <%ae>%n%ad%n%B", hash)),
+    git(call, repo.on, inRepo(repo, "show", "-m", "--first-parent", "--format=", "--raw", "--numstat", "-z", ...PLAIN_DIFF, hash)),
+  ]);
+  const [, author = "", date = "", ...message] = textOf(succeeded(info)).split("\n");
+  return { info: { hash, author, date, message: message.join("\n").trim() }, changes: readChanges(textOf(succeeded(changes))) };
+}
+
+/** まだコミットしていない変更。`untracked` は、`readTips` で読んだもの。 */
+export async function readWork(call: Call, repo: FilePlace, untracked: readonly string[]): Promise<Change[]> {
+  const ran = await git(call, repo.on, inRepo(repo, "diff", "HEAD", "--raw", "--numstat", "-z", ...PLAIN_DIFF));
+  const added = untracked.map((path): Change => ({ status: "?", path, lines: null }));
+  return [...readChanges(textOf(succeeded(ran))), ...added];
+}
+
+/** 1 つのファイルの差分。 */
+export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status, path }: Change): Promise<Diff> {
+  const isNew = at === "work" && status === "?";
+  if (isNew && path.endsWith("/")) return { kind: "nested" };
+  const args =
+    at !== "work"
+      ? ["show", "-m", "--first-parent", "--format=", ...PLAIN_DIFF, at, "--", path]
+      : isNew
+        ? ["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", path]
+        : ["diff", "HEAD", ...PLAIN_DIFF, "--", path];
+  const ran = await git(call, repo.on, inRepo(repo, ...args));
+  // --no-index は、差があると 1 で終わる。
+  if (!(isNew && ran.code === 1 && ran.stdout.length > 0)) succeeded(ran);
+  const text = textOf(ran);
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const start = lines.findIndex((line) => line.startsWith("@@"));
+  if (start < 0 && /^Binary files /m.test(text)) return { kind: "binary" };
+  if (lines.length === 0) return { kind: "none" };
+  const shown = start < 0 ? lines : lines.slice(start);
+  return { kind: "lines", lines: shown.slice(0, MAX_DIFF_LINES), cut: ran.truncated || shown.length > MAX_DIFF_LINES };
+}
+
+function inRepo(repo: FilePlace, ...args: string[]): string[] {
+  return [...GIT, "-C", repo.path, ...args];
+}
+
+async function git(call: Call, on: string | null, argv: readonly string[]): Promise<Ran> {
+  try {
+    return await run(call, on, argv);
+  } catch (error) {
+    if (!(error instanceof FileError)) throw error;
+    throw new GitError(error.problem === "unreachable" ? "unreachable" : "failed", error.message);
+  }
+}
+
+function succeeded(ran: Ran): Ran {
+  if (ran.code !== 0) throw new GitError("failed", ran.stderr.trim() || `git が ${ran.code ?? "シグナル"} で終わった`);
+  return ran;
+}
+
+function textOf({ stdout }: Ran): string {
+  return new TextDecoder().decode(stdout);
+}
+
+/** `git status --porcelain=v1 -z`。名前を変えたファイルは、元の名前が次に続く。 */
+function readStatus(text: string): WorkStatus {
+  const fields = text.split("\0");
+  const untracked: string[] = [];
+  let count = 0;
+  for (let at = 0; at < fields.length; at++) {
+    const field = fields[at];
+    if (!field) continue;
+    count++;
+    const code = field.slice(0, 2);
+    if (code === "??") untracked.push(field.slice(3));
+    if (/[RC]/.test(code)) at++;
+  }
+  return { count, untracked };
+}
+
+/** `--raw --numstat -z` の出力。初めに「:モード … 状態 NUL パス NUL」が並び、そのあとに「増 TAB 減 TAB パス NUL」が並ぶ。 */
+function readChanges(text: string): Change[] {
+  const fields = text.split("\0");
+  const raw: { status: string; path: string }[] = [];
+  let at = 0;
+  for (; at + 1 < fields.length && fields[at]?.startsWith(":"); at += 2) {
+    raw.push({ status: fields[at]?.split(" ").at(-1)?.[0] ?? "M", path: fields[at + 1] ?? "" });
+  }
+  const counts = new Map<string, Change["lines"]>();
+  for (const field of fields.slice(at)) {
+    const [added = "", deleted = "", ...path] = field.split("\t");
+    if (path.length === 0) continue;
+    counts.set(path.join("\t"), added === "-" ? null : { added: Number(added), deleted: Number(deleted) });
+  }
+  return raw.map(({ status, path }) => ({ status, path, lines: counts.get(path) ?? null }));
+}
