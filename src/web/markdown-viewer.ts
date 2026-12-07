@@ -190,7 +190,8 @@ export class MarkdownViewer {
       if (this.#disposed) return;
       if (this.#stamp === null) {
         this.#stamp = nextStamp;
-        const sizePart = Number(nextStamp.split(":", 1)[0]);
+        // 指紋は、STAT が出す「大きさ inode 時刻」を空白で区切ったもの。
+        const sizePart = Number(nextStamp.split(/\s+/, 1)[0]);
         if (Number.isSafeInteger(sizePart) && sizePart === current.load.bytes) return;
       } else if (nextStamp === this.#stamp) {
         return;

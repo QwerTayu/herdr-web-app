@@ -164,7 +164,14 @@ class FakeViewerFiles implements ViewerFiles {
   offline = false;
   #online: (() => void)[] = [];
 
-  put(filePath: string, content: string | Uint8Array<ArrayBuffer>, stamp = `${typeof content === "string" ? encode(content).length : content.length}:1`): void {
+  stampFails = 0;
+
+  put(
+    filePath: string,
+    content: string | Uint8Array<ArrayBuffer>,
+    // 本物の STAT と同じ、空白で区切った「大きさ inode 時刻」。
+    stamp = `${typeof content === "string" ? encode(content).length : content.length} 1 1`,
+  ): void {
     const bytes = typeof content === "string" ? encode(content) : content;
     this.files.set(filePath, { bytes, stamp });
   }
@@ -183,6 +190,10 @@ class FakeViewerFiles implements ViewerFiles {
 
   async stamp(target: AbsolutePath): Promise<string> {
     this.stamps.push(target);
+    if (this.stampFails > 0) {
+      this.stampFails--;
+      throw new FileError("failed");
+    }
     if (this.offline) throw new DisconnectedError("切れている");
     const entry = this.files.get(target);
     if (!entry) throw new FileError("missing");
@@ -253,8 +264,8 @@ describe("MarkdownViewer", () => {
   });
 
   test("見えている間だけ 5 秒ごとに指紋を確かめ、変わったときだけ今の表示を保ったまま読み直す", async () => {
-    files.put("/docs/a.md", "# 初め\n", "10:100");
-    files.put("/docs/pic.png", encode("png1"), "4:100");
+    files.put("/docs/a.md", "# 初め\n", "10 1 100");
+    files.put("/docs/pic.png", encode("png1"), "4 1 100");
     const viewer = new MarkdownViewer(files, path("/docs/a.md"));
     viewer.open();
     const stopWatch = viewer.watch();
@@ -267,15 +278,33 @@ describe("MarkdownViewer", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS);
     expect(files.reads.length).toBe(readsBefore);
 
-    files.put("/docs/a.md", "# 二度め\n", "13:101");
+    files.put("/docs/a.md", "# 二度め\n", "13 1 101");
     await vi.advanceTimersByTimeAsync(WATCH_MS);
     expect(viewer.state.get().load).toEqual({ kind: "read", value: "# 二度め\n", bytes: encode("# 二度め\n").length });
     expect(revoked).toEqual(["blob:md-1"]);
 
     stopWatch();
-    files.put("/docs/a.md", "# 三度め\n", "13:102");
+    files.put("/docs/a.md", "# 三度め\n", "13 1 102");
     await vi.advanceTimersByTimeAsync(WATCH_MS * 2);
     expect(viewer.state.get().load).toMatchObject({ kind: "read", value: "# 二度め\n" });
+    viewer.dispose();
+  });
+
+  test("指紋の大きさは空白で区切って読む。初めに指紋を見られなくても、大きさが同じなら読み直さない", async () => {
+    // 8 バイト。STAT は「大きさ inode 時刻」を空白で区切って出す。
+    files.put("/docs/a.md", "# aiueo\n", "8 12345 1700000000");
+    // 開いたときの #primeStamp を 1 度だけ失敗させる。
+    files.stampFails = 1;
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+    expect(viewer.state.get().load).toMatchObject({ kind: "read", bytes: 8 });
+
+    const stopWatch = viewer.watch();
+    const reads = files.reads.length;
+    await vi.advanceTimersByTimeAsync(WATCH_MS);
+    expect(files.reads.length).toBe(reads);
+    stopWatch();
     viewer.dispose();
   });
 
