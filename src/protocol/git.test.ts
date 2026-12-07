@@ -65,7 +65,7 @@ function coreCut(stdout: string) {
 }
 
 /** git の後ろに、いつも付けるもの。 */
-const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C"];
+const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
 
 let first: CommitHash;
 let feature: CommitHash;
@@ -297,6 +297,53 @@ describe("コミットの中身と差分", () => {
     } finally {
       git("config", "--remove-section", "diff.evil");
       rmSync(join(repo.path, ".gitattributes"));
+    }
+  });
+
+  test("リポジトリの設定にある log.showSignature で、署名を確かめるプログラムを動かさない", async () => {
+    const marker = join(base, "gpg-ran");
+    const fakeGpg = join(base, "fake-gpg.sh");
+    writeFileSync(
+      fakeGpg,
+      [
+        "#!/bin/sh",
+        `touch '${marker}'`,
+        'case "$*" in',
+        "  *--verify*)",
+        '    echo "gpg: にせの署名を確かめた" >&2',
+        "    exit 0;;",
+        "esac",
+        `printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' '' 'AAAA' '-----END PGP SIGNATURE-----'`,
+        'echo "[GNUPG:] SIG_CREATED C" >&2',
+        "exit 0",
+      ].join("\n"),
+    );
+    chmodSync(fakeGpg, 0o755);
+    // main を変えずに、署名付きのコミットだけの枝を作る。
+    git("config", "gpg.program", fakeGpg);
+    git("switch", "-q", "-c", "signed");
+    const date = "2026-01-09T10:00:00+09:00";
+    execFileSync("git", ["-C", repo.path, "commit", "-q", "-S", "--allow-empty", "-m", "署名つき"], {
+      env: { ...ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    });
+    const signed = git("rev-parse", "HEAD") as CommitHash;
+    git("config", "log.showSignature", "true");
+    rmSync(marker, { force: true });
+    try {
+      const core = coreHere();
+      const log = await readLog(core.call, repo, "refs/heads/signed" as RefName);
+      expect(log[0]).toMatchObject({ hash: signed, subject: "署名つき", author: "Aoi" });
+      const { info } = await readCommit(core.call, repo, signed);
+      expect(info).toMatchObject({ author: "Aoi <aoi@example.com>", date: "2026-01-09 10:00", message: "署名つき" });
+      expect(existsSync(marker)).toBe(false);
+      // 確かめ方が正しいことを、設定をそのまま効かせた git log で見る。
+      git("log", "-1");
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      git("switch", "-q", "main");
+      git("branch", "-q", "-D", "signed");
+      git("config", "--unset", "log.showSignature");
+      git("config", "--unset", "gpg.program");
     }
   });
 

@@ -11,7 +11,9 @@ export const MAX_COMMITS = 400;
 /** 差分を見せる行の数。超えたら、残りは省く。 */
 export const MAX_DIFF_LINES = 5000;
 
-const GIT = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false"];
+// log.showSignature を切るのは、署名を確かめる外のプログラム（gpg.program）を動かさないためと、
+// その出力が log と show の行に混ざって、読み違えないようにするため。
+const GIT = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"];
 const DATE = "--date=format:%Y-%m-%d %H:%M";
 /** 題は、区切りの文字を含んでも読めるように、最後に置く。 */
 const LOG_FORMAT = "--format=%H%x1f%P%x1f%h%x1f%D%x1f%an%x1f%ad%x1f%s";

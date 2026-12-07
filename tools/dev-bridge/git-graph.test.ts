@@ -168,9 +168,10 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       expect(rows).toBeLessThan(80);
       expect(await page.$eval(".git-rows", (list) => list.getBoundingClientRect().height)).toBe(400 * 24);
       // 動かしたのは git だけで、決まった前置きと、フォルダの 1 要素。
-      for (const { argv } of execs) expect(argv.slice(0, 7)).toEqual(["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", argv[6]]);
+      const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
+      for (const { argv } of execs) expect(argv.slice(0, FIXED.length + 1)).toEqual([...FIXED, argv[FIXED.length]]);
       expect(gitCommands().slice(0, 5)).toEqual(["rev-parse", "for-each-ref", "rev-parse", "status", "log"]);
-      expect(execs[0]?.argv[6]).toBe(join(REPO, "src"));
+      expect(execs[0]?.argv[FIXED.length]).toBe(join(REPO, "src"));
     });
 
     test("5 秒ごとに見るのは ref・HEAD・変わったファイルだけ。変わらなければ log を読まず、コミットが増えたら読み直す", async () => {
@@ -240,7 +241,8 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       await page.waitForFunction(`document.querySelector(".git-row .subject")?.textContent === "誤字を直す"`);
       expect((await subjects()).slice(0, 3)).toEqual(["誤字を直す", "git-graph の線を描く", "git-graph を足す"]);
       const log = execs.findLast(({ argv }) => argv.includes("log"));
-      expect(log?.argv.slice(7, 9)).toEqual(["log", "refs/heads/fix/typo"]);
+      const at = (log?.argv.indexOf("-C") ?? -1) + 2;
+      expect(log?.argv.slice(at, at + 2)).toEqual(["log", "refs/heads/fix/typo"]);
     });
 
     test("検索に合う行を明るくし、Enter で次の合う行を選ぶ。打つ先がビューアーなら、↓ と Esc も効き、端末には入らない", async () => {
