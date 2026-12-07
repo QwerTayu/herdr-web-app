@@ -1,3 +1,4 @@
+import { ProtocolError } from "./errors.ts";
 import { readRecord, readString } from "./json.ts";
 
 /** 置けるファイルの大きさ。core は、これより大きいものを断る。 */
@@ -72,6 +73,26 @@ function readPath(result: unknown): string {
 
 const DIGITS = new TextEncoder().encode("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
 const PADDING = 0x3d;
+
+/** `machine.exec` の出力など。base64 の文字のほかがあれば、ProtocolError。 */
+export function decodeBase64(text: string): Uint8Array {
+  const digits = new TextEncoder().encode(text.replace(/=+$/, ""));
+  const bytes = new Uint8Array(Math.floor((digits.length * 3) / 4));
+  let value = 0;
+  let bits = 0;
+  let at = 0;
+  for (const digit of digits) {
+    const index = DIGITS.indexOf(digit);
+    if (index < 0) throw new ProtocolError("base64 として読めない");
+    value = ((value << 6) | index) & 0xffffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes[at++] = (value >> bits) & 0xff;
+    }
+  }
+  return bytes.subarray(0, at);
+}
 
 export function encodeBase64(bytes: Uint8Array): string {
   const digits = new Uint8Array(Math.ceil(bytes.length / 3) * 4).fill(PADDING);

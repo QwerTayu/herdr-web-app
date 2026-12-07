@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { HcError } from "./errors.ts";
+import { HcError, ProtocolError } from "./errors.ts";
 import { encodeFrame, type Frame, FrameDecoder, HcConnection, type Transport, type TransportReceiver } from "./index.ts";
-import { encodeBase64 } from "./put.ts";
+import { readExecResult } from "./model.ts";
+import { decodeBase64, encodeBase64 } from "./put.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
 const untext = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -243,4 +244,20 @@ test("base64 は、どの長さでも Node と同じになる", () => {
   for (let length = 0; length < 70; length++) {
     expect(encodeBase64(pattern(length))).toBe(Buffer.from(pattern(length)).toString("base64"));
   }
+});
+
+test("base64 を戻すと、どの長さでも Node と同じになる", () => {
+  for (let length = 0; length < 70; length++) {
+    expect(Buffer.from(decodeBase64(Buffer.from(pattern(length)).toString("base64")))).toEqual(Buffer.from(pattern(length)));
+  }
+});
+
+test("base64 にない文字があれば、読めないとする", () => {
+  expect(() => decodeBase64("YWJj\nZA==")).toThrow(ProtocolError);
+});
+
+test("machine.exec の答えは、出力を UTF-8 の文字に直し、時間切れを読む", () => {
+  const encode = (value: string) => Buffer.from(value).toString("base64");
+  const result = { code: null, signal: 15, stdout: encode("日本語\n"), stderr: encode(""), timed_out: true, truncated: false, ms: 2060 };
+  expect(readExecResult(result, "machine.exec")).toEqual({ code: null, stdout: "日本語\n", stderr: "", timedOut: true });
 });

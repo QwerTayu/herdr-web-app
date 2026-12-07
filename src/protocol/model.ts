@@ -1,4 +1,5 @@
 import { listOf, mapOf, orNull, type Reader, readInteger, readRecord, readString } from "./json.ts";
+import { decodeBase64 } from "./put.ts";
 
 // herdr-core の返事のうち、画面が使う項目だけ。知らない項目は捨てる。
 
@@ -112,3 +113,29 @@ export const readTerminal: Reader<Terminal> = (value, path) => {
 };
 
 export const readTerminals = listOf(readTerminal);
+
+/** `machine.exec` の答え。出力は UTF-8 の文字に直してある。 */
+export type ExecResult = {
+  /** 終了コード。シグナルで終わったら null。 */
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  /** 時間切れで終わらせた。出力は、そこまでのもの。 */
+  readonly timedOut: boolean;
+};
+
+export const readExecResult: Reader<ExecResult> = (value, path) => {
+  const result = readRecord(value, path);
+  return {
+    code: orNull(readInteger)(result.code, `${path}.code`),
+    stdout: decodeBase64Text(readString(result.stdout, `${path}.stdout`)),
+    stderr: decodeBase64Text(readString(result.stderr, `${path}.stderr`)),
+    timedOut: result.timed_out === true,
+  };
+};
+
+const utf8 = new TextDecoder();
+
+function decodeBase64Text(text: string): string {
+  return utf8.decode(decodeBase64(text));
+}

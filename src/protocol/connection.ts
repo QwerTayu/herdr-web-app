@@ -2,13 +2,15 @@ import { AttachChannel, type AttachOptions, type AttachStream } from "./attach.t
 import type { Channel } from "./channel.ts";
 import { DisconnectedError, ProtocolError } from "./errors.ts";
 import { type CoreEvent, EventChannel } from "./events.ts";
-import { encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
+import { type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
 import { parseJson, readInteger, readRecord } from "./json.ts";
 import { LineBuffer } from "./line.ts";
 import {
   type AddedMachine,
+  type ExecResult,
   type Hello,
   readAddedMachines,
+  readExecResult,
   readHello,
   readTerminal,
   readTerminals,
@@ -41,6 +43,27 @@ export interface TransportReceiver {
   receive(bytes: Uint8Array): void;
   closed(reason: string): void;
 }
+
+export type ExecOptions = {
+  /** 動かすフォルダ。なければ core のフォルダ。 */
+  readonly cwd?: string;
+  /** 秒。過ぎたら、それが始めたものごと終わらせる。なければ 60 秒。 */
+  readonly timeout?: number;
+  readonly env?: Readonly<Record<string, string>>;
+};
+
+export type RunOptions = {
+  /** 空なら、そのマシンのシェル。 */
+  readonly argv: readonly string[];
+  readonly cwd?: string;
+  readonly labels: Readonly<Record<string, string>>;
+  /** core が落ちても、同じ住所で戻す。 */
+  readonly keep: boolean;
+  /** なければ、200 列 120 行で始まる。 */
+  readonly size?: { readonly cols: number; readonly rows: number };
+  /** プログラムが色や文字の大きさを聞いたときの答え。 */
+  readonly display?: Display;
+};
 
 /** `value` の中身は確かめていない。`version` は、`doc.set` で書き換えるときに渡すもの。 */
 export type StoredDocument = { readonly value: unknown; readonly version: number };
@@ -168,6 +191,19 @@ export class HcConnection {
       this.#open(channel, stream);
       return stream;
     });
+  }
+
+  /**
+   * つないだ core のマシンで、端末なしにプログラムを 1 つ動かす。`argv` はシェルを通さずにそのまま動かすので、
+   * 人が入れた文字は、argv の 1 つの要素としてだけ渡す。0 でない終了コードと時間切れも、断りではなく答えに入る。
+   */
+  exec(argv: readonly string[], { cwd, timeout, env }: ExecOptions = {}): Promise<ExecResult> {
+    return this.#call("machine.exec", { argv, cwd, timeout, env }, (result) => readExecResult(result, "machine.exec"));
+  }
+
+  /** つないだ core のマシンで、端末を始める。始めた端末を返す。 */
+  run(options: RunOptions): Promise<Terminal> {
+    return this.#call("terminal.run", options, (result) => readTerminal(result, "terminal.run"));
   }
 
   /** つないだ core が預かっている文書。書かれたことがなければ、`value` は null で `version` は 0。 */
