@@ -41,13 +41,14 @@ test("マニフェストのアイコンは、書いたとおりの大きさと�
   expect(describePng(read("apple-touch-icon.png"))).toEqual({ size: "180x180", opaque: true });
 });
 
-test("画面のファイルに許すのは、自分のスクリプト・スタイル・画像・通信・マニフェストと、xterm の <style> と、マシンから読んだ画像だけ", () => {
+test("画面のファイルに許すのは、自分のスクリプト・スタイル・画像・worker・通信・マニフェストと、xterm の <style> と、マシンから読んだ画像だけ", () => {
   const policy = /^ +Content-Security-Policy: (.+)$/m.exec(read("public/_headers").toString())?.[1] ?? "";
   expect(Object.fromEntries(policy.split("; ").map((rule) => rule.split(/ (.*)/)))).toEqual({
     "default-src": "'none'",
     "script-src": "'self'",
     "style-src": "'self' 'unsafe-inline'",
     "img-src": "'self' blob:",
+    "worker-src": "'self'",
     "connect-src": "'self'",
     "manifest-src": "'self'",
     "base-uri": "'none'",
