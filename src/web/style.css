@@ -1683,6 +1683,12 @@ small {
   z-index: 17;
 }
 
+/* 一覧の中では、見出しの下の段として流す。端末の場所がないので、重ねる相手もない。 */
+.list > .made {
+  position: static;
+  flex: none;
+}
+
 .made > .notice {
   background: var(--raise);
   border-bottom: 1px solid var(--line);

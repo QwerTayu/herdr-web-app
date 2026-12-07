@@ -1,3 +1,4 @@
+import { useEffect } from "preact/hooks";
 import type { Terminal } from "../../protocol/index.ts";
 import type { App } from "../app.ts";
 import { placePanes, spaceName } from "../layout.ts";
@@ -76,6 +77,9 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const menu = useNewMenu(workspace);
   const target = view?.place ? { machine: view.place.machine, space: view.place.space } : null;
   useNoticeKey(active);
+  // 一覧と端末を行き来したら、前の画面で出した足す知らせは古い。あとで別の画面に突然出さない。
+  const onList = !opened;
+  useEffect(() => workspace.maker.dismiss(), [onList, workspace]);
 
   /** 落とす先の端末。端末の外なら null。 */
   const paneAt = ({ target }: DragEvent): Pane | null => {
@@ -105,7 +109,18 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const host = active ?? shown?.panes.values().next().value ?? null;
   return (
     <div class="workspace" data-wide={wide} data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
-      <Sidebar workspace={workspace} go={go} notice={leftNotices()} plus={(!wide || !target) && <NewButton control={menu} target={null} />}>
+      <Sidebar
+        workspace={workspace}
+        go={go}
+        notice={
+          <>
+            {/* 狭い画面では、一覧を出している間 `.main` が隠れる。足す知らせは、押した画面に出す。 */}
+            {!wide && <MakerNotice workspace={workspace} />}
+            {leftNotices()}
+          </>
+        }
+        plus={(!wide || !target) && <NewButton control={menu} target={null} />}
+      >
         <Unregister app={app} />
       </Sidebar>
       <main class="main" aria-label="端末">

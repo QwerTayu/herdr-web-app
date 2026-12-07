@@ -382,6 +382,31 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await until(async () => (await page.$(".menu")) === null);
   });
 
+  test("iPhone: 一覧から足すときの知らせは、一覧の画面で見える。別の画面に移ると残らない", async () => {
+    box.exec.answer = (call) => (isStatus(call) ? { code: 0, stdout: "{}" } : isDo(call) ? "hold" : { refuse: "spawn_failed" });
+    await openPage(DEVICES.iphone);
+    await page.waitForSelector('[data-space="spweb"]');
+    await page.locator(".list .bar .new").click();
+    await page.waitForSelector(".menu.sheet");
+    await until(async () => (await items()).includes("box"));
+    await press("box");
+    // 足している間の知らせ。一覧の画面でも見えていること。
+    await page.waitForSelector(".made ::-p-text(足しています)");
+    expect(await drawnInside(".list > .made .notice", ".workspace")).toEqual(["足しています。: 見える"]);
+    await shot("iphone-list-making");
+
+    box.exec.answer = (call) => (isStatus(call) ? { code: 0, stdout: "{}" } : isDo(call) ? { code: 1, stdout: JSON.stringify({ error: "no" }) } : { refuse: "spawn_failed" });
+    box.exec.release();
+    await page.waitForSelector(".made ::-p-text(アプリに断られました: no)");
+    expect(await drawnInside(".list > .made .notice span", ".workspace")).toEqual(["アプリに断られました: no: 見える"]);
+    await shot("iphone-list-failed");
+
+    // 別の画面に移ったら、その知らせは残らない。
+    await page.locator('[data-space="spweb"]').click();
+    await until(async () => (await page.$(".made")) === null);
+    await shot("iphone-after-open");
+  });
+
   test("iPhone: 一覧の「+」では、New space だけを押せる", async () => {
     await openPage(DEVICES.iphone);
     await page.waitForSelector('[data-space="spweb"]');
