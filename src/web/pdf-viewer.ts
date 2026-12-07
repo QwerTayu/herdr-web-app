@@ -67,6 +67,10 @@ export class PdfViewer {
   #shown: Generation | null = null;
   /** いちばん新しい読み。出しているものと同じこともある。 */
   #latest: Generation | null = null;
+  #started = false;
+  #watchers = 0;
+  /** 最後に見た大きさと時刻。見えなくなって見張りを止めても覚えておき、また見えたら続きから見る。 */
+  #stamp: string | null = null;
   #stopWatching: (() => void) | null = null;
 
   constructor(files: Files, path: AbsolutePath, engine: PdfEngine = PDFJS) {
@@ -87,14 +91,35 @@ export class PdfViewer {
     return this.#state;
   }
 
-  /** 見せ始めた。何度呼んでもよい。読み始め、書き換わるのを見始める。 */
+  /** 見せ始めた。何度呼んでもよい。 */
   open(): void {
-    if (this.#stopWatching) return;
-    const { path } = this.#state.get();
-    this.#stopWatching = watchFile(this.#files, path, () => this.#begin());
+    if (this.#started) return;
+    this.#started = true;
     // バイト列を読んでいる間に、描く部品も読んでおく。
     this.#engine.preload();
     this.#begin();
+  }
+
+  /** 見えている間だけ、書き換わったかを確かめる。返した関数で止める。md-preview と同じ形。 */
+  watch(): () => void {
+    this.#watchers++;
+    if (this.#watchers === 1) {
+      this.#stopWatching = watchFile(this.#files, this.#state.get().path, () => this.#begin(), {
+        from: this.#stamp,
+        seen: (stamp) => {
+          this.#stamp = stamp;
+        },
+      });
+    }
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      if (--this.#watchers <= 0) {
+        this.#stopWatching?.();
+        this.#stopWatching = null;
+      }
+    };
   }
 
   /** 初めから読み直す。 */
@@ -107,7 +132,9 @@ export class PdfViewer {
   }
 
   dispose(): void {
+    this.#watchers = 0;
     this.#stopWatching?.();
+    this.#stopWatching = null;
     for (const generation of new Set([this.#latest, this.#shown])) if (generation) drop(generation);
     this.#latest = this.#shown = null;
   }

@@ -26,7 +26,7 @@ describe("書き換わったかを見る", () => {
   let hidden: boolean;
   let stop: () => void;
   const start = () => {
-    stop = watchFile(files as unknown as Files, PATH, () => changes++, () => hidden);
+    stop = watchFile(files as unknown as Files, PATH, () => changes++, { isHidden: () => hidden });
   };
   const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
@@ -127,6 +127,13 @@ describe("書き換わったかを見る", () => {
     await wait(0);
     files.changing = true;
     await wait(WATCH_MS + SETTLE_MS * SETTLE_TRIES);
+    expect(changes).toBe(1);
+  });
+
+  test("前に見ていた指紋から続けると、見ていなかった間の書き換えにも気づく", async () => {
+    files.stampNow = "200 2";
+    stop = watchFile(files as unknown as Files, PATH, () => changes++, { isHidden: () => hidden, from: "100 1" });
+    await wait(WATCH_MS + SETTLE_MS * 2);
     expect(changes).toBe(1);
   });
 

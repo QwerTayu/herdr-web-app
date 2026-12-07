@@ -58,8 +58,14 @@ const JAPANESE: PdfPage[] = [{ lines: ["Japanese PDF", "日本語の PDF です�
 let holdingReads = false;
 let held: (() => void)[] = [];
 
+const execs: { readonly argv: readonly string[] }[] = [];
+/** そのファイルの、大きさと時刻を見に行った回数（dd のかたまりは数えない）。 */
+const statsOf = (name: string) =>
+  execs.filter(({ argv }) => argv[0] === "sh" && !argv[2]?.includes("exec dd") && argv[4] === onDisk(name)).length;
+
 /** 一時のフォルダの中のファイルを読む、決まった形のコマンド（sh -c <文> sh <パス> ...）だけを、本物の sh で動かす。 */
 const exec: FakeExec = async (params) => {
+  execs.push(params);
   const [program = "", ...args] = params.argv;
   const path = args[3] ?? "";
   const isOnDisk = path === DISK || path.startsWith(`${DISK}/`);
@@ -139,6 +145,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
     holdingReads = false;
     held = [];
     served.length = 0;
+    execs.length = 0;
     problems = [];
   });
 
@@ -370,6 +377,20 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await shoot("iphone-pdf-pinch");
       await tap('.keys button[title="幅に合わせる"]');
       await until(async () => Math.abs((await rectOf('.viewer .page[data-page="2"]')).width - before.width) < 1);
+    });
+
+    test("端末に替えて PDF が見えなくなったら、書き換わったかを見に行くのをやめる", async () => {
+      await openSpace(DEVICES.iphone);
+      await page.waitForSelector(".terminals .tab:nth-child(2)");
+      await tap(".terminals .tab:nth-child(2)");
+      await untilDrawn();
+      // 同じタブの端末に戻す。PDF は見えなくなるが、読んだものは持っておく。
+      await tap(".terminals .tab:nth-child(1)");
+      await page.waitForFunction('document.querySelector("section.slot.viewer") === null');
+      execs.length = 0;
+      // 5 秒ごとに見に行っていれば、この間に 1 度は見に行く。
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      expect(statsOf("ja.pdf")).toBe(0);
     });
 
     test("読む途中は、帯に、読み終えると操作が出ることを出す", async () => {

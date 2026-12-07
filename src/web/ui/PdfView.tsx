@@ -170,6 +170,8 @@ export function pressPdfKey(model: PdfViewer, event: KeyboardEvent): void {
 export function PdfBody({ model, machine }: { model: PdfViewer; machine: string }) {
   const state = useStore(model.state);
   useEffect(() => model.open(), [model]);
+  // 見えている間だけ、書き換わったかを見る。端末に替えて見えなくなったら、止める。
+  useEffect(() => model.watch(), [model]);
   const { body, path } = state;
   const retry = () => model.retry();
   if (body.kind === "shown") return <Pages model={model} state={state} document={body.document} />;

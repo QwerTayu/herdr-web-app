@@ -28,6 +28,7 @@ type Read = { resolve(bytes: Uint8Array<ArrayBuffer> | null): void; reject(error
 class FakeFiles implements Files {
   readonly reads: Read[] = [];
   stampNow = "100 1";
+  stamps = 0;
 
   read(_path: AbsolutePath, _signal: unknown, progress: Read["progress"]) {
     return new Promise<Uint8Array<ArrayBuffer> | null>((resolve, reject) => this.reads.push({ resolve, reject, progress }));
@@ -38,6 +39,7 @@ class FakeFiles implements Files {
   }
 
   async stamp() {
+    this.stamps++;
     return this.stampNow;
   }
 
@@ -83,6 +85,7 @@ describe("PDF を開く", () => {
   let files: FakeFiles;
   let engine: FakeEngine;
   let viewer: PdfViewer;
+  let stopWatch: () => void;
   const state = () => viewer.state.get();
 
   /** 読んで開き、出すところまで。 */
@@ -104,9 +107,12 @@ describe("PDF を開く", () => {
     files = new FakeFiles();
     engine = new FakeEngine();
     viewer = new PdfViewer(files, PATH, engine);
+    // 画面に出ている間は、PdfView が watch() を持っている。
+    stopWatch = viewer.watch();
   });
 
   afterEach(() => {
+    stopWatch();
     viewer.dispose();
     vi.useRealTimers();
   });
@@ -198,6 +204,20 @@ describe("PDF を開く", () => {
     expect(engine.opened).toHaveLength(1);
     await show(8);
     expect(shownPages(state())).toBe(8);
+  });
+
+  test("見えなくなって watch を止めたら、書き換わったかを見に行かない", async () => {
+    viewer.open();
+    await show(2);
+    stopWatch();
+    const stamps = files.stamps;
+    files.stampNow = "200 2";
+    await vi.advanceTimersByTimeAsync(WATCH_MS * 3 + SETTLE_MS);
+    expect([files.stamps - stamps, files.reads.length]).toEqual([0, 1]);
+    // また見えたら、見に行き直す。
+    stopWatch = viewer.watch();
+    await vi.advanceTimersByTimeAsync(WATCH_MS + SETTLE_MS * 2);
+    expect(files.reads.length).toBe(2);
   });
 
   test("ページが減ったら、今のページを最後のページにする", async () => {
