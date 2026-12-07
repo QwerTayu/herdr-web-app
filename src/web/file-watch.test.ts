@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { type AbsolutePath, FileError, readAbsolutePath } from "../protocol/index.ts";
 import type { Files } from "./file-load.ts";
-import { SETTLE_MS, WATCH_MS, watchFile } from "./file-watch.ts";
+import { SETTLE_MS, SETTLE_TRIES, WATCH_MS, watchFile } from "./file-watch.ts";
 
 const PATH = readAbsolutePath("/home/me/paper.pdf") as AbsolutePath;
 
@@ -9,12 +9,14 @@ const PATH = readAbsolutePath("/home/me/paper.pdf") as AbsolutePath;
 class StampedFiles implements Pick<Files, "stamp"> {
   stampNow: string | null = "100 1";
   looks = 0;
+  /** 見に行くたびに違う指紋を返す（ログや続けてのビルドのように、書き換わり続けるファイル）。 */
+  changing = false;
 
   async stamp(path: AbsolutePath): Promise<string> {
     expect(path).toBe(PATH);
     this.looks++;
     if (this.stampNow === null) throw new FileError("missing");
-    return this.stampNow;
+    return this.changing ? `${this.looks} 9` : this.stampNow;
   }
 }
 
@@ -91,6 +93,41 @@ describe("書き換わったかを見る", () => {
     files.stampNow = "100 1";
     await wait(WATCH_MS);
     expect(changes).toBe(0);
+  });
+
+  test("書き終わるのを待つ間に見に行けなくなったら、知らせずに、次の回にまた見る", async () => {
+    start();
+    await wait(0);
+    files.stampNow = "50 2";
+    await wait(WATCH_MS);
+    // 保存の途中で、一瞬ファイルが消えた。
+    files.stampNow = null;
+    await wait(SETTLE_MS);
+    expect(changes).toBe(0);
+    // 落ち着いたら、次の回に知らせる。
+    files.stampNow = "70 3";
+    await wait(WATCH_MS + SETTLE_MS * 2);
+    expect(changes).toBe(1);
+  });
+
+  test("書き換わり続けるファイルでも、ページを隠したら、0.5 秒ごとに見に行かない", async () => {
+    start();
+    await wait(0);
+    files.changing = true;
+    await wait(WATCH_MS);
+    hidden = true;
+    const looks = files.looks;
+    await wait(SETTLE_MS * 6);
+    expect(files.looks - looks).toBe(0);
+    expect(changes).toBe(0);
+  });
+
+  test("書き換わり続けるファイルは、待ち続けずに、そのときの中身で知らせる", async () => {
+    start();
+    await wait(0);
+    files.changing = true;
+    await wait(WATCH_MS + SETTLE_MS * SETTLE_TRIES);
+    expect(changes).toBe(1);
   });
 
   test("止めたら、もう見に行かない。待っている途中でも、知らせない", async () => {
