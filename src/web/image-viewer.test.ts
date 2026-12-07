@@ -208,6 +208,19 @@ describe("画像", () => {
     expect([viewer.state.get().siblings, files.reads.length]).toEqual([["/home/me/shots/b.png"], 1]);
   });
 
+  test("切れている間に開いた画像は、つながって読めたら、前後の画像の一覧も読み直す", async () => {
+    files.names = new DisconnectedError("切れた");
+    const viewer = new ImageViewer(files, path("/home/me/shots/b.png"));
+    viewer.open();
+    files.last.reject(new DisconnectedError("切れた"));
+    await settle();
+    files.names = ["a.png", "b.png", "c.png"];
+    files.connect();
+    files.last.resolve(bytes(10));
+    await settle();
+    expect(viewer.state.get().siblings).toEqual(["/home/me/shots/a.png", "/home/me/shots/b.png", "/home/me/shots/c.png"]);
+  });
+
   test("収める倍率は、余白を残して置く場所に入る大きさで、等倍より大きくしない", async () => {
     const viewer = await opened();
     expect(scaleOf(viewer.state.get())).toBeNull();

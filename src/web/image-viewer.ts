@@ -55,6 +55,7 @@ export class ImageViewer {
   readonly #state: Store<ImageState>;
   #load: FileLoad<string>;
   #unwatch: () => void;
+  /** 一覧を読んでいるか、読めた。読めなければ false に戻し、画像が読めたときにもう一度読む。 */
   #listed = false;
 
   constructor(files: Files, path: AbsolutePath) {
@@ -71,9 +72,7 @@ export class ImageViewer {
   /** 見せ始めた。何度呼んでもよい。 */
   open(): void {
     this.#load.start();
-    if (this.#listed) return;
-    this.#listed = true;
-    void this.#list();
+    this.#listOnce();
   }
 
   /** 名前の順で前（-1）か次（1）の画像。端まで行ったら、反対の端に回る。 */
@@ -142,15 +141,29 @@ export class ImageViewer {
   }
 
   #watch(load: FileLoad<string>): () => void {
-    return load.state.subscribe((state) => this.#set({ load: state }));
+    return load.state.subscribe((state) => {
+      this.#set({ load: state });
+      // 切れていて一覧を読めなかったものは、つながって画像が読めたときに読む。
+      if (state.kind === "read") this.#listOnce();
+    });
+  }
+
+  #listOnce(): void {
+    if (this.#listed) return;
+    this.#listed = true;
+    void this.#list();
   }
 
   /** 前後に移るための一覧。読めなければ、今の画像だけのまま。 */
   async #list(): Promise<void> {
     const folder = parentFolder(this.#state.get().path);
     const names = await this.#files.list(folder).catch(() => null);
+    if (!names) {
+      this.#listed = false;
+      return;
+    }
     const { path } = this.#state.get();
-    if (!names || parentFolder(path) !== folder) return;
+    if (parentFolder(path) !== folder) return;
     const current = fileName(path);
     const images = names.filter((name) => name === current || (!name.startsWith(".") && IMAGE_FILE.test(name)));
     if (!images.includes(current)) images.push(current);
