@@ -1,12 +1,8 @@
 import { readRecord, readString } from "./json.ts";
+import { PieceSize } from "./pieces.ts";
 
 /** 置けるファイルの大きさ。core は、これより大きいものを断る。 */
 export const MAX_PUT_BYTES = 8 * 1024 * 1024;
-
-const PIECE_MIN_BYTES = 4 * 1024;
-const PIECE_MAX_BYTES = 1024 * 1024;
-/** かたまり 1 つを、だいたいこの時間で送り終える。打鍵が後ろで待つのも、これくらいになる。 */
-const PIECE_MS = 350;
 
 export type PutOptions = {
   /** `t7`。ほかのマシンの端末は `machine/t7`。 */
@@ -33,30 +29,22 @@ export async function putWhole(call: Call, { terminal, name, bytes, onStep }: Pu
   return readPath(await call("terminal.put", { terminal, name, data: encodeBase64(bytes) }));
 }
 
-/**
- * 届いたと答えが来てから次のかたまりを送るので、打鍵はかたまりの間に入る。やめたら null。
- * 大きさの決め方は、herdr-core が core どうしで送るときと同じ。
- */
+/** 届いたと答えが来てから次のかたまりを送るので、打鍵はかたまりの間に入る。やめたら null。 */
 export async function putInPieces(call: Call, options: PutOptions): Promise<string | null> {
   const { terminal, name, bytes, signal, onProgress, onStep } = options;
   const transfer = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
   await call("terminal.put_begin", { terminal, name, bytes: bytes.length, transfer });
   onStep("begun");
 
-  let size = PIECE_MIN_BYTES;
-  /** いちばん早く来た答え。往復にかかる時間とみなす。 */
-  let roundTrip = Number.POSITIVE_INFINITY;
+  const size = new PieceSize();
   let offset = 0;
   while (offset < bytes.length && !signal.aborted) {
-    const piece = bytes.subarray(offset, offset + size);
+    const piece = bytes.subarray(offset, offset + size.bytes);
     const sentAt = Date.now();
     await call("terminal.put_chunk", { transfer, offset, data: encodeBase64(piece) });
-    const took = Date.now() - sentAt;
-    roundTrip = Math.min(roundTrip, took);
+    size.took(Date.now() - sentAt);
     offset += piece.length;
     onProgress(offset);
-    const fits = (size * PIECE_MS) / Math.max(1, took - roundTrip);
-    size = Math.floor(Math.max(PIECE_MIN_BYTES, Math.min(fits, size * 2, PIECE_MAX_BYTES)));
   }
   if (signal.aborted) {
     await call("terminal.put_abort", { transfer });
