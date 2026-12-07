@@ -25,12 +25,12 @@ export function readAbsolutePath(value: unknown): AbsolutePath | null {
 }
 
 /** パスのあるフォルダ。`/a` なら `/`。 */
-export function folderOf(path: AbsolutePath): AbsolutePath {
+export function parentFolder(path: AbsolutePath): AbsolutePath {
   return (path.slice(0, path.lastIndexOf("/")) || "/") as AbsolutePath;
 }
 
 /** パスの最後の名前。 */
-export function nameOf(path: AbsolutePath): string {
+export function fileName(path: AbsolutePath): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 

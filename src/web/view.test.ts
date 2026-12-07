@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { readLayout, type Terminal } from "../protocol/index.ts";
 import type { Selection } from "./navigation.ts";
+import { viewerName } from "./layout.ts";
 import type { Source } from "./overview.ts";
 import { terminal } from "./test/fake-hub.ts";
 import { type View, viewOf } from "./view.ts";
@@ -22,7 +23,7 @@ const select = (tab: string | null, address: string | null): Selection => ({ mac
 
 /** 見えている場所。mod は名前、読めないものは ?。 */
 const slotsOf = (view: View | null) =>
-  view?.slots.map(({ content }) => (content.kind === "terminal" ? content.terminal.address : content.kind === "mod" ? content.name : "?"));
+  view?.slots.map(({ content }) => (content.kind === "terminal" ? content.terminal.address : content.kind === "mod" ? viewerName(content.viewer) : "?"));
 const summaryOf = (view: View | null) => view && { tab: view.place?.tab.id ?? null, slots: slotsOf(view), active: view.active?.address ?? null, zoomed: view.zoomed };
 
 const terminals = ["t1", "t2", "t3", "loose"].map((address) => terminal(address));
@@ -88,7 +89,7 @@ describe("狭い画面", () => {
   test("端末のないタブでは、mod の名前を見せる", () => {
     expect(summaryOf(viewOf([box({ docs: row(mod("md-preview")) }, [])], select("docs", null), PHONE))).toEqual({
       tab: "docs",
-      slots: ["md-preview"],
+      slots: ["Markdown"],
       active: null,
       zoomed: false,
     });

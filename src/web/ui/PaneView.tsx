@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import type { Length, Rect } from "../layout.ts";
+import { type Length, type Rect, viewerName } from "../layout.ts";
 import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
 import { folderOf } from "../terminals.ts";
@@ -103,7 +103,7 @@ export function OtherPlace({ content, rect }: OtherProps) {
     <section class="slot" style={placeStyle(rect)}>
       <div class="pane">
         <header class="head">
-          <span class="name">{isMod ? content.name : "表示できない場所"}</span>
+          <span class="name">{isMod ? viewerName(content.viewer) : "表示できない場所"}</span>
         </header>
         <p class="notice">
           {isMod ? "ここは Herdr アプリの mod です。ブラウザではまだ表示できません。" : "この場所は、ブラウザでは表示できません。"}

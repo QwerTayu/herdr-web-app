@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { DisconnectedError, HcError } from "./errors.ts";
-import { type AbsolutePath, FileError, folderOf, inFolder, listFolder, nameOf, readAbsolutePath, readFile, readText } from "./file.ts";
+import { type AbsolutePath, FileError, fileName, inFolder, listFolder, parentFolder, readAbsolutePath, readFile, readText } from "./file.ts";
 
 type Params = { readonly argv: readonly string[]; readonly on?: string };
 type Exec = (params: Params) => unknown;
@@ -242,10 +242,10 @@ describe("パス", () => {
 
   test("フォルダと名前に分け、フォルダの中の名前をつなぐ。1 つの名前でなければつながない", () => {
     const path = readAbsolutePath("/home/me/shots/a.png") as AbsolutePath;
-    expect([folderOf(path), nameOf(path)]).toEqual(["/home/me/shots", "a.png"]);
-    expect(folderOf(readAbsolutePath("/a.png") as AbsolutePath)).toBe("/");
-    expect(inFolder(folderOf(path), "b.png")).toBe("/home/me/shots/b.png");
+    expect([parentFolder(path), fileName(path)]).toEqual(["/home/me/shots", "a.png"]);
+    expect(parentFolder(readAbsolutePath("/a.png") as AbsolutePath)).toBe("/");
+    expect(inFolder(parentFolder(path), "b.png")).toBe("/home/me/shots/b.png");
     expect(inFolder(readAbsolutePath("/") as AbsolutePath, "b.png")).toBe("/b.png");
-    expect(["", ".", "..", "x/y", "a\0"].map((name) => inFolder(folderOf(path), name))).toEqual([null, null, null, null, null]);
+    expect(["", ".", "..", "x/y", "a\0"].map((name) => inFolder(parentFolder(path), name))).toEqual([null, null, null, null, null]);
   });
 });

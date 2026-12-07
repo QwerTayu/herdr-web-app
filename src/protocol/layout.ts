@@ -1,4 +1,5 @@
 import { isRecord } from "./json.ts";
+import { readViewer, type Viewer } from "./viewer.ts";
 
 // Herdr アプリの space・タブ・分割。形は herdr-app の src/mirror.rs と src/layout.rs にある（0.1.18 と 0.1.20 で確かめた）。
 // 文書は、マシンごとに 1 つ、そのマシンの core にある。入っているのはそのマシンの space だけで、端末の住所は `t7` の形。
@@ -65,7 +66,7 @@ export type LayoutPane = Place & {
 export type PaneContent =
   /** この文書を預かっている core での住所。 */
   | { readonly kind: "terminal"; readonly address: string }
-  | { readonly kind: "mod"; readonly name: string }
+  | { readonly kind: "mod"; readonly viewer: Viewer }
   /** 壊れているか、この画面が知らないもの。 */
   | { readonly kind: "unknown" };
 
@@ -152,9 +153,9 @@ function itemsOf(value: unknown, limit: number): unknown[] {
 }
 
 function readContent(value: unknown): PaneContent {
-  const { terminal, mod } = asRecord(value);
+  const { terminal, mod, props } = asRecord(value);
   if (isText(terminal)) return { kind: "terminal", address: terminal };
-  if (isText(mod)) return { kind: "mod", name: mod };
+  if (isText(mod)) return { kind: "mod", viewer: readViewer(mod, props) };
   return { kind: "unknown" };
 }
 

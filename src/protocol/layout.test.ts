@@ -96,11 +96,43 @@ describe("ふつうの文書", () => {
     expect(readRoot({ id: "t", type: "row", children })).toMatchObject({
       children: [
         { name: "logs", content: { kind: "terminal", address: "server/t7" } },
-        { name: null, content: { kind: "mod", name: "files" } },
+        { name: null, content: { kind: "mod", viewer: { kind: "other", name: "files" } } },
         { content: { kind: "unknown" } },
         { content: { kind: "unknown" } },
       ],
     });
+  });
+
+  test("ブラウザでも見せる mod は、種類と開くファイルを読む。git-graph は props を持たない", () => {
+    const contents = [
+      { mod: "image-view", props: { file: "/home/me/shots/a.png" } },
+      { mod: "md-preview", props: { file: "/home/me/notes.md", overlay: "x" } },
+      { mod: "pdf-view", props: { file: "/home/me/paper.pdf" } },
+      { mod: "git-graph" },
+    ];
+    const root = readRoot({ id: "t", type: "row", children: contents.map((content, i) => block(`p${i}`, content)) });
+    expect(root).toMatchObject({
+      children: [
+        { content: { kind: "mod", viewer: { kind: "image", file: "/home/me/shots/a.png" } } },
+        { content: { kind: "mod", viewer: { kind: "markdown", file: "/home/me/notes.md" } } },
+        { content: { kind: "mod", viewer: { kind: "pdf", file: "/home/me/paper.pdf" } } },
+        { content: { kind: "mod", viewer: { kind: "git-graph" } } },
+      ],
+    });
+  });
+
+  test.each([
+    ["props がない", undefined],
+    ["props が文字列", "/home/me/a.png"],
+    ["file がない", {}],
+    ["file が相対パス", { file: "shots/a.png" }],
+    ["file が空", { file: "" }],
+    ["file に NUL がある", { file: "/home/me/a\0.png" }],
+    ["file が長すぎる", { file: `/${"a".repeat(4096)}` }],
+    ["file が配列", { file: ["/home/me/a.png"] }],
+  ])("%sなら、ファイルの決まっていない image-view として読む", (_, props) => {
+    const root = readRoot({ id: "t", type: "row", children: [block("p", { mod: "image-view", props })] });
+    expect(root).toMatchObject({ children: [{ content: { kind: "mod", viewer: { kind: "image", file: null } } }] });
   });
 
   test("新しいアプリが足した項目は、読み飛ばす", () => {

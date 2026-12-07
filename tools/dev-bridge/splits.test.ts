@@ -402,7 +402,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await page.locator('[data-space="notes"]').click();
       await page.waitForSelector('.row[data-space="notes"][aria-current="true"]');
       expect(await page.$(".tabs")).toBeNull();
-      expect(await page.$$eval(".slot", (slots) => slots.map((slot) => (slot as unknown as { innerText: string }).innerText.split("\n")[0]))).toEqual(["書く", "md-preview"]);
+      expect(await page.$$eval(".slot", (slots) => slots.map((slot) => (slot as unknown as { innerText: string }).innerText.split("\n")[0]))).toEqual(["書く", "Markdown"]);
     });
 
     test("拡大ボタンで 1 つだけになり、もう 1 度押すと戻る。打つ先はつないだままで、続けて打てる", async () => {

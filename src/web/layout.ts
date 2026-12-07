@@ -1,4 +1,4 @@
-import type { LayoutNode, LayoutPane, Space, Tab, Terminal } from "../protocol/index.ts";
+import { fileName, type LayoutNode, type LayoutPane, type Space, type Tab, type Terminal, type Viewer } from "../protocol/index.ts";
 import { shortNameOf } from "./terminals.ts";
 
 // 並びの 1 つのタブや space について、画面が知りたいこと。`terminals` は、その並びと同じマシンの一覧を渡す。
@@ -140,4 +140,19 @@ export function spaceName(space: Space, terminals: readonly Terminal[]): string 
 
 function terminalsIn(tab: Tab, terminals: readonly Terminal[]): Terminal[] {
   return terminalsOf(tab).flatMap((address) => terminals.find((terminal) => terminal.address === address) ?? []);
+}
+
+/** アプリのコマンドパレットに出る、mod の名前。 */
+const VIEWER_NAMES: Readonly<Record<Exclude<Viewer["kind"], "other">, string>> = {
+  markdown: "Markdown",
+  image: "Image",
+  pdf: "PDF",
+  "git-graph": "Git Graph",
+};
+
+/** 開いているファイルの名前。ファイルが決まっていなければ、mod の名前。 */
+export function viewerName(viewer: Viewer): string {
+  if (viewer.kind === "other") return viewer.name;
+  if (viewer.kind !== "git-graph" && viewer.file) return fileName(viewer.file);
+  return VIEWER_NAMES[viewer.kind];
 }
