@@ -196,14 +196,16 @@ export class HcConnection {
   /**
    * つないだ core のマシンで、端末なしにプログラムを 1 つ動かす。`argv` はシェルを通さずにそのまま動かすので、
    * 人が入れた文字は、argv の 1 つの要素としてだけ渡す。0 でない終了コードと時間切れも、断りではなく答えに入る。
+   *
+   * channel を開かないので、返事が読めなくても、この呼び出しだけを断る（接続は閉じない）。
    */
   exec(argv: readonly string[], { cwd, timeout, env }: ExecOptions = {}): Promise<ExecResult> {
-    return this.#call("machine.exec", { argv, cwd, timeout, env }, (result) => readExecResult(result, "machine.exec"));
+    return this.call("machine.exec", { argv, cwd, timeout, env }).then((result) => readExecResult(result, "machine.exec"));
   }
 
-  /** つないだ core のマシンで、端末を始める。始めた端末を返す。 */
+  /** つないだ core のマシンで、端末を始める。始めた端末を返す。返事が読めなくても、接続は閉じない。 */
   run(options: RunOptions): Promise<Terminal> {
-    return this.#call("terminal.run", options, (result) => readTerminal(result, "terminal.run"));
+    return this.call("terminal.run", options).then((result) => readTerminal(result, "terminal.run"));
   }
 
   /** つないだ core が預かっている文書。書かれたことがなければ、`value` は null で `version` は 0。 */
