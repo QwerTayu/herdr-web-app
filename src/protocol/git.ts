@@ -1,4 +1,4 @@
-import { type Call, FileError, type FilePlace, type Ran, readAbsolutePath, run } from "./file.ts";
+import { type Call, FileError, type FilePlace, type Ran, readAbsolutePath, run, stampOf } from "./file.ts";
 
 // Herdr アプリの git-graph と同じ履歴を、見るためだけに読む。core の `machine.exec` で git を動かす。
 // 動かすのは、ここで作る決まった形の argv だけ。外から来る値（フォルダ・ref・コミット・ファイルのパス）は、確かめてから
@@ -78,7 +78,9 @@ export type Diff =
   /** このファイルに変わったところがない。 */
   | { readonly kind: "none" }
   /** まだ git に入れていない、入れ子のリポジトリ。差分を出せない。 */
-  | { readonly kind: "nested" };
+  | { readonly kind: "nested" }
+  /** まだ git に入れていない、ふつうのファイルでないもの（名前付きパイプ・装置など）。差分を出せない。 */
+  | { readonly kind: "notFile" };
 
 /** 差分を見る所。コミットか、まだコミットしていない変更（`"work"`）。 */
 export type DiffAt = CommitHash | "work";
@@ -166,11 +168,15 @@ export async function readWork(call: Call, repo: FilePlace, untracked: readonly 
 export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status, path }: Change): Promise<Diff> {
   const isNew = at === "work" && status === "?";
   if (isNew && path.endsWith("/")) return { kind: "nested" };
+  // まだ git に入れていないファイルは、`diff --no-index` がそのファイルを自分で開く。名前付きパイプや装置だと
+  // 書く側が来るまで止まるので、先にふつうのファイルかを確かめる。追跡しているファイルは、git が index と比べる。
+  if (isNew && !(await isPlainFile(call, repo, path))) return { kind: "notFile" };
   const args =
     at !== "work"
       ? ["show", "-m", "--first-parent", "--format=", ...PLAIN_DIFF, at, "--", path]
       : isNew
-        ? ["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", path]
+        ? // `-` だけの名前を標準入力と取り違えないように、`./` を付ける。
+          ["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", `./${path}`]
         : ["diff", "HEAD", ...PLAIN_DIFF, "--", path];
   // 差分は、8 MB で切れても、切れた印を付けて出せる。履歴や一覧は、切れたら読み違えるので断る。
   const ran = await git(call, repo.on, inRepo(repo, ...args), true);
@@ -184,6 +190,20 @@ export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status
   if (lines.length === 0) return { kind: "none" };
   const shown = start < 0 ? lines : lines.slice(start);
   return { kind: "lines", lines: shown.slice(0, MAX_DIFF_LINES), cut: ran.truncated || shown.length > MAX_DIFF_LINES };
+}
+
+/** リポジトリの中の `path` が、ふつうのファイルか。ファイルを読むときと同じ `stat` の形で見る。 */
+async function isPlainFile(call: Call, repo: FilePlace, path: string): Promise<boolean> {
+  const full = readAbsolutePath(`${repo.path.replace(/\/$/, "")}/${path}`);
+  if (!full) return false;
+  try {
+    await stampOf(call, { path: full, on: repo.on });
+    return true;
+  } catch (error) {
+    if (!(error instanceof FileError)) throw error;
+    if (error.problem === "unreachable") throw new GitError("unreachable", error.message);
+    return false;
+  }
 }
 
 function inRepo(repo: FilePlace, ...args: string[]): string[] {

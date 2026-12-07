@@ -405,6 +405,7 @@ const DIFF_NOTES: Readonly<Record<Exclude<Diff["kind"], "lines">, string>> = {
   binary: "バイナリのファイルです。",
   none: "このファイルに変わったところはありません。",
   nested: "まだ git に入れていない、入れ子のリポジトリです。差分は出せません。",
+  notFile: "ふつうのファイルではありません。差分は出せません。",
 };
 
 function DiffView({ model, change, diff }: { model: GitGraph; change: Change; diff: Reading<Diff> }) {

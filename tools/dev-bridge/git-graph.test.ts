@@ -45,12 +45,13 @@ const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 /** 動かした git の、`-C <フォルダ>` のあとの最初の言葉（log・status など）。 */
 const gitCommands = () => execs.map(({ argv }) => argv[argv.indexOf("-C") + 2] ?? "");
 
-/** 一時のフォルダの中のリポジトリで、git だけを、本物で動かす。 */
+/** 一時のフォルダの中のリポジトリで、git と、大きさを見る決まった形の sh だけを、本物で動かす。 */
 const exec: FakeExec = async (params) => {
   execs.push(params);
   const [program = "", ...args] = params.argv;
-  const folder = args[args.indexOf("-C") + 1] ?? "";
-  if (program !== "git" || !(folder === DISK || folder.startsWith(`${DISK}/`))) {
+  // git はフォルダが `-C` の次、sh は `sh -c <文> sh <パス>` の 4 つ目。
+  const target = program === "git" ? (args[args.indexOf("-C") + 1] ?? "") : program === "sh" ? (args[3] ?? "") : "";
+  if (!(target === DISK || target.startsWith(`${DISK}/`))) {
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
   const ran = spawnSync(program, args, { env: GIT_ENV, maxBuffer: 16 * 1024 * 1024 });

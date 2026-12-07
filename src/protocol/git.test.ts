@@ -28,9 +28,10 @@ function coreHere() {
     const { argv } = params as Params;
     calls.push(params as Params);
     const [program = "", ...args] = argv;
-    const ran = spawnSync(program, args, { env: ENV, maxBuffer: 64 * 1024 * 1024 });
+    // core と同じに、終わらないものは止める。止まる形を直し損ねても、テストが固まらない。
+    const ran = spawnSync(program, args, { env: ENV, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 });
     const result = { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64") };
-    return { ...result, truncated: false, timed_out: false, ms: 1 };
+    return { ...result, truncated: false, timed_out: (ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT", ms: 1 };
   };
   return { call, calls };
 }
@@ -278,6 +279,25 @@ describe("コミットの中身と差分", () => {
       git("checkout", "--", "a.txt");
       rmSync(join(repo.path, "loose.txt"));
       rmSync(join(repo.path, "inner"), { recursive: true });
+    }
+  });
+
+  test("まだ git に入れていない、ふつうでないファイルは開かず、- という名前も標準入力と取り違えない", async () => {
+    const fifo = join(repo.path, "myfifo");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    writeFileSync(join(repo.path, "-"), "dash\n");
+    try {
+      const core = coreHere();
+      // 開くと、書く側が来るまで止まる。
+      expect(await readDiff(core.call, repo, "work", { status: "?", path: "myfifo", lines: null })).toEqual({ kind: "notFile" });
+      expect(await readDiff(core.call, repo, "work", { status: "?", path: "-", lines: null })).toEqual({
+        kind: "lines",
+        lines: ["@@ -0,0 +1 @@", "+dash"],
+        cut: false,
+      });
+    } finally {
+      rmSync(fifo, { force: true });
+      rmSync(join(repo.path, "-"), { force: true });
     }
   });
 
