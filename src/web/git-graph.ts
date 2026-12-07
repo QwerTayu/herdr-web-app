@@ -131,6 +131,9 @@ export class GitGraph {
   #again = false;
   #shown = 0;
   #timer: ReturnType<typeof setInterval> | undefined;
+  /** 選んだ行の中身と差分の、読みの世代。新しく頼むたびに増やし、遅れて返った古い答えは捨てる。 */
+  #detailAt = 0;
+  #diffAt = 0;
   #disposed = false;
 
   constructor(git: GitSource, folder: FilePlace) {
@@ -298,7 +301,8 @@ export class GitGraph {
   /** `keep` なら、読み終えるまで前の中身を出しておく。 */
   async #readDetail(id: DiffAt, { keep = false } = {}): Promise<void> {
     const repo = this.#repo;
-    if (!repo) return;
+    if (!repo || this.#disposed) return;
+    const at = ++this.#detailAt;
     let detail: Reading<Detail>;
     try {
       const value = id === WORK ? { info: null, changes: await this.#git.readWork(repo, this.#untracked) } : await this.#git.readCommit(repo, id);
@@ -306,6 +310,7 @@ export class GitGraph {
     } catch (error) {
       detail = { kind: "failed", message: messageOf(error) };
     }
+    if (this.#disposed || at !== this.#detailAt) return;
     const picked = this.#state.get().picked;
     if (picked?.id !== id || (!keep && picked.detail.kind !== "reading")) return;
     const changes = detail.kind === "read" ? detail.value.changes : [];
@@ -317,13 +322,15 @@ export class GitGraph {
 
   async #readDiff(id: DiffAt, change: Change, { keep = false } = {}): Promise<void> {
     const repo = this.#repo;
-    if (!repo) return;
+    if (!repo || this.#disposed) return;
+    const at = ++this.#diffAt;
     let diff: Reading<Diff>;
     try {
       diff = { kind: "read", value: await this.#git.readDiff(repo, id, change) };
     } catch (error) {
       diff = { kind: "failed", message: messageOf(error) };
     }
+    if (this.#disposed || at !== this.#diffAt) return;
     const { picked } = this.#state.get();
     const file = picked?.file;
     if (picked?.id !== id || file?.change.path !== change.path || (!keep && file.diff.kind !== "reading")) return;

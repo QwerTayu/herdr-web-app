@@ -4,6 +4,7 @@ import {
   type Change,
   type Commit,
   type CommitHash,
+  type Diff,
   type DiffAt,
   DisconnectedError,
   type FilePlace,
@@ -49,6 +50,11 @@ class FakeGit implements GitSource {
   work: readonly Change[] = [change("a.txt")];
   held: (() => void)[] = [];
   hold = false;
+  /** `readWork` と `readDiff` も、テストが答えるまで待たせる。 */
+  heldWork: (() => void)[] = [];
+  holdWork = false;
+  heldDiff: ((diff: Diff) => void)[] = [];
+  holdDiff = false;
 
   async findRepo(asked: FilePlace) {
     this.calls.push(`findRepo ${asked.path}`);
@@ -76,11 +82,13 @@ class FakeGit implements GitSource {
 
   async readWork(_repo: FilePlace, untracked: readonly string[]) {
     this.calls.push(`readWork ${untracked.join(",")}`);
+    if (this.holdWork) await new Promise<void>((resolve) => this.heldWork.push(resolve));
     return this.work;
   }
 
   async readDiff(_repo: FilePlace, at: DiffAt, { path }: Change) {
     this.calls.push(`readDiff ${at === WORK ? WORK : at.slice(-1)} ${path}`);
+    if (this.holdDiff) return await new Promise<Diff>((resolve) => this.heldDiff.push(resolve));
     return { kind: "lines" as const, lines: ["@@ -1 +1 @@", `+${path}`], cut: false };
   }
 
@@ -91,6 +99,11 @@ class FakeGit implements GitSource {
   release(): void {
     this.hold = false;
     for (const resolve of this.held.splice(0)) resolve();
+  }
+
+  releaseWork(): void {
+    this.holdWork = false;
+    for (const resolve of this.heldWork.splice(0)) resolve();
   }
 }
 
@@ -326,6 +339,67 @@ describe("git-graph", () => {
     stop();
     await vi.advanceTimersByTimeAsync(REFRESH_MS * 2);
     expect(asked()).toEqual([]);
+  });
+});
+
+describe("読み終えた答えの行き先", () => {
+  let git: FakeGit;
+  let graph: GitGraph;
+  let stop: () => void;
+  const diffCalls = () => git.calls.filter((call) => call.startsWith("readDiff")).length;
+
+  /** まだコミットしていない変更を選び、その中のファイルの差分まで開く。 */
+  const openWorkFile = async () => {
+    git.setTips({ status: { count: 1, untracked: [] } });
+    stop = graph.open();
+    await settle();
+    graph.pick(WORK);
+    await settle();
+    graph.openFile(change("a.txt"));
+    await settle();
+  };
+
+  beforeEach(() => {
+    git = new FakeGit();
+    graph = new GitGraph(git, folder);
+    stop = () => {};
+  });
+
+  afterEach(() => {
+    stop();
+    graph.dispose();
+  });
+
+  test("破棄したあとに読み終えても、state に入れず、次の読みも動かさない", async () => {
+    await openWorkFile();
+    const before = diffCalls();
+    git.holdWork = true;
+    void graph.refresh();
+    await settle();
+    graph.dispose();
+    git.releaseWork();
+    await settle();
+    expect(diffCalls()).toBe(before);
+  });
+
+  test("重なった差分の読みは、いちばん新しい答えだけを出す。古い答えは捨てる", async () => {
+    await openWorkFile();
+    git.holdDiff = true;
+    await graph.refresh();
+    await settle();
+    await graph.refresh();
+    await settle();
+    expect(git.heldDiff.length).toBe(2);
+
+    // 逆の順に答えが返る。
+    git.heldDiff[1]?.({ kind: "lines", lines: ["@@ -1 +1 @@", "+新しい"], cut: false });
+    await settle();
+    git.heldDiff[0]?.({ kind: "lines", lines: ["@@ -1 +1 @@", "+古い"], cut: false });
+    await settle();
+    expect(graph.state.get().picked?.file?.diff).toEqual({
+      kind: "read",
+      value: { kind: "lines", lines: ["@@ -1 +1 @@", "+新しい"], cut: false },
+    });
   });
 });
 
