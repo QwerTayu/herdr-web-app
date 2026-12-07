@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { readLayout } from "../protocol/index.ts";
+import { type ExecResult, readLayout } from "../protocol/index.ts";
 import { terminal } from "./test/fake-hub.ts";
 import {
   addArgv,
   ago,
   branchProblem,
   checkRefArgv,
+  createWorktree,
+  type Exec,
   filterCheckouts,
   folderName,
   readCheckouts,
@@ -131,4 +133,52 @@ test("経った時間と、ホームの書き方はアプリと同じ", () => {
   expect(ago(now / 1000 - 3 * 86400, now)).toBe("3d");
   expect(tilde("/home/me/code", "/home/me")).toBe("~/code");
   expect(tilde("/home/meow", "/home/me")).toBe("/home/meow");
+});
+
+describe("worktree を作る", () => {
+  const REPO = { top: "/code/app", main: "/code/app", name: "app" };
+  /** 動かした argv と cwd。答えは、argv の 2 つめ（git のサブコマンド）ごとに決める。 */
+  const fakeExec = (answers: Record<string, Partial<ExecResult>>) => {
+    const calls: { argv: readonly string[]; cwd: string | undefined; timeout: number | undefined }[] = [];
+    const exec: Exec = async (argv, options) => {
+      calls.push({ argv, cwd: options?.cwd, timeout: options?.timeout });
+      return { code: 0, stdout: "", stderr: "", timedOut: false, ...answers[argv[1] ?? ""] };
+    };
+    return { exec, calls };
+  };
+
+  test("ないブランチは、今のチェックアウトの HEAD から分け、ホームの下に置く", async () => {
+    const { exec, calls } = fakeExec({ "show-ref": { code: 1 } });
+    expect(await createWorktree(exec, REPO, "/home/me", "feat/x")).toEqual({ path: "/home/me/.herdr/worktrees/app/feat-x" });
+    expect(calls).toEqual([
+      { argv: ["git", "check-ref-format", "--branch", "feat/x"], cwd: "/code/app", timeout: undefined },
+      { argv: ["git", "show-ref", "--verify", "--quiet", "refs/heads/feat/x"], cwd: "/code/app", timeout: undefined },
+      { argv: ["git", "worktree", "add", "-b", "feat/x", "/home/me/.herdr/worktrees/app/feat-x", "HEAD"], cwd: "/code/app", timeout: 600 },
+    ]);
+  });
+
+  test("あるブランチは、そのまま出す", async () => {
+    const { exec, calls } = fakeExec({});
+    await createWorktree(exec, REPO, "/home/me", "old");
+    expect(calls.at(-1)?.argv).toEqual(["git", "worktree", "add", "/home/me/.herdr/worktrees/app/old", "old"]);
+  });
+
+  test("git が名前を断ったら、作らずにわけを出す。空白には直し方を添える", async () => {
+    const { exec, calls } = fakeExec({ "check-ref-format": { code: 1 } });
+    expect(await createWorktree(exec, REPO, "/home/me", "new menu")).toEqual({ problem: "「new menu」はブランチの名前に使えません。空白を「-」にしてください。" });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("- で始まる名前は、git に何も渡さずに断る", async () => {
+    const { exec, calls } = fakeExec({});
+    expect(await createWorktree(exec, REPO, "/home/me", "-f")).toHaveProperty("problem");
+    expect(calls).toEqual([]);
+  });
+
+  test("git worktree add の失敗は、git の言葉のまま出す。時間切れは、そう出す", async () => {
+    const failing = fakeExec({ "show-ref": { code: 1 }, worktree: { code: 128, stderr: "fatal: '/x' already exists\n" } });
+    expect(await createWorktree(failing.exec, REPO, "/home/me", "feat/x")).toEqual({ problem: "fatal: '/x' already exists" });
+    const slow = fakeExec({ "show-ref": { code: 1 }, worktree: { code: null, timedOut: true } });
+    expect(await createWorktree(slow.exec, REPO, "/home/me", "feat/x")).toEqual({ problem: "git worktree add が 10 分で終わりませんでした。" });
+  });
 });

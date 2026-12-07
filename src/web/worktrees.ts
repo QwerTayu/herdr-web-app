@@ -1,4 +1,4 @@
-import type { ExecResult, Space, Terminal } from "../protocol/index.ts";
+import type { ExecOptions, ExecResult, Space, Terminal } from "../protocol/index.ts";
 import { terminalsOf } from "./layout.ts";
 
 // 「New worktree…」と「Open worktree…」で、space のマシンに動かす git の argv と、その答えの読み方。
@@ -145,4 +145,41 @@ export function ago(at: number, now = Date.now()): string {
 /** ホームを ~ にする。 */
 export function tilde(path: string, home: string): string {
   return home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
+}
+
+/** space のマシンでプログラムを動かす。`Machine.exec`。 */
+export type Exec = (argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
+
+/** `folder` のあるリポジトリ。git の外なら null。 */
+export async function findRepo(exec: Exec, folder: string): Promise<Repo | null> {
+  const [top, common] = await Promise.all([exec(TOP_ARGV, { cwd: folder }), exec(COMMON_ARGV, { cwd: folder })]);
+  return readRepo(top, common);
+}
+
+/** 作れたら、置いた場所。作れなければ、人に見せるわけ。 */
+export type Created = { readonly path: string } | { readonly problem: string };
+
+/** アプリの New worktree と同じ順に、名前を確かめ、あるブランチなら出し、なければ今のチェックアウトの HEAD から分ける。 */
+export async function createWorktree(exec: Exec, repo: Repo, home: string, branch: string): Promise<Created> {
+  const problem = branchProblem(branch);
+  if (problem) return { problem };
+  const valid = await exec(checkRefArgv(branch), { cwd: repo.top });
+  if (valid.code !== 0) {
+    const hint = /\s/.test(branch) ? "空白を「-」にしてください。" : "";
+    return { problem: `「${branch}」はブランチの名前に使えません。${hint}` };
+  }
+  const exists = (await exec(branchExistsArgv(branch), { cwd: repo.main })).code === 0;
+  const path = worktreePath(home, repo, branch);
+  const added = await exec(addArgv(branch, path, exists), { cwd: repo.top, timeout: ADD_SECONDS });
+  if (added.timedOut) return { problem: "git worktree add が 10 分で終わりませんでした。" };
+  if (added.code !== 0) return { problem: added.stderr.trim() || added.stdout.trim() || "git worktree add に失敗しました。" };
+  return { path };
+}
+
+/** そのリポジトリのチェックアウト。読めなければ空。 */
+export async function listCheckouts(exec: Exec, repo: Repo): Promise<readonly Checkout[]> {
+  const list = await exec(LIST_ARGV, { cwd: repo.main });
+  if (list.code !== 0) return [];
+  const refs = await exec(REFS_ARGV, { cwd: repo.main });
+  return readCheckouts(list.stdout, refs.code === 0 ? refs.stdout : "");
 }
