@@ -329,6 +329,20 @@ describe("ページを置く", () => {
     expect(layout.pages).toEqual([{ index: 2, left: (800 - width) / 2, top: PAD, width, height }]);
   });
 
+  test("幅か高さが 0 の壊れたページでも、NaN や Infinity にならない", () => {
+    const broken: Size[] = [
+      { width: 0, height: 842 },
+      { width: 595, height: 0 },
+      { width: 0, height: 0 },
+    ];
+    for (const mode of ["scroll", "pages"] as const) {
+      const layout = layoutOf(broken, mode, 0, 1, box);
+      const numbers = [layout.width, layout.height, ...layout.pages.flatMap(({ left, top, width, height }) => [left, top, width, height])];
+      expect(numbers.every((value) => Number.isFinite(value))).toBe(true);
+      expect(layout.pages.every(({ width, height }) => width > 0 && height > 0)).toBe(true);
+    }
+  });
+
   test("見えている範囲に入るページだけを選ぶ。いちばん上のページと、頭に移る位置", () => {
     const layout = layoutOf(portrait(10), "scroll", 0, 1, box);
     const [, second, third] = layout.pages as Layout["pages"] & [unknown, { top: number }, { top: number }];

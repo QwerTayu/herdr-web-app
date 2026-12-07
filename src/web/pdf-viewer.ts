@@ -14,6 +14,8 @@ export const GAP = 14;
 export const PAD = 20;
 /** 縦に続けて見るとき、倍率 1 で、幅をここまで広げる。 */
 const FIT_WIDTH_MAX = 1100;
+/** 大きさのわからないページを、この大きさとみなす。 */
+const A4: Size = { width: 595, height: 842 };
 export const ZOOM_STEP = 1.25;
 const ZOOM_MIN = 0.2;
 const ZOOM_MAX = 6;
@@ -236,16 +238,17 @@ export type Layout = { readonly pages: readonly Placed[]; readonly width: number
  */
 export function layoutOf(sizes: readonly Size[], mode: PdfMode, page: number, zoom: number, box: Size): Layout {
   if (mode === "pages") {
-    const size = sizes[page] ?? sizes[0] ?? { width: 595, height: 842 };
+    const size = usable(sizes[page] ?? sizes[0]);
     const fit = Math.min((box.width - PAD * 2) / size.width, (box.height - PAD * 2) / size.height);
     const width = Math.max(40, Math.round(size.width * fit * zoom));
     const height = Math.round((width * size.height) / size.width);
     const area = { width: Math.max(width + PAD * 2, box.width), height: Math.max(height + PAD * 2, box.height) };
     return { ...area, pages: [{ index: page, left: (area.width - width) / 2, top: (area.height - height) / 2, width, height }] };
   }
-  const first = sizes[0]?.width ?? 595;
+  const shapes = sizes.map(usable);
+  const first = shapes[0]?.width ?? A4.width;
   const base = Math.max(120, Math.min(FIT_WIDTH_MAX, box.width - PAD * 2)) * zoom;
-  const sized = sizes.map((size) => {
+  const sized = shapes.map((size) => {
     const width = Math.max(1, Math.round((base * size.width) / first));
     return { width, height: Math.max(1, Math.round((width * size.height) / size.width)) };
   });
@@ -257,6 +260,14 @@ export function layoutOf(sizes: readonly Size[], mode: PdfMode, page: number, zo
     return placed;
   });
   return { pages, width, height: Math.max(box.height, top - GAP + PAD) };
+}
+
+/** 壊れた PDF は、幅や高さが 0 のことがある。割り算が NaN や Infinity にならないように、A4 に倒す。 */
+function usable(size: Size | undefined): Size {
+  return {
+    width: size && size.width > 0 ? size.width : A4.width,
+    height: size && size.height > 0 ? size.height : A4.height,
+  };
 }
 
 /** 縦の `top` から `height` の間に、少しでも入るページ。 */
