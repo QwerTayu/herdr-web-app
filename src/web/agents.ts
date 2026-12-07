@@ -25,8 +25,12 @@ const START = "herdr-check-start";
 const HAS = "herdr-has:";
 const DONE = "herdr-check-complete";
 
-/** sh の仲間での調べ方。名前は引数（`$@`）で受け取り、文に混ぜない。 */
-const POSIX_CHECK = `echo ${START}; for name in "$@"; do command -v "$name" >/dev/null 2>&1 && echo "${HAS}$name"; done; echo ${DONE}`;
+/**
+ * sh の仲間での調べ方。名前は引数（`$@`）で受け取り、文に混ぜない。
+ * 始めの印の前に空の `echo` を置く。ログインシェルの設定が末尾の改行なしに何か書くと、
+ * 印が行頭にならず、`readCheck` が印を見つけられない。
+ */
+const POSIX_CHECK = `echo; echo ${START}; for name in "$@"; do command -v "$name" >/dev/null 2>&1 && echo "${HAS}$name"; done; echo ${DONE}`;
 
 /**
  * ログインシェルを選んで、その中で調べる。選び方は、アプリがほかのマシンでエージェントを始めるときの文と同じ
@@ -35,7 +39,7 @@ const POSIX_CHECK = `echo ${START}; for name in "$@"; do command -v "$name" >/de
 const CHECK_SCRIPT = [
   "shell=${SHELL:-/bin/sh}",
   'case "${shell##*/}" in',
-  `  fish) exec "$shell" -lic 'echo ${START}; for name in $argv; if command -q $name; echo ${HAS}$name; end; end; echo ${DONE}' "$@" ;;`,
+  `  fish) exec "$shell" -lic 'echo; echo ${START}; for name in $argv; if command -q $name; echo ${HAS}$name; end; end; echo ${DONE}' "$@" ;;`,
   `  sh|bash|zsh|dash|ksh) exec "$shell" -lic '${POSIX_CHECK}' "$shell" "$@" ;;`,
   `  *) exec sh -c '${POSIX_CHECK}' sh "$@" ;;`,
   "esac",
