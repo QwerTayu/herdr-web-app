@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { type Length, type Rect, viewerName } from "../layout.ts";
+import type { Length, Rect } from "../layout.ts";
 import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
 import { folderOf } from "../terminals.ts";
-import type { Slot, ViewedTerminal } from "../view.ts";
+import type { ViewedTerminal } from "../view.ts";
 import { SendingNotice } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
@@ -16,7 +16,7 @@ const css = ({ share, px }: Length, room: number) =>
   px === 0 ? `${share * 100}%` : `calc(${share * 100}% + min(100%, ${room}px) * ${px / room})`;
 
 /** 見せる場所の中の位置と大きさ。 */
-const placeStyle = ({ left, top, width, height, room }: Rect) => ({
+export const placeStyle = ({ left, top, width, height, room }: Rect) => ({
   left: css(left, room.width),
   top: css(top, room.height),
   width: css(width, room.width),
@@ -94,20 +94,15 @@ export function EndLabel({ pane }: { pane: Pane }) {
   return state.kind === "ended" ? <span class="ended">{endLabel(state.reason)}</span> : null;
 }
 
-type OtherProps = { readonly content: Exclude<Slot["content"], { kind: "terminal" }>; readonly rect: Rect };
-
-/** 端末ではない場所。mod は、名前だけを見せる。 */
-export function OtherPlace({ content, rect }: OtherProps) {
-  const isMod = content.kind === "viewer";
+/** この画面が知らないか、壊れている場所。 */
+export function OtherPlace({ rect }: { rect: Rect }) {
   return (
     <section class="slot" style={placeStyle(rect)}>
       <div class="pane">
         <header class="head">
-          <span class="name">{isMod ? viewerName(content.viewer.viewer) : "表示できない場所"}</span>
+          <span class="name">表示できない場所</span>
         </header>
-        <p class="notice">
-          {isMod ? "ここは Herdr アプリの mod です。ブラウザではまだ表示できません。" : "この場所は、ブラウザでは表示できません。"}
-        </p>
+        <p class="notice">この場所は、ブラウザでは表示できません。</p>
       </div>
     </section>
   );

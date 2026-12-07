@@ -4,11 +4,13 @@ import { readClipboard } from "../clipboard.ts";
 import { finishComposing } from "../composition.ts";
 import type { Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
+import type { ViewerModel } from "../viewers.ts";
 import { ArrowPad } from "./ArrowPad.tsx";
 import { takeEdgeTouch } from "./edge-touch.ts";
 import { useFilePicker } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
+import { ImageKeys } from "./ViewerView.tsx";
 import { WriteField } from "./WriteField.tsx";
 
 /** 「貼り付け」で何もできなかったわけを、これだけ見せる。 */
@@ -16,13 +18,25 @@ const HINT_MS = 8_000;
 const NOTHING_TO_PASTE = "クリップボードに文字がありません。画像は、右の「ファイル」から送ってください。";
 const NOT_PASTED = "接続が切れたので、貼り付けていません。もう一度押してください。";
 
-/** ソフトキーボードにないキーと、入力欄と、ファイルを選ぶところ。 */
-export function KeyBar({ pane }: { pane: Pane | null }) {
+type KeyBarProps = {
+  readonly pane: Pane | null;
+  /** 打つ先がビューアーなら、ブラウザで描ける種類のときの、その中身。 */
+  readonly viewer: ViewerModel | null;
+};
+
+/** ソフトキーボードにないキーと、入力欄と、ファイルを選ぶところ。打つ先がビューアーなら、その操作。 */
+export function KeyBar({ pane, viewer }: KeyBarProps) {
   const files = useFilePicker();
   return (
     <>
       {/* 打つ先がない間も、場所を取っておく。 */}
-      {pane ? <TerminalKeys key={pane.id} pane={pane} pickFiles={(button) => files.open(button, pane)} /> : <div class="keys" />}
+      {pane ? (
+        <TerminalKeys key={pane.id} pane={pane} pickFiles={(button) => files.open(button, pane)} />
+      ) : viewer ? (
+        <ImageKeys model={viewer} />
+      ) : (
+        <div class="keys" />
+      )}
       {files.field}
     </>
   );

@@ -19,6 +19,12 @@ const PATHS = {
   agent: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
   zoom: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
   unzoom: "M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7",
+  /** mod のビューアー。 */
+  image: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 16l5-5 4 4 3-3 6 6M9 8.5h.01",
+  markdown: "M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM5.5 15V9l3 3.5 3-3.5v6M17 9v6M14.5 12.5 17 15l2.5-2.5",
+  pdf: "M6 2.5h8l5 5v14H6zM14 2.5v5h5M9 12h7M9 15h7M9 18h4",
+  git: "M9 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM9 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM19 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM7 7v10M17 10c0 4-10 3-10 7",
+  mod: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

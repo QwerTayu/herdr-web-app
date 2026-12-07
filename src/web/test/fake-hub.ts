@@ -151,8 +151,12 @@ export class FakeLayout {
   }
 }
 
-/** つながった先の core の様子。 */
-type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello" | "files"> & Partial<Pick<FakeHub, "layout">>;
+/** `machine.exec` に答える。答えは、JSON-RPC の `result` か `error` を持つもの。 */
+export type FakeExec = (params: { readonly argv: readonly string[]; readonly on?: string }) => Promise<object>;
+
+/** つながった先の core の様子。`exec` がなければ、`machine.exec` を知らない core。 */
+type FakeCore = Pick<FakeHub, "terminals" | "silent" | "refuseHello" | "files"> &
+  Partial<Pick<FakeHub, "layout">> & { readonly exec?: FakeExec };
 
 export class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -265,6 +269,11 @@ export class FakeSocket extends EventTarget {
     if (request.method === "doc.get") this.#layout.receive(request.params.name, reply);
     if (request.method === "machine.list") reply({ result: { machines: this.#layout.machines } });
     if (request.method.startsWith("terminal.put")) this.#hub.files.receive(request.method, request.params, reply);
+    if (request.method === "machine.exec") {
+      const exec = this.#hub.exec;
+      if (exec) void exec(request.params as Parameters<FakeExec>[0]).then(reply);
+      else reply({ error: { code: -32601, message: "method not found", data: { kind: "invalid_params", hint: "" } } });
+    }
     if (request.method === "events.subscribe") {
       reply({ result: { channel: 1, seq: this.#seq, terminals: this.#hub.terminals } });
     }

@@ -123,11 +123,21 @@ export function tabStatus(tab: Tab, terminals: readonly Terminal[]): AgentStatus
   return worstStatus(terminalsIn(tab, terminals).map(agentStatus));
 }
 
-/** 人が付けた名前。なければ、エージェントか、最初の端末の名前。端末もなければ、何番目のタブか。 */
+/**
+ * 人が付けた名前。なければ、エージェントか、最初の端末の名前。端末がなければ、最初の mod の場所の名前（ファイルの名前か、
+ * 「Git Graph」などの mod の名前）。どれもなければ、何番目のタブか。
+ */
 export function tabName(space: Space, tab: Tab, terminals: readonly Terminal[]): string {
   const found = terminalsIn(tab, terminals);
   const lead = found.find(agentStatus) ?? found[0];
-  return tab.name || (lead ? shortNameOf(lead) : String(space.tabs.indexOf(tab) + 1));
+  const viewer = firstViewerOf(tab);
+  return tab.name || (lead ? shortNameOf(lead) : viewer ? viewerName(viewer) : String(space.tabs.indexOf(tab) + 1));
+}
+
+/** タブの最初の mod の場所。 */
+export function firstViewerOf(tab: Tab): Viewer | null {
+  for (const { content } of panesOf(tab)) if (content.kind === "mod") return content.viewer;
+  return null;
 }
 
 /** 人が付けた名前。なければ、最初の端末が今いるフォルダの名前。端末もなければ、space のフォルダの名前。 */

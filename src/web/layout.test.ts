@@ -185,6 +185,18 @@ describe("名前", () => {
   });
 
   test.each([
+    ["開いているファイルの名前", [{ id: "v", type: "block", content: { mod: "image-view", props: { file: "/home/me/shots/a.png" } } }], "a.png"],
+    ["ファイルが決まっていなければ、mod の名前", [mod("md-preview")], "Markdown"],
+    ["props のない mod は、mod の名前", [mod("git-graph"), mod("pdf-view")], "Git Graph"],
+    ["ブラウザで見せない mod は、そのまま", [mod("files")], "files"],
+    ["端末があれば、端末の名前", [mod("git-graph"), shell("t1")], "README を直す"],
+  ])("mod のあるタブ: %s", (_, children, expected) => {
+    const space = spaceOf({ tabs: [{ id: "first" }, { id: "second", root: group("row", children) }] });
+    const [, tab] = space.tabs;
+    expect(tab && tabName(space, tab, shells)).toBe(expected);
+  });
+
+  test.each([
     ["人が付けた名前", { name: "web", folder: "/srv/app" }, [terminal("t1")], "web"],
     ["最初の端末が今いるフォルダ", { folder: "/srv/app" }, [terminal("t1", { foreground: { name: "vim", cwd: "/home/me/notes/" } })], "notes"],
     ["端末を始めたフォルダ", { folder: "/srv/app" }, [terminal("t1", { cwd: "/home/me" })], "~"],

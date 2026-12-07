@@ -1,6 +1,6 @@
 import type { Terminal } from "../../protocol/index.ts";
 import type { App } from "../app.ts";
-import { placePanes, spaceName } from "../layout.ts";
+import { placePanes, spaceName, viewerName } from "../layout.ts";
 import type { Machine } from "../machine.ts";
 import { goToList } from "../navigation.ts";
 import type { Pane } from "../pane.ts";
@@ -18,6 +18,7 @@ import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { Reload } from "./Reload.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { nameOfViewed, TabRow, TerminalRow } from "./Tabs.tsx";
+import { ViewerView } from "./ViewerView.tsx";
 
 export function AppView({ app }: { app: App }) {
   const state = useStore(app.state);
@@ -71,6 +72,8 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const shown = opened?.kind === "view" ? opened : null;
   const view = shown?.view ?? null;
   const active = shown?.active ?? null;
+  /** 打つ先のビューアーの中身。 */
+  const target = view?.viewer ? (shown?.viewers.get(view.viewer.key) ?? null) : null;
   const go = goIn(workspace.panes);
   useNoticeKey(active);
 
@@ -121,7 +124,25 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         <div class="stage">
           <div class="slots">
             {view?.slots.map(({ id, rect, content }) => {
-              if (content.kind !== "terminal") return <OtherPlace key={id} content={content} rect={rect} />;
+              if (content.kind === "unknown") return <OtherPlace key={id} rect={rect} />;
+              if (content.kind === "viewer") {
+                const { key } = content.viewer;
+                const head = wide && {
+                  zoomed: view.zoomed,
+                  toggleZoom: isSplit || view.zoomed ? () => go(() => workspace.toggleZoom(key)) : null,
+                };
+                return (
+                  <ViewerView
+                    key={id}
+                    viewed={content.viewer}
+                    rect={rect}
+                    model={shown?.viewers.get(key) ?? null}
+                    isTarget={view.viewer?.key === key}
+                    head={head || null}
+                    choose={() => go(() => workspace.chooseViewer(key))}
+                  />
+                );
+              }
               const { key } = content.terminal;
               const pane = shown?.panes.get(key);
               if (!pane) return null;
@@ -147,7 +168,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           )}
         </div>
         {wide && <Foot machines={workspace.machines} view={view} />}
-        <KeyBar pane={active} />
+        <KeyBar pane={active} viewer={target} />
       </main>
     </div>
   );
@@ -183,7 +204,12 @@ function Foot({ machines, view }: { machines: readonly Machine[]; view: View | n
           </span>
         );
       })}
-      {view && <span class="name">打つ先: {view.active ? nameOfViewed(view.active) : "なし"}</span>}
+      {view && <span class="name">打つ先: {targetName(view)}</span>}
     </footer>
   );
+}
+
+function targetName({ active, viewer }: View): string {
+  if (active) return nameOfViewed(active);
+  return viewer ? `${viewerName(viewer.viewer)}（ビューアー）` : "なし";
 }

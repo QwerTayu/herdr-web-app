@@ -590,6 +590,180 @@ small {
   overflow: hidden;
 }
 
+/* Herdr アプリの mod の場所。枠と見出しは端末と同じ。打つ先なら、枠に色が付く。 */
+.viewer:focus {
+  outline: none;
+}
+
+/* 見出しのボタンは、場所の幅に入るものだけを出す。ファイルの名前と拡大ボタンは、いつも残す。 */
+.viewer > .pane {
+  container: viewer / inline-size;
+}
+
+.viewer .head .name {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+
+.head .zooms {
+  display: contents;
+}
+
+@container viewer (max-width: 400px) {
+  .viewer .head .zooms {
+    display: none;
+  }
+}
+
+@container viewer (max-width: 260px) {
+  .viewer .head .tools {
+    display: none;
+  }
+}
+
+/* 指で押せる大きさのボタンは、幅を取る。打つ先にすると、下の帯にも同じ操作が出る。 */
+@media (any-pointer: coarse) {
+  @container viewer (max-width: 560px) {
+    .viewer .head .zooms {
+      display: none;
+    }
+  }
+
+  @container viewer (max-width: 400px) {
+    .viewer .head .tools {
+      display: none;
+    }
+  }
+}
+
+.program.viewer {
+  color: var(--sub);
+}
+
+.head .tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hb {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--raise);
+  color: var(--sub);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.hb:hover {
+  color: var(--fg);
+}
+
+.hb[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--fg);
+}
+
+.hnum {
+  flex: none;
+  min-width: 38px;
+  color: var(--sub);
+  font-size: 11.5px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+@media (any-pointer: coarse) {
+  .hb {
+    height: 34px;
+    padding: 0 10px;
+  }
+}
+
+/* 読んでいる・読めない・まだ描けない。 */
+.state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--panel);
+}
+
+.state .box {
+  width: min(340px, 100%);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+
+.state progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.state .err {
+  color: var(--error);
+}
+
+.state code {
+  font: 11.5px var(--mono);
+  color: var(--dim);
+  word-break: break-all;
+}
+
+.btn {
+  min-height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  background: var(--raise);
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+@media (any-pointer: coarse) {
+  .btn {
+    min-height: 44px;
+    padding: 0 18px;
+  }
+}
+
+/* 画像。はみ出したら縦横にスクロールする。2 本の指の拡大は、ページではなく画像に効かせる。 */
+.picture {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  background: var(--bg);
+}
+
+.canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+/* 透けた画像が背景に溶けないように、後ろに少し明るい面を敷く。 */
+.canvas img {
+  flex: none;
+  display: block;
+  background: var(--raise);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .foot {
   flex: none;
   display: flex;
@@ -937,6 +1111,34 @@ small {
   padding-left: 5px;
   border-left: 1px solid var(--line);
   margin-bottom: 13px;
+}
+
+/* 打つ先がビューアーのときの帯。端末の帯と同じ高さにする。 */
+.viewer-keys > .grow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 5px;
+  margin-bottom: 13px;
+}
+
+.viewer-keys button {
+  flex: 1;
+  min-width: 40px;
+}
+
+.viewer-keys .num {
+  display: grid;
+  place-items: center;
+  min-width: 58px;
+  height: 44px;
+  color: var(--sub);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.viewer-keys .num:only-child {
+  flex: 1;
 }
 
 .fixed button {

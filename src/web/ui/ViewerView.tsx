@@ -1,0 +1,422 @@
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { type AbsolutePath, MAX_READ_BYTES, parentFolder, type Viewer } from "../../protocol/index.ts";
+import type { LoadProblem, LoadState } from "../file-load.ts";
+import {
+  canvasOf,
+  type ImageState,
+  type ImageViewer,
+  keepPoint,
+  type Point,
+  type Size,
+  scaleOf,
+  sized,
+  ZOOM_STEP,
+} from "../image-viewer.ts";
+import { type Rect, viewerName } from "../layout.ts";
+import { useStore } from "../store.ts";
+import type { ViewedViewer } from "../view.ts";
+import type { ViewerModel } from "../viewers.ts";
+import { Icon, type IconName } from "./Icon.tsx";
+import { placeStyle } from "./PaneView.tsx";
+
+// Herdr アプリの mod の場所。端末と同じ枠に、mod の絵、ファイルの名前、そのビューアーのボタンを並べる。
+
+type Props = {
+  readonly viewed: ViewedViewer;
+  readonly rect: Rect;
+  /** ブラウザで描ける種類なら、その中身。 */
+  readonly model: ViewerModel | null;
+  /** 打つ先。キーは、ここに届く。 */
+  readonly isTarget: boolean;
+  /** 見出し。狭い画面では出さない。 */
+  readonly head: {
+    readonly zoomed: boolean;
+    /** 並べて見せるものがなければ null。 */
+    readonly toggleZoom: (() => void) | null;
+  } | null;
+  /** 人がここを押した。 */
+  readonly choose: () => void;
+};
+
+export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Props) {
+  const slot = useRef<HTMLElement>(null);
+  // 打つ先になったら、キーがここに届くようにする。端末にフォーカスがあると、ソフトキーボードもしまう。
+  useLayoutEffect(() => {
+    if (isTarget && !slot.current?.contains(document.activeElement)) slot.current?.focus({ preventScroll: true });
+  }, [isTarget]);
+  return (
+    <section
+      ref={slot}
+      class="slot viewer"
+      style={placeStyle(rect)}
+      data-viewer={viewed.id}
+      data-active={isTarget}
+      aria-label={viewerName(viewed.viewer)}
+      tabIndex={-1}
+      onPointerDown={choose}
+      onKeyDown={(event) => model && pressKey(model, event)}
+    >
+      <div class="pane">
+        {head && (
+          <header class="head">
+            <ViewerIcon viewer={viewed.viewer} />
+            {model ? <ImageHead model={model} /> : <span class="name">{viewerName(viewed.viewer)}</span>}
+            {head.toggleZoom && (
+              <button
+                type="button"
+                class="zoom"
+                aria-label={head.zoomed ? "元の並びに戻す" : "拡大する"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  head.toggleZoom?.();
+                }}
+              >
+                <Icon name={head.zoomed ? "unzoom" : "zoom"} />
+              </button>
+            )}
+          </header>
+        )}
+        <div class="body">{model ? <ImageBody model={model} machine={viewed.machine} /> : <Unshown viewer={viewed.viewer} />}</div>
+      </div>
+    </section>
+  );
+}
+
+const ICONS: Readonly<Record<Viewer["kind"], IconName>> = { image: "image", markdown: "markdown", pdf: "pdf", "git-graph": "git", other: "mod" };
+
+/** 端末の段とタブの段で、端末の絵の代わりに出す。 */
+export const ViewerIcon = ({ viewer }: { viewer: Viewer }) => (
+  <span class="program viewer">
+    <Icon name={ICONS[viewer.kind]} />
+  </span>
+);
+
+/** ブラウザではまだ描けないもの。 */
+function Unshown({ viewer }: { viewer: Viewer }) {
+  const text =
+    viewer.kind === "other"
+      ? "ここは Herdr アプリの mod です。ブラウザでは表示できません。"
+      : viewer.kind !== "git-graph" && !viewer.file
+        ? "コマンドパレットで開いたので、どのファイルかが並びに残っていません。"
+        : "この mod は、ブラウザではまだ表示できません。";
+  return (
+    <div class="state">
+      <div class="box">
+        <span>{text}</span>
+      </div>
+    </div>
+  );
+}
+
+/** ← → で前後、+ - で拡大と縮小、0 で収める、1 で 1:1。アプリと同じ。 */
+function pressKey(model: ImageViewer, event: KeyboardEvent): void {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  const act = KEYS[event.key];
+  if (!act) return;
+  event.preventDefault();
+  act(model);
+}
+
+const KEYS: Readonly<Record<string, (model: ImageViewer) => void>> = {
+  ArrowRight: (model) => model.step(1),
+  l: (model) => model.step(1),
+  ArrowLeft: (model) => model.step(-1),
+  h: (model) => model.step(-1),
+  "+": (model) => model.zoomBy(ZOOM_STEP),
+  "=": (model) => model.zoomBy(ZOOM_STEP),
+  "-": (model) => model.zoomBy(1 / ZOOM_STEP),
+  "0": (model) => model.zoomTo(null),
+  "1": (model) => model.zoomTo(1),
+};
+
+/** 見出しの名前と、大きさと、ボタン。 */
+function ImageHead({ model }: { model: ImageViewer }) {
+  const state = useStore(model.state);
+  const { path, load, natural } = state;
+  const drawn = load.kind === "read" && natural && natural !== "broken" ? natural : null;
+  const facts = [shortFolder(path), drawn && `${drawn.width} x ${drawn.height}`, load.kind === "read" && formatBytes(load.bytes)];
+  return (
+    <>
+      <span class="name">{path.slice(path.lastIndexOf("/") + 1)}</span>
+      <small>{facts.filter(Boolean).join("　")}</small>
+      <span class="tools">
+        <Steps model={model} state={state} className="hb" />
+        {drawn && (
+          <>
+            <span class="zooms">
+              <button type="button" class="hb" aria-label="縮小" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
+                −
+              </button>
+              <span class="hnum">{Math.round((scaleOf(state) ?? 1) * 100)}%</span>
+              <button type="button" class="hb" aria-label="拡大" onClick={() => model.zoomBy(ZOOM_STEP)}>
+                +
+              </button>
+            </span>
+            <Fits model={model} state={state} className="hb" />
+          </>
+        )}
+      </span>
+    </>
+  );
+}
+
+type ToolProps = { readonly model: ImageViewer; readonly state: ImageState; readonly className: string };
+
+/** 前と次の画像。同じフォルダに 1 つしかなければ出さない。 */
+function Steps({ model, state: { path, siblings }, className }: ToolProps) {
+  if (siblings.length < 2) return null;
+  return (
+    <>
+      <button type="button" class={className} aria-label="前の画像" onClick={() => model.step(-1)}>
+        ←
+      </button>
+      <span class={className === "hb" ? "hnum" : "num"}>
+        {siblings.indexOf(path) + 1} / {siblings.length}
+      </span>
+      <button type="button" class={className} aria-label="次の画像" onClick={() => model.step(1)}>
+        →
+      </button>
+    </>
+  );
+}
+
+function Fits({ model, state: { zoom }, className }: ToolProps) {
+  return (
+    <>
+      <button type="button" class={className} aria-pressed={zoom === null} onClick={() => model.zoomTo(null)}>
+        収める
+      </button>
+      <button type="button" class={className} aria-pressed={zoom === 1} onClick={() => model.zoomTo(1)}>
+        1:1
+      </button>
+    </>
+  );
+}
+
+/** 指で使う画面の下の帯に、端末のキーの代わりに出す。決めたことの 7。 */
+export function ImageKeys({ model }: { model: ImageViewer }) {
+  const state = useStore(model.state);
+  const isDrawn = state.load.kind === "read" && state.natural !== null && state.natural !== "broken";
+  return (
+    <div class="keys viewer-keys" role="toolbar" aria-label="ビューアーの操作" onMouseDown={(event) => event.preventDefault()}>
+      <div class="grow">
+        <Steps model={model} state={state} className="" />
+        {isDrawn ? <Fits model={model} state={state} className="" /> : <span class="num">読み終えると、ここに操作が出ます</span>}
+      </div>
+    </div>
+  );
+}
+
+function ImageBody({ model, machine }: { model: ImageViewer; machine: string }) {
+  const state = useStore(model.state);
+  useEffect(() => model.open(), [model]);
+  const { load, natural, path } = state;
+  if (load.kind === "read" && natural === "broken") {
+    return <Problem text="この形の画像は、このブラウザでは表示できません。" path={path} machine={machine} />;
+  }
+  if (load.kind === "read") return <Picture model={model} state={state} url={load.value} />;
+  return <Loading load={load} path={path} machine={machine} retry={() => model.retry()} stop={() => model.stop()} />;
+}
+
+const PROBLEMS: Readonly<Record<LoadProblem, string>> = {
+  missing: "ファイルがありません。",
+  folder: "フォルダです。",
+  notFile: "ふつうのファイルではありません。",
+  denied: "読む許しがありません。",
+  tooBig: `${formatBytes(MAX_READ_BYTES)} を超えるので、読みません。`,
+  notText: "テキストではありません。",
+  changed: "読んでいる間に、ファイルが変わりました。",
+  unreachable: "core の先のマシンに届きません。",
+  failed: "マシンで読めませんでした。",
+  offline: "マシンにつながっていません。つながったら、読み直します。",
+};
+
+type LoadingProps = {
+  readonly load: Exclude<LoadState<unknown>, { kind: "read" }>;
+  readonly path: AbsolutePath;
+  readonly machine: string;
+  readonly retry: () => void;
+  readonly stop: () => void;
+};
+
+/** 読んでいる間と、読めなかったとき。 */
+function Loading({ load, path, machine, retry, stop }: LoadingProps) {
+  if (load.kind === "failed") return <Problem text={`読めませんでした。${PROBLEMS[load.problem]}`} path={path} machine={machine} retry={retry} />;
+  if (load.kind === "stopped") return <Problem text="読むのをやめました。" path={path} machine={machine} retry={retry} />;
+  const { received, total } = load;
+  return (
+    <div class="state" role="status">
+      <div class="box">
+        <span>読んでいます{total !== null && `　${formatBytes(received)} / ${formatBytes(total)}`}</span>
+        <progress value={received} max={total ?? undefined} />
+        <button type="button" class="btn" onClick={stop}>
+          やめる
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type ProblemProps = { readonly text: string; readonly path: AbsolutePath; readonly machine: string; readonly retry?: () => void };
+
+function Problem({ text, path, machine, retry }: ProblemProps) {
+  return (
+    <div class="state">
+      <div class="box">
+        <span class="err">{text}</span>
+        <code>{path}</code>
+        <span>マシン: {machine}</span>
+        {retry && (
+          <button type="button" class="btn" onClick={retry}>
+            もう一度読む
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type PictureProps = { readonly model: ImageViewer; readonly state: ImageState; readonly url: string };
+
+/** 画像を置き、はみ出したら縦横にスクロールする。倍率を変えても、押さえた点の下に、画像の同じ点が来る。 */
+function Picture({ model, state, url }: PictureProps) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const { natural, box } = state;
+  const scale = scaleOf(state);
+  const drawn = natural && natural !== "broken" ? natural : null;
+  /** 描き直す前のスクロールの位置と倍率。描き直すと、ブラウザが縮めた広さに合わせて動かしてしまう。 */
+  const before = useRef<{ scroll: Point; scale: number | null }>({ scroll: { x: 0, y: 0 }, scale: null });
+  /** 次に倍率が変わったときに、押さえておく点。なければ真ん中。 */
+  const anchor = useRef<Point | null>(null);
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const measure = () => model.measure({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [model]);
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const previous = before.current;
+    if (!element || !drawn || !box || scale === null) return;
+    if (previous.scale !== null && previous.scale !== scale) {
+      const at = anchor.current ?? { x: box.width / 2, y: box.height / 2 };
+      const next = keepPoint(drawn, box, previous.scale, scale, previous.scroll, at);
+      element.scrollLeft = next.x;
+      element.scrollTop = next.y;
+    }
+    anchor.current = null;
+    before.current = { scroll: { x: element.scrollLeft, y: element.scrollTop }, scale };
+  }, [scale, drawn, box]);
+
+  /** `at` を押さえて、倍率を変える。 */
+  const zoomAround = (at: Point, next: number) => {
+    anchor.current = at;
+    model.zoomTo(next);
+  };
+  usePinch(scroller, scale, zoomAround);
+
+  const image = drawn && scale !== null ? sized(drawn, scale) : null;
+  const canvas = image && box ? canvasOf(image, box) : null;
+  return (
+    <div
+      class="picture"
+      ref={scroller}
+      onScroll={({ currentTarget }) => {
+        before.current = { ...before.current, scroll: { x: currentTarget.scrollLeft, y: currentTarget.scrollTop } };
+      }}
+    >
+      <div class="canvas" style={canvas ? { width: `${canvas.width}px`, height: `${canvas.height}px` } : undefined}>
+        <img
+          src={url}
+          alt=""
+          draggable={false}
+          style={image ? { width: `${image.width}px`, height: `${image.height}px` } : { visibility: "hidden" }}
+          onLoad={({ currentTarget }) => model.drawn(naturalOf(currentTarget))}
+          onError={() => model.broken()}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** 大きさを持たない SVG は、アプリと同じに 800 x 600 とみなす。 */
+function naturalOf(image: HTMLImageElement): Size {
+  return { width: image.naturalWidth || 800, height: image.naturalHeight || 600 };
+}
+
+/**
+ * 2 本の指で拡大と縮小、Ctrl か Cmd を押しながらホイールでも拡大と縮小。1 本の指とホイールは、ふつうにスクロールする。
+ * ページごと拡大されないように、止める。
+ */
+function usePinch(scroller: { current: HTMLDivElement | null }, scale: number | null, zoomAround: (at: Point, next: number) => void): void {
+  const latest = useRef({ scale, zoomAround });
+  latest.current = { scale, zoomAround };
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    let pinch: { distance: number; scale: number } | null = null;
+    const pointOf = (x: number, y: number): Point => {
+      const { left, top } = element.getBoundingClientRect();
+      return { x: x - left, y: y - top };
+    };
+    const twoOf = ({ touches }: TouchEvent) => {
+      const [a, b] = [touches[0], touches[1]];
+      if (touches.length !== 2 || !a || !b) return null;
+      return { distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), at: pointOf((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2) };
+    };
+    const start = (event: TouchEvent) => {
+      const two = twoOf(event);
+      const { scale } = latest.current;
+      pinch = two && scale !== null && two.distance > 0 ? { distance: two.distance, scale } : null;
+    };
+    const move = (event: TouchEvent) => {
+      const two = twoOf(event);
+      if (!pinch || !two) return;
+      event.preventDefault();
+      latest.current.zoomAround(two.at, (pinch.scale * two.distance) / pinch.distance);
+    };
+    const end = (event: TouchEvent) => {
+      if (event.touches.length < 2) pinch = null;
+    };
+    const wheel = (event: WheelEvent) => {
+      const { scale } = latest.current;
+      if (!(event.ctrlKey || event.metaKey) || scale === null) return;
+      event.preventDefault();
+      const delta = Math.max(-50, Math.min(50, event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 33 : event.deltaY));
+      latest.current.zoomAround(pointOf(event.clientX, event.clientY), scale * Math.exp(-delta * 0.004));
+    };
+    const stopPageZoom = (event: Event) => event.preventDefault();
+    const options = { passive: false };
+    element.addEventListener("touchstart", start, options);
+    element.addEventListener("touchmove", move, options);
+    element.addEventListener("touchend", end);
+    element.addEventListener("touchcancel", end);
+    element.addEventListener("wheel", wheel, options);
+    element.addEventListener("gesturestart", stopPageZoom, options);
+    return () => {
+      element.removeEventListener("touchstart", start);
+      element.removeEventListener("touchmove", move);
+      element.removeEventListener("touchend", end);
+      element.removeEventListener("touchcancel", end);
+      element.removeEventListener("wheel", wheel);
+      element.removeEventListener("gesturestart", stopPageZoom);
+    };
+  }, []);
+}
+
+/** ホームは ~ にする。 */
+function shortFolder(path: AbsolutePath): string {
+  return parentFolder(path).replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~");
+}
+
+/** アプリの image-view と同じ書き方。 */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
