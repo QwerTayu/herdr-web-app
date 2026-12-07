@@ -94,7 +94,7 @@ describe("リポジトリを探す", () => {
   test("中のフォルダから、いちばん上のフォルダを返す。フォルダは -C の次の 1 要素として渡す", async () => {
     const core = coreHere();
     expect(await findRepo(core.call, place(join(repo.path, "d")))).toEqual(repo);
-    expect(core.calls).toEqual([{ argv: [...FIXED, join(repo.path, "d"), "rev-parse", "--show-toplevel"] }]);
+    expect(core.calls).toEqual([{ argv: [...FIXED, join(repo.path, "d"), "rev-parse", "--show-toplevel"], timeout: 10 }]);
   });
 
   test("リポジトリの外なら noRepo。core の先のマシンなら、on を付けて頼む", async () => {

@@ -240,8 +240,9 @@ export async function fetchRemoteFile(call: Call, url: HttpUrl, on: string | nul
     "=http,https",
     "--proto-redir",
     "=http,https",
+    // core が TIMEOUT_SECONDS で止めるより先に、curl 自身がやめて、わけを stderr に書く。
     "--max-time",
-    "20",
+    "8",
     "--max-filesize",
     String(MAX_REMOTE_BYTES),
     "--",

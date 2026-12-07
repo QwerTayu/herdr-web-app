@@ -46,7 +46,7 @@ const stripes = (width: number, height: number, hue: number) =>
 const REMOTE_PNG = stripes(320, 180, 180);
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 
-/** 一時のフォルダを読む sh と dd は本物で動かし、curl は外のネットワークに出さずにテストの画像を返す。 */
+/** 一時のフォルダを読む、決まった形の sh（sh -c <文> sh <パス> ...）は本物で動かし、curl は外のネットワークに出さずにテストの画像を返す。 */
 const exec: FakeExec = async (params) => {
   execs.push(params);
   const [program = "", ...args] = params.argv;
@@ -65,9 +65,9 @@ const exec: FakeExec = async (params) => {
       },
     };
   }
-  const targetPath = program === "dd" ? (args.find((arg) => arg.startsWith("if="))?.slice(3) ?? "") : (args.at(-1) ?? "");
+  const targetPath = args[3] ?? "";
   const isOnDisk = targetPath === DISK || targetPath.startsWith(`${DISK}/`);
-  if (!["sh", "dd"].includes(program) || !isOnDisk) {
+  if (program !== "sh" || !isOnDisk) {
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
   const ran = spawnSync(program, args);

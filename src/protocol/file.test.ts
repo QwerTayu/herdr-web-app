@@ -482,12 +482,13 @@ describe("更新の指紋とネットの画像", () => {
           "--proto-redir",
           "=http,https",
           "--max-time",
-          "20",
+          "8",
           "--max-filesize",
           String(MAX_REMOTE_BYTES),
           "--",
           "https://img.example.com/chart.png?v=1",
         ],
+        timeout: 10,
       },
     ]);
 

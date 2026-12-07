@@ -58,13 +58,13 @@ const JAPANESE: PdfPage[] = [{ lines: ["Japanese PDF", "日本語の PDF です�
 let holdingReads = false;
 let held: (() => void)[] = [];
 
-/** 一時のフォルダの中のファイルを読む、決まった形のコマンドだけを、本物の sh と dd で動かす。 */
+/** 一時のフォルダの中のファイルを読む、決まった形のコマンド（sh -c <文> sh <パス> ...）だけを、本物の sh で動かす。 */
 const exec: FakeExec = async (params) => {
   const [program = "", ...args] = params.argv;
-  const path = program === "dd" ? (args.find((arg) => arg.startsWith("if="))?.slice(3) ?? "") : (args.at(-1) ?? "");
+  const path = args[3] ?? "";
   const isOnDisk = path === DISK || path.startsWith(`${DISK}/`);
-  if (!["sh", "dd"].includes(program) || !isOnDisk) return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
-  if (program === "dd" && holdingReads) await new Promise<void>((resolve) => held.push(resolve));
+  if (program !== "sh" || !isOnDisk) return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
+  if (args[1]?.includes("exec dd") && holdingReads) await new Promise<void>((resolve) => held.push(resolve));
   const ran = spawnSync(program, args);
   return { result: { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64"), truncated: false, timed_out: false, ms: 1 } };
 };
