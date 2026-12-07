@@ -479,7 +479,9 @@ function folderFor(workspace: Workspace, { machine, space }: Target): string | n
   const { sources, opened } = workspace.state.get();
   const view = opened?.kind === "view" ? opened.view : null;
   const active: Terminal | null = view?.place?.machine === machine && view.place.space.id === space.id ? (view.active?.terminal ?? null) : null;
-  if (active) return active.foreground?.cwd || active.cwd;
+  // cwd を伝えられない端末もある。空のフォルダは渡さず、次の当てに進む。
+  const cwd = active && (active.foreground?.cwd || active.cwd);
+  if (cwd) return cwd;
   return placeOf(space, sources.find(({ name }) => name === machine)?.terminals ?? []);
 }
 

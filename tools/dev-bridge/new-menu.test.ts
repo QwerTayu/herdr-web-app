@@ -271,6 +271,18 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     expect(lineOf(box).attaches.filter(({ terminal }) => terminal === "t100")).toHaveLength(1);
   });
 
+  test("PC: 打っている端末の cwd が空なら、その space のフォルダで始める", async () => {
+    // core が cwd を伝えられない端末。空のフォルダをそのまま渡すと、どこで始まるか決まらない。
+    box = newCore([terminal("t1", { cwd: "", title: "zsh" })]);
+    box.layout.write(LAYOUT);
+    box.exec.answer = (call) => (isStatus(call) ? NO_WINDOW : isCheck(call) ? installed() : { refuse: "spawn_failed" });
+    await openWeb(DEVICES.desktop);
+    await openMenu(".tabs .new");
+    await press("Terminal");
+    const [run] = await until(() => (box.runs.calls.length > 0 ? box.runs.calls : null));
+    expect(run?.cwd).toBe("/home/me/web");
+  });
+
   test("PC: メニューを開いたまま数のキーを押すと、その番号のエージェントを始める", async () => {
     box.exec.answer = (call) => (isStatus(call) ? NO_WINDOW : isCheck(call) ? installed("claude", "codex") : { refuse: "spawn_failed" });
     await openWeb(DEVICES.desktop);
