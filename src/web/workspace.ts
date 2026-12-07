@@ -1,8 +1,10 @@
 import type { Space } from "../protocol/index.ts";
+import { AgentChecks } from "./agents.ts";
 import { terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Machine } from "./machine.ts";
+import { type Made, Maker } from "./maker.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
-import { type ListedTerminal, type Source, sourceOf, type TabPlace } from "./overview.ts";
+import { type ListedTerminal, type Source, sourceOf, type TabPlace, terminalKey } from "./overview.ts";
 import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
@@ -29,6 +31,10 @@ export class Workspace {
   readonly panes: Panes;
   /** 分けて並べる広さがある。 */
   readonly wide: Readable<boolean>;
+  /** 「+」のメニューで選んだものを足す。 */
+  readonly maker: Maker;
+  /** マシンごとの、入っているエージェント。 */
+  readonly agents = new AgentChecks();
   readonly #state: Store<WorkspaceState>;
   readonly #stops: readonly (() => void)[];
   #selection: Selection | null = null;
@@ -48,6 +54,7 @@ export class Workspace {
     this.wide = wide;
     this.panes = new Panes((key) => this.#focused(key), createScreen);
     this.#state = new Store<WorkspaceState>({ sources: machines.map(sourceOf), opened: null });
+    this.maker = new Maker({ machines, sources: () => this.#state.get().sources, opened: (made) => this.openMade(made) });
     const update = () => this.#update();
     this.#stops = [wide, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
       store.subscribe(update),
@@ -81,6 +88,16 @@ export class Workspace {
     const place = tabs.find(({ machine, tab }) => machine === here?.machine && tab.id === here.tab.id) ?? tabs[0];
     this.#picked = key;
     this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address } : { ...routes[0], tab: null });
+    this.panes.active?.choose();
+  }
+
+  /**
+   * 人が「+」のメニューで足したものを開く。アプリがまだ並びに入れていなくても、端末のラベルから仮のタブに見えるか、
+   * 端末だけが見える。人が選んだものなので、この画面の大きさにする。
+   */
+  openMade({ machine, tab, address }: Made): void {
+    this.#picked = terminalKey(this.#state.get().sources, { machine, address });
+    this.#go({ machine, tab, address });
     this.panes.active?.choose();
   }
 
