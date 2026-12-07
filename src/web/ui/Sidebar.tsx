@@ -19,12 +19,14 @@ type SidebarProps = {
   readonly go: Go;
   /** 一覧の上に出す知らせ。 */
   readonly notice: ComponentChildren;
+  /** 見出しの右端に置く「+」。 */
+  readonly plus?: ComponentChildren;
   /** 一覧の終わりに出すもの。 */
   readonly children?: ComponentChildren;
 };
 
 /** Herdr アプリの側面と同じに、上が space、下がエージェント。狭い画面では、2 つを段で替える。 */
-export function Sidebar({ workspace, go, notice, children }: SidebarProps) {
+export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps) {
   const { sources, opened } = useStore(workspace.state);
   const wide = useStore(workspace.wide);
   const [picked, pick] = useState<"spaces" | "agents">("spaces");
@@ -58,6 +60,7 @@ export function Sidebar({ workspace, go, notice, children }: SidebarProps) {
           &gt;_
         </span>
         <h1>Herdr</h1>
+        {plus}
       </header>
       {!wide && hasLayout && (
         <div class="tabs segments">
@@ -104,6 +107,8 @@ function Spaces({ sources, view, open }: SpacesProps) {
                   class="row"
                   data-space={space.id}
                   data-online={online}
+                  data-provisional={space.provisional || undefined}
+                  title={space.provisional ? `${name}（アプリにはまだ出ていません）` : undefined}
                   aria-current={view?.place?.machine === machine && view.place.space.id === space.id}
                   disabled={space.tabs.length === 0}
                   onMouseDown={keepFocus}

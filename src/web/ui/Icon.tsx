@@ -18,6 +18,12 @@ const PATHS = {
   terminal: "M4 7l5 5-5 5M12 18h8",
   zoom: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
   unzoom: "M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7",
+  /** 新しく作る。 */
+  plus: "M12 5v14M5 12h14",
+  /** git のブランチ。 */
+  branch: "M7 4.5a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM7 16a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM17.5 7.5a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM7 8.1V16M17.5 11.1c0 3.8-4.3 4.4-10.5 5",
+  /** 並んだもの。 */
+  list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
 } as const;
 
 export type IconName = keyof typeof PATHS;

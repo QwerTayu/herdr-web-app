@@ -1,6 +1,6 @@
 import type { Terminal } from "../../protocol/index.ts";
 import type { AgentStatus } from "../layout.ts";
-import { programOf } from "../programs.ts";
+import { type Program, programOf } from "../programs.ts";
 import { Icon } from "./Icon.tsx";
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
@@ -38,7 +38,11 @@ const PICTURES: ReadonlyMap<string, string> = new Map(
  * ほかは絵の色のまま描く。絵を入れていないプログラムと、まだわからない端末は、端末の絵にする。
  */
 export function ProgramIcon({ terminal }: { terminal: Terminal | null }) {
-  const program = terminal && programOf(terminal);
+  return <ProgramPicture program={terminal && programOf(terminal)} />;
+}
+
+/** プログラムの絵。端末から決めずに、表のプログラムを渡すところで使う。 */
+export function ProgramPicture({ program }: { program: Program | null }) {
   if (!program) {
     return (
       <span class="program" aria-hidden="true">

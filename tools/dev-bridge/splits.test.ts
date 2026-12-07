@@ -414,7 +414,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       expect([await typed("t1"), await typed("t3")]).toEqual(["one", "two"]);
     });
 
-    test("タブの段は、タブが 2 つ以上のときだけ出る。1 回で替わり、続けて打てる", async () => {
+    test("タブの段は、タブが 1 つでも出す（右端に「+」を置くため）。1 回で替わり、続けて打てる", async () => {
       await openSplit(DEVICES.desktop);
       expect(await rowsIn(".tabs")).toEqual(["dev", "logs"]);
       expect(await page.$$eval(".tab .mark", (marks) => marks.map((mark) => mark.getAttribute("aria-label")))).toEqual(["入力待ち", "作業中"]);
@@ -431,7 +431,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
 
       await page.locator('[data-space="notes"]').click();
       await page.waitForSelector('.row[data-space="notes"][aria-current="true"]');
-      expect(await page.$(".tabs")).toBeNull();
+      expect(await rowsIn(".tabs")).toEqual(["draft"]);
       expect(await page.$$eval(".slot", (slots) => slots.map((slot) => (slot as unknown as { innerText: string }).innerText.split("\n")[0]))).toEqual(["書く", "md-preview"]);
     });
 
