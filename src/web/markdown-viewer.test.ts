@@ -290,6 +290,33 @@ describe("MarkdownViewer", () => {
     viewer.dispose();
   });
 
+  test("時刻だけ変わって本文が同じなら、読み込み済みのローカルの画像をそのまま出し続ける", async () => {
+    const body = "![a](pic.png)\n";
+    files.put("/docs/a.md", body, "14 1 100");
+    files.put("/docs/pic.png", encode("png1"), "4 1 100");
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    const stopWatch = viewer.watch();
+    await flush();
+    viewer.requestLocalImage(path("/docs/pic.png"));
+    await flush();
+    expect(viewer.state.get().localImages.get(path("/docs/pic.png"))).toEqual({ kind: "read", url: "blob:md-1" });
+
+    // touch や、同じ中身での上書き保存。指紋は変わるが、本文は変わらない。
+    files.put("/docs/a.md", body, "14 1 200");
+    await vi.advanceTimersByTimeAsync(WATCH_MS);
+    expect(revoked).toEqual([]);
+    expect(viewer.state.get().localImages.get(path("/docs/pic.png"))).toEqual({ kind: "read", url: "blob:md-1" });
+
+    // 本文が変われば、これまでどおり画像も読み直す。
+    files.put("/docs/a.md", `${body}新しい行\n`, "30 1 300");
+    await vi.advanceTimersByTimeAsync(WATCH_MS);
+    expect(revoked).toEqual(["blob:md-1"]);
+    expect(viewer.state.get().localImages.size).toBe(0);
+    stopWatch();
+    viewer.dispose();
+  });
+
   test("指紋の大きさは空白で区切って読む。初めに指紋を見られなくても、大きさが同じなら読み直さない", async () => {
     // 8 バイト。STAT は「大きさ inode 時刻」を空白で区切って出す。
     files.put("/docs/a.md", "# aiueo\n", "8 12345 1700000000");

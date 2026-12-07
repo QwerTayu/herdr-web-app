@@ -1,6 +1,6 @@
 // Herdr アプリの md-preview の場所を、headless の Chrome と本番と同じ CSP ヘッダーの下で開いて確かめる。
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
@@ -435,6 +435,41 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(audit.anchors.filter((a) => a.href === null).length).toBeGreaterThanOrEqual(7);
     expect(page.url()).toBe(urlBefore);
     expect((await context.pages()).length).toBe(1);
+  });
+
+  test("時刻だけ変わって本文が同じなら、読み直しても、ローカルの画像が「読んでいます」のまま固まらない", async () => {
+    const source = "# 同じ本文\n\n![手元の図](./shots/local.png)\n";
+    const file = onDisk("docs/touched.md");
+    writeFileSync(file, source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/touched.md")));
+
+    // 5 秒ごとの見直しタイマーを 250 ミリ秒に縮めて確かめる。
+    await openSpace(
+      DEVICES.desktop,
+      "const realSetInterval = setInterval; setInterval = (fn, ms, ...rest) => realSetInterval(fn, ms === 5000 ? 250 : ms, ...rest);",
+    );
+    await untilMarkdown();
+    const drawn = `(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const imgs = [...(root?.querySelectorAll("img") ?? [])];
+      return imgs.length === 1 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+    })()`;
+    await page.waitForFunction(drawn);
+
+    /** 本文を読んだ回数。dd のかたまりは `sh -c <文> sh <パス> <skip> <count>`。 */
+    const bodyReads = () => execs.filter(({ argv }) => argv[0] === "sh" && argv[2]?.includes("exec dd") && argv[4] === file).length;
+    const before = bodyReads();
+    // touch と同じに、更新時刻だけを変える。
+    const later = Date.now() / 1000 + 60;
+    utimesSync(file, later, later);
+    // 指紋が変わったので、読み直しが 1 度は走る。
+    await until(() => bodyReads() > before);
+    // 読み直したあとも、画像はそのまま出ている。
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await page.evaluate(drawn)).toBe(true);
+    expect(
+      await page.evaluate('document.querySelector(".markdown-host").shadowRoot.querySelector("article.md").textContent.includes("画像を読んでいます")'),
+    ).toBe(false);
   });
 
   test("ファイルを書き換えると見直しで新しい本文に描き直され、iPhone では下の帯から全文をコピーできる", async () => {

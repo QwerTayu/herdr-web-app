@@ -204,6 +204,10 @@ export class MarkdownViewer {
       if (this.#disposed || signal.aborted || !bytes) return;
       const text = decodeUtf8(bytes);
       this.#stamp = nextStamp;
+      // touch や同じ中身での上書き保存では、指紋だけが変わる。本文が同じなら、画面は作り直されないので、
+      // ここで画像を捨てると「画像を読んでいます」のまま戻らなくなる。何も変えずに終える。
+      const shown = this.#state.get().load;
+      if (shown.kind === "read" && shown.value === text) return;
       this.#resetLocalImages();
       this.#set({
         load: { kind: "read", value: text, bytes: bytes.length },
