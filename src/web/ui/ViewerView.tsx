@@ -18,6 +18,7 @@ import type { ViewedViewer } from "../view.ts";
 import type { ViewerModel } from "../viewers.ts";
 import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { MarkdownBody, MarkdownHead, MarkdownKeys } from "./MarkdownView.tsx";
 import { placeStyle } from "./PaneView.tsx";
 import { PdfBody, PdfHead, PdfKeys, pressPdfKey } from "./PdfView.tsx";
 
@@ -57,7 +58,11 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
       tabIndex={-1}
       onPointerDown={choose}
       onKeyDown={(event) =>
-        model && (model.kind === "pdf" ? pressPdfKey(model, event) : model.kind === "git-graph" ? pressGitKey(model, event) : pressKey(model, event))
+        model?.kind === "pdf"
+          ? pressPdfKey(model, event)
+          : model?.kind === "git-graph"
+            ? pressGitKey(model, event)
+            : model?.kind === "image" && pressKey(model, event)
       }
     >
       <div class="pane">
@@ -68,6 +73,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
               <PdfHead model={model} />
             ) : model?.kind === "git-graph" ? (
               <GitGraphHead model={model} />
+            ) : model?.kind === "markdown" ? (
+              <MarkdownHead model={model} shortFolder={shortFolder} formatBytes={formatBytes} />
             ) : model ? (
               <ImageHead model={model} />
             ) : (
@@ -93,6 +100,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
             <PdfBody model={model} machine={viewed.machine} />
           ) : model?.kind === "git-graph" ? (
             <GitGraphBody model={model} machine={viewed.machine} />
+          ) : model?.kind === "markdown" ? (
+            <MarkdownBody model={model} renderLoading={(props) => <Loading {...props} machine={viewed.machine} />} />
           ) : model ? (
             <ImageBody model={model} machine={viewed.machine} />
           ) : (
@@ -219,7 +228,15 @@ function Fits({ model, state: { zoom }, className }: ToolProps) {
 
 /** 指で使う画面で、打つ先がビューアーのときの下の帯。 */
 export const ViewerKeys = ({ model }: { model: ViewerModel }) =>
-  model.kind === "pdf" ? <PdfKeys model={model} /> : model.kind === "git-graph" ? <GitGraphKeys model={model} /> : <ImageKeys model={model} />;
+  model.kind === "pdf" ? (
+    <PdfKeys model={model} />
+  ) : model.kind === "git-graph" ? (
+    <GitGraphKeys model={model} />
+  ) : model.kind === "markdown" ? (
+    <MarkdownKeys model={model} />
+  ) : (
+    <ImageKeys model={model} />
+  );
 
 /** 指で使う画面の下の帯に、端末のキーの代わりに出す。決めたことの 7。 */
 function ImageKeys({ model }: { model: ImageViewer }) {

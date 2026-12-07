@@ -1,0 +1,263 @@
+import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl } from "../protocol/index.ts";
+import { FileLoad, type LoadProblem, type LoadState, type ViewerFiles } from "./file-load.ts";
+import type { AssetState } from "./markdown-dom.ts";
+import { sniffImageType } from "./markdown-parse.ts";
+import { type Readable, Store } from "./store.ts";
+
+// Herdr アプリの md-preview と同じに、Markdown のファイル 1 つを見せる。
+// 見えている間だけ 5 秒ごとに大きさと書き換えた時刻を確かめ、変わっていたら今の表示を保ったまま読み直す。
+// 相対パスの画像は同じマシンから読み、ネットの画像は人が押したときだけマシンが curl で取る。
+
+export const WATCH_MS = 5_000;
+
+export type MarkdownState = {
+  readonly path: AbsolutePath;
+  /** 読み終えたら、UTF-8 の Markdown 全文。 */
+  readonly load: LoadState<string>;
+  /** 相対パスの画像の読み込み状態。 */
+  readonly localImages: ReadonlyMap<AbsolutePath, AssetState>;
+  /** ネットの画像の読み込み状態。人が押したものだけ入る。 */
+  readonly remoteImages: ReadonlyMap<HttpUrl, AssetState>;
+};
+
+export class MarkdownViewer {
+  readonly kind = "markdown";
+  readonly #files: ViewerFiles;
+  readonly #path: AbsolutePath;
+  readonly #load: FileLoad<string>;
+  readonly #state: Store<MarkdownState>;
+  readonly #unwatchLoad: () => void;
+  #stamp: string | null = null;
+  #stampRequested = false;
+  #checking = false;
+  #watchers = 0;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #reloadSignal = { aborted: false };
+  #localSignal = { aborted: false };
+  readonly #onlineStops = new Set<() => void>();
+  #disposed = false;
+
+  constructor(files: ViewerFiles, path: AbsolutePath) {
+    this.#files = files;
+    this.#path = path;
+    this.#load = new FileLoad(files, path, decodeUtf8, () => {});
+    this.#state = new Store<MarkdownState>({
+      path,
+      load: this.#load.state.get(),
+      localImages: new Map(),
+      remoteImages: new Map(),
+    });
+    this.#unwatchLoad = this.#load.state.subscribe((load) => {
+      if (load.kind === "read") {
+        this.#resetLocalImages();
+      }
+      this.#set({ load });
+    });
+  }
+
+  get state(): Readable<MarkdownState> {
+    return this.#state;
+  }
+
+  /** 見せ始めた。何度呼んでもよい。 */
+  open(): void {
+    if (this.#disposed) return;
+    if (!this.#stampRequested) {
+      this.#stampRequested = true;
+      void this.#primeStamp();
+    }
+    this.#load.start();
+  }
+
+  /** 見えている間だけ、5 秒ごとにファイルの更新を確かめる。返した関数で止める。 */
+  watch(): () => void {
+    if (this.#disposed) return () => {};
+    this.#watchers++;
+    if (this.#watchers === 1) {
+      if (this.#state.get().load.kind === "read") void this.#checkChanged();
+      this.#timer = setInterval(() => void this.#checkChanged(), WATCH_MS);
+    }
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      if (--this.#watchers <= 0 && this.#timer !== null) {
+        clearInterval(this.#timer);
+        this.#timer = null;
+      }
+    };
+  }
+
+  /** 本文に出てきた相対パスの画像を、同じマシンから読む。 */
+  requestLocalImage(imagePath: AbsolutePath): void {
+    if (this.#disposed || this.#state.get().localImages.has(imagePath)) return;
+    const signal = this.#localSignal;
+    this.#setLocalImage(imagePath, { kind: "reading" });
+    void this.#files
+      .read(imagePath, signal, () => {})
+      .then((bytes) => {
+        if (this.#disposed || signal.aborted || !bytes) return;
+        const type = sniffImageType(imagePath, bytes);
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        this.#setLocalImage(imagePath, { kind: "read", url });
+      })
+      .catch((error: unknown) => {
+        if (this.#disposed || signal.aborted) return;
+        const problem = toLoadProblem(error);
+        this.#setLocalImage(imagePath, { kind: "failed", problem });
+        if (problem === "offline") {
+          const stop = this.#files.whenOnline(() => {
+            this.#onlineStops.delete(stop);
+            if (this.#disposed || signal.aborted) return;
+            const next = new Map(this.#state.get().localImages);
+            next.delete(imagePath);
+            this.#set({ localImages: next });
+            this.requestLocalImage(imagePath);
+          });
+          this.#onlineStops.add(stop);
+        }
+      });
+  }
+
+  /** 人がネットの画像の枠を押した。マシンが `curl` で取って blob にする。 */
+  loadRemoteImage(remoteUrl: HttpUrl): void {
+    if (this.#disposed) return;
+    const current = this.#state.get().remoteImages.get(remoteUrl);
+    if (current?.kind === "reading" || current?.kind === "read") return;
+    this.#setRemoteImage(remoteUrl, { kind: "reading" });
+    void this.#files
+      .fetchRemote(remoteUrl)
+      .then((bytes) => {
+        const type = sniffImageType(remoteUrl, bytes);
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        if (this.#disposed) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        this.#setRemoteImage(remoteUrl, { kind: "read", url });
+      })
+      .catch((error: unknown) => {
+        if (this.#disposed) return;
+        this.#setRemoteImage(remoteUrl, { kind: "failed", problem: toLoadProblem(error) });
+      });
+  }
+
+  retry(): void {
+    if (this.#disposed) return;
+    this.#reloadSignal.aborted = true;
+    this.#stamp = null;
+    this.#stampRequested = true;
+    void this.#primeStamp();
+    this.#load.retry();
+  }
+
+  stop(): void {
+    this.#reloadSignal.aborted = true;
+    this.#load.stop();
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    if (this.#timer !== null) {
+      clearInterval(this.#timer);
+      this.#timer = null;
+    }
+    this.#reloadSignal.aborted = true;
+    this.#unwatchLoad();
+    this.#load.dispose();
+    this.#resetLocalImages();
+    for (const asset of this.#state.get().remoteImages.values()) {
+      if (asset.kind === "read") URL.revokeObjectURL(asset.url);
+    }
+  }
+
+  async #primeStamp(): Promise<void> {
+    const stamp = await this.#files.stat(this.#path).catch(() => null);
+    if (!this.#disposed && stamp !== null && this.#stamp === null) {
+      this.#stamp = stamp;
+    }
+  }
+
+  async #checkChanged(): Promise<void> {
+    if (this.#disposed || this.#checking) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const current = this.#state.get();
+    if (current.load.kind !== "read") return;
+    this.#checking = true;
+    try {
+      const nextStamp = await this.#files.stat(this.#path);
+      if (this.#disposed) return;
+      if (this.#stamp === null) {
+        this.#stamp = nextStamp;
+        const sizePart = Number(nextStamp.split(":", 1)[0]);
+        if (Number.isSafeInteger(sizePart) && sizePart === current.load.bytes) return;
+      } else if (nextStamp === this.#stamp) {
+        return;
+      }
+
+      this.#reloadSignal.aborted = true;
+      const signal = { aborted: false };
+      this.#reloadSignal = signal;
+      const bytes = await this.#files.read(this.#path, signal, () => {});
+      if (this.#disposed || signal.aborted || !bytes) return;
+      const text = decodeUtf8(bytes);
+      this.#stamp = nextStamp;
+      this.#resetLocalImages();
+      this.#set({
+        load: { kind: "read", value: text, bytes: bytes.length },
+        localImages: new Map(),
+      });
+    } catch {
+      // 保存の途中や一時的な切断では、今見えている本文を消さず、次の見直しで確かめる。
+    } finally {
+      this.#checking = false;
+    }
+  }
+
+  #resetLocalImages(): void {
+    this.#localSignal.aborted = true;
+    this.#localSignal = { aborted: false };
+    for (const stop of this.#onlineStops) stop();
+    this.#onlineStops.clear();
+    for (const asset of this.#state.get().localImages.values()) {
+      if (asset.kind === "read") URL.revokeObjectURL(asset.url);
+    }
+  }
+
+  #setLocalImage(path: AbsolutePath, state: AssetState): void {
+    const next = new Map(this.#state.get().localImages);
+    const before = next.get(path);
+    if (before?.kind === "read" && (state.kind !== "read" || before.url !== state.url)) {
+      URL.revokeObjectURL(before.url);
+    }
+    next.set(path, state);
+    this.#set({ localImages: next });
+  }
+
+  #setRemoteImage(url: HttpUrl, state: AssetState): void {
+    const next = new Map(this.#state.get().remoteImages);
+    const before = next.get(url);
+    if (before?.kind === "read" && (state.kind !== "read" || before.url !== state.url)) {
+      URL.revokeObjectURL(before.url);
+    }
+    next.set(url, state);
+    this.#set({ remoteImages: next });
+  }
+
+  #set(change: Partial<MarkdownState>): void {
+    this.#state.set({ ...this.#state.get(), ...change });
+  }
+}
+
+function decodeUtf8(bytes: Uint8Array<ArrayBuffer>): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new FileError("notText");
+  }
+}
+
+function toLoadProblem(error: unknown): LoadProblem {
+  return error instanceof FileError ? error.problem : error instanceof DisconnectedError ? "offline" : "failed";
+}

@@ -1,0 +1,304 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl, readAbsolutePath, readHttpUrl } from "../protocol/index.ts";
+import type { ViewerFiles } from "./file-load.ts";
+import {
+  classifyImageSrc,
+  disarmInlineEventAttrs,
+  extractLang,
+  highlightCodeTokens,
+  renderMarkdownHtml,
+  sanitizeLinkHref,
+  sniffImageType,
+  splitFrontmatter,
+} from "./markdown-parse.ts";
+import { MarkdownViewer, WATCH_MS } from "./markdown-viewer.ts";
+
+const path = (value: string) => readAbsolutePath(value) as AbsolutePath;
+const httpUrl = (value: string) => readHttpUrl(value) as HttpUrl;
+const encode = (text: string) => {
+  const raw = new TextEncoder().encode(text);
+  const out = new Uint8Array(raw.length);
+  out.set(raw);
+  return out;
+};
+
+describe("frontmatter と Markdown の変換", () => {
+  test("先頭の --- で囲まれた frontmatter を切り出す。閉じがなければ本文のまま残す", () => {
+    expect(splitFrontmatter("---\ntitle: 計画\ndate: 2026-12-07\n---\n# 見出し\n")).toEqual({
+      frontmatter: "title: 計画\ndate: 2026-12-07",
+      body: "# 見出し\n",
+    });
+    expect(splitFrontmatter("\uFEFF---\r\ntitle: CRLF\r\n---\r\n本文")).toEqual({
+      frontmatter: "title: CRLF",
+      body: "本文",
+    });
+    expect(splitFrontmatter("---\n---\n本文")).toEqual({ frontmatter: "", body: "本文" });
+    expect(splitFrontmatter("---\n閉じのない水平線\n")).toEqual({ frontmatter: null, body: "---\n閉じのない水平線\n" });
+    expect(splitFrontmatter("# ふつうの見出し\n---\n")).toEqual({ frontmatter: null, body: "# ふつうの見出し\n---\n" });
+  });
+
+  test("GitHub の 5 種類のアラートを枠に変換し、中の太字やリンクも展開する。ふつうの引用はそのまま残す", () => {
+    const md = [
+      "> [!NOTE]",
+      "> 先頭の **大事なメモ** と [案内](https://example.com/docs)",
+      "",
+      "> [!warning]",
+      ">",
+      "> 気をつけること",
+      "",
+      "> [!TIP]",
+      "> コツ",
+      "",
+      "> [!IMPORTANT]",
+      "> 要点",
+      "",
+      "> [!CAUTION]",
+      "> 危険",
+      "",
+      "> ふつうの引用",
+    ].join("\n");
+    const html = renderMarkdownHtml(md);
+    for (const [kind, label] of [
+      ["note", "Note"],
+      ["warning", "Warning"],
+      ["tip", "Tip"],
+      ["important", "Important"],
+      ["caution", "Caution"],
+    ] as const) {
+      expect(html).toContain(`class="md-alert md-alert-${kind}"`);
+      expect(html).toContain(`<p class="md-alert-title">${label}</p>`);
+    }
+    expect(html).toContain("<strong>大事なメモ</strong>");
+    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).toContain("<blockquote>\n<p>ふつうの引用</p>\n</blockquote>");
+  });
+
+  test("details と Mermaid のコードブロックを HTML に出す", () => {
+    const html = renderMarkdownHtml("<details><summary>開く</summary>\n\n中身\n\n</details>\n\n```mermaid\ngraph TD\n  A-->B\n```\n");
+    expect(html).toContain("<details><summary>開く</summary>");
+    expect(html).toContain('<code class="language-mermaid">graph TD\n  A--&gt;B\n</code>');
+  });
+
+  test("開始タグの on* 属性だけを DOMParser の前に data-on* に変え、本文やコードやほかの属性値は変えない", () => {
+    const dirty =
+      '<details open ontoggle="bad()"><summary title="onclick=keep" onclick=\'bad2()\'>題</summary>本文の onclick=1 と <code>&lt;p onclick="x"&gt;</code></details><img/src=x onerror=bad3()>';
+    expect(disarmInlineEventAttrs(dirty)).toBe(
+      '<details open data-ontoggle="bad()"><summary title="onclick=keep" data-onclick=\'bad2()\'>題</summary>本文の onclick=1 と <code>&lt;p onclick="x"&gt;</code></details><img/src=x data-onerror=bad3()>',
+    );
+  });
+});
+
+describe("URL・画像・Shiki の色付け", () => {
+  test("リンクは http と https だけを通し、javascript:・data:・相対パス・# はすべて断る", () => {
+    expect(sanitizeLinkHref("https://example.com/a?b=1")).toBe("https://example.com/a?b=1");
+    expect(sanitizeLinkHref("http://example.com/")).toBe("http://example.com/");
+    for (const unsafe of [
+      "",
+      "javascript:alert(1)",
+      "  JAVASCRIPT:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "mailto:test@example.com",
+      "./other.md",
+      "/api/unregister",
+      "//evil.example/x",
+      "#heading",
+    ]) {
+      expect(sanitizeLinkHref(unsafe)).toBeNull();
+    }
+  });
+
+  test("画像は相対パスを local、http/https を remote、data: や絶対パスを blocked に仕分ける", () => {
+    const base = path("/home/me/docs/readme.md");
+    expect(classifyImageSrc("./shots/a.png", base)).toEqual({ kind: "local", path: "/home/me/docs/shots/a.png" });
+    expect(classifyImageSrc("../b.svg", base)).toEqual({ kind: "local", path: "/home/me/b.svg" });
+    expect(classifyImageSrc("https://img.example.com/a.png", base)).toEqual({
+      kind: "remote",
+      url: "https://img.example.com/a.png",
+    });
+    for (const blocked of [
+      "",
+      "data:image/png;base64,AAAA",
+      "javascript:alert(1)",
+      "/etc/passwd",
+      "//evil.example/a.png",
+      "#img",
+    ]) {
+      expect(classifyImageSrc(blocked, base)).toEqual({ kind: "blocked" });
+    }
+  });
+
+  test("拡張子がなくても SVG の先頭から image/svg+xml を見分ける", () => {
+    expect(sniffImageType("/a/b.PNG", new Uint8Array([1, 2]))).toBe("image/png");
+    expect(sniffImageType("https://img.example.com/icon.svg?v=1", new Uint8Array([1]))).toBe("image/svg+xml");
+    expect(sniffImageType("https://img.example.com/badge", encode('<?xml version="1.0"?><svg viewBox="0 0 10 10"></svg>'))).toBe(
+      "image/svg+xml",
+    );
+    expect(sniffImageType("https://img.example.com/raw", new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe("");
+  });
+
+  test("Shiki が JavaScript の正規表現エンジンでコードを色付けし、文字をつなぐと元のコードと一致する", async () => {
+    expect(extractLang("language-TS:src/app.ts")).toBe("ts");
+    const sample = 'const answer: number = 42;\nconsole.log("ok");\n';
+    const lines = await highlightCodeTokens(sample, "language-ts");
+    expect(lines).not.toBeNull();
+    const rebuilt = `${lines?.map((line) => line.map((span) => span.content).join("")).join("\n")}\n`;
+    expect(rebuilt).toBe(sample);
+    const allSpans = lines?.flat() ?? [];
+    expect(allSpans.some((span) => span.color !== null)).toBe(true);
+    // FontStyle.NotSet (-1) を誤ってビット展開していないこと。
+    expect(allSpans.every((span) => span.bold && span.italic && span.underline)).toBe(false);
+
+    expect(await highlightCodeTokens("plain", "text")).toBeNull();
+    expect(await highlightCodeTokens("unknown", "no-such-language-xyz")).toBeNull();
+  });
+});
+
+class FakeViewerFiles implements ViewerFiles {
+  readonly files = new Map<string, { bytes: Uint8Array<ArrayBuffer>; stamp: string }>();
+  readonly remote = new Map<string, Uint8Array<ArrayBuffer>>();
+  readonly reads: string[] = [];
+  readonly stats: string[] = [];
+  readonly remotes: string[] = [];
+  offline = false;
+  #online: (() => void)[] = [];
+
+  put(filePath: string, content: string | Uint8Array<ArrayBuffer>, stamp = `${typeof content === "string" ? encode(content).length : content.length}:1`): void {
+    const bytes = typeof content === "string" ? encode(content) : content;
+    this.files.set(filePath, { bytes, stamp });
+  }
+
+  async read(target: AbsolutePath): Promise<Uint8Array<ArrayBuffer> | null> {
+    this.reads.push(target);
+    if (this.offline) throw new DisconnectedError("切れている");
+    const entry = this.files.get(target);
+    if (!entry) throw new FileError("missing");
+    return entry.bytes;
+  }
+
+  async list(): Promise<readonly string[]> {
+    return [];
+  }
+
+  stamp(target: AbsolutePath): Promise<string> {
+    return this.stat(target);
+  }
+
+  async stat(target: AbsolutePath): Promise<string> {
+    this.stats.push(target);
+    if (this.offline) throw new DisconnectedError("切れている");
+    const entry = this.files.get(target);
+    if (!entry) throw new FileError("missing");
+    return entry.stamp;
+  }
+
+  async fetchRemote(url: HttpUrl): Promise<Uint8Array<ArrayBuffer>> {
+    this.remotes.push(url);
+    if (this.offline) throw new DisconnectedError("切れている");
+    const bytes = this.remote.get(url);
+    if (!bytes) throw new FileError("failed");
+    return bytes;
+  }
+
+  whenOnline(then: () => void): () => void {
+    this.#online.push(then);
+    return () => {
+      this.#online = this.#online.filter((item) => item !== then);
+    };
+  }
+
+  connect(): void {
+    this.offline = false;
+    for (const then of this.#online.splice(0)) then();
+  }
+}
+
+describe("MarkdownViewer", () => {
+  let files: FakeViewerFiles;
+  let made: Blob[];
+  let revoked: string[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    files = new FakeViewerFiles();
+    made = [];
+    revoked = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      made.push(blob as Blob);
+      return `blob:md-${made.length}`;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(url));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+
+  test("UTF-8 の本文を読み、UTF-8 でないバイト列は notText で断る", async () => {
+    files.put("/docs/a.md", "# 見出し\n");
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+    expect(viewer.state.get().load).toEqual({ kind: "read", value: "# 見出し\n", bytes: encode("# 見出し\n").length });
+    viewer.dispose();
+
+    const binary = new Uint8Array(3);
+    binary.set([0xff, 0xfe, 0xfd]);
+    files.put("/docs/bad.md", binary);
+    const bad = new MarkdownViewer(files, path("/docs/bad.md"));
+    bad.open();
+    await flush();
+    expect(bad.state.get().load).toEqual({ kind: "failed", problem: "notText" });
+    bad.dispose();
+  });
+
+  test("見えている間だけ 5 秒ごとに指紋を確かめ、変わったときだけ今の表示を保ったまま読み直す", async () => {
+    files.put("/docs/a.md", "# 初め\n", "10:100");
+    files.put("/docs/pic.png", encode("png1"), "4:100");
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    const stopWatch = viewer.watch();
+    await flush();
+    viewer.requestLocalImage(path("/docs/pic.png"));
+    await flush();
+    expect(viewer.state.get().localImages.get(path("/docs/pic.png"))).toEqual({ kind: "read", url: "blob:md-1" });
+
+    const readsBefore = files.reads.length;
+    await vi.advanceTimersByTimeAsync(WATCH_MS);
+    expect(files.reads.length).toBe(readsBefore);
+
+    files.put("/docs/a.md", "# 二度め\n", "13:101");
+    await vi.advanceTimersByTimeAsync(WATCH_MS);
+    expect(viewer.state.get().load).toEqual({ kind: "read", value: "# 二度め\n", bytes: encode("# 二度め\n").length });
+    expect(revoked).toEqual(["blob:md-1"]);
+
+    stopWatch();
+    files.put("/docs/a.md", "# 三度め\n", "13:102");
+    await vi.advanceTimersByTimeAsync(WATCH_MS * 2);
+    expect(viewer.state.get().load).toMatchObject({ kind: "read", value: "# 二度め\n" });
+    viewer.dispose();
+  });
+
+  test("ネットの画像は押すまで取らず、押したときだけマシンで取って blob にし、捨てるときに解放する", async () => {
+    files.put("/docs/a.md", "本文");
+    const remoteUrl = httpUrl("https://img.example.com/diagram.svg");
+    files.remote.set(remoteUrl, encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+    expect(files.remotes).toEqual([]);
+
+    viewer.loadRemoteImage(remoteUrl);
+    await flush();
+    expect(files.remotes).toEqual([remoteUrl]);
+    expect(made[0]?.type).toBe("image/svg+xml");
+    expect(viewer.state.get().remoteImages.get(remoteUrl)).toEqual({ kind: "read", url: "blob:md-1" });
+
+    viewer.dispose();
+    expect(revoked).toEqual(["blob:md-1"]);
+  });
+});

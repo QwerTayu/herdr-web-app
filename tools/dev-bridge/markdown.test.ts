@@ -1,0 +1,479 @@
+// Herdr アプリの md-preview の場所を、headless の Chrome と本番と同じ CSP ヘッダーの下で開いて確かめる。
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
+import { build } from "vite";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Terminal } from "../../src/protocol/index.ts";
+import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { type Bridge, builtPage, startBridge } from "./bridge.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
+import type { Connect } from "./machines.ts";
+import { makePng } from "./sample-files.ts";
+
+const ROOT = join(import.meta.dirname, "../..");
+/** 同時に動くほかのテストの dist とは分ける。 */
+const BUILT = "dist/markdown-test";
+
+const DISK = realpathSync(mkdtempSync(join(tmpdir(), "herdr-md-viewers-")));
+const onDisk = (name: string) => join(DISK, name);
+
+const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
+const mdViewer = (id: string, name: string) => ({ id, type: "block", content: { mod: "md-preview", props: { file: onDisk(name) } } });
+
+const TERMINALS: readonly Terminal[] = [terminal("t1", { title: "claude" })];
+const layoutWith = (doc: object) => ({
+  spaces: [
+    {
+      id: "demo",
+      name: "demo",
+      tabs: [
+        {
+          id: "work",
+          name: "work",
+          root: { type: "row", children: [block("t1", { size: { weight: 0.45 } }), { ...doc, size: { weight: 0.55 } }] },
+        },
+      ],
+    },
+  ],
+});
+
+const stripes = (width: number, height: number, hue: number) =>
+  makePng(width, height, (x, y) => [(x * 255) / width, (y * 255) / height, hue, 255]);
+
+const REMOTE_PNG = stripes(320, 180, 180);
+const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
+
+/** 一時のフォルダを読む sh と dd は本物で動かし、curl は外のネットワークに出さずにテストの画像を返す。 */
+const exec: FakeExec = async (params) => {
+  execs.push(params);
+  const [program = "", ...args] = params.argv;
+  if (program === "curl") {
+    const targetUrl = args.at(-1) ?? "";
+    const ok = args.at(-2) === "--" && targetUrl === "https://img.example.com/arch.png";
+    return {
+      result: {
+        code: ok ? 0 : 22,
+        signal: null,
+        stdout: ok ? Buffer.from(REMOTE_PNG).toString("base64") : "",
+        stderr: "",
+        truncated: false,
+        timed_out: false,
+        ms: 1,
+      },
+    };
+  }
+  const targetPath = program === "dd" ? (args.find((arg) => arg.startsWith("if="))?.slice(3) ?? "") : (args.at(-1) ?? "");
+  const isOnDisk = targetPath === DISK || targetPath.startsWith(`${DISK}/`);
+  if (!["sh", "dd"].includes(program) || !isOnDisk) {
+    return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
+  }
+  const ran = spawnSync(program, args);
+  return {
+    result: {
+      code: ran.status,
+      signal: null,
+      stdout: ran.stdout.toString("base64"),
+      stderr: ran.stderr.toString("base64"),
+      truncated: false,
+      timed_out: false,
+      ms: 1,
+    },
+  };
+};
+
+const core = { silent: false, refuseHello: null, terminals: [...TERMINALS], files: new FakeFiles(), layout: new FakeLayout(), exec };
+
+const box: Connect = (receive, closed) => {
+  const socket = new FakeSocket("ws://core/ws/box", core);
+  socket.addEventListener("message", (event) => receive(new Uint8Array((event as MessageEvent).data)));
+  socket.addEventListener("close", () => closed(1011));
+  socket.open();
+  const answered = new Set<Attach>();
+  return {
+    write(bytes) {
+      socket.send(bytes);
+      for (const attach of socket.attaches) {
+        if (answered.has(attach)) continue;
+        answered.add(attach);
+        socket.event("size", attach.terminal, { cols: attach.cols, rows: attach.rows });
+        attach.accept();
+        socket.data(attach.channel, `${attach.terminal}$ `);
+      }
+    },
+    end() {},
+  };
+};
+
+const until = <T>(read: () => T) => vi.waitUntil(read, { timeout: 10_000 });
+
+describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
+  let bridge: Bridge;
+  let browser: Browser;
+  let context: BrowserContext;
+  let page: Page;
+  let problems: string[];
+  let externalRequests: string[];
+
+  beforeAll(async () => {
+    await build({ configFile: join(ROOT, "vite.config.ts"), root: join(ROOT, "src/web"), build: { outDir: join(ROOT, BUILT) }, logLevel: "warn" });
+    bridge = await startBridge(0, { box }, () => builtPage(BUILT));
+    browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+    mkdirSync(onDisk("docs/shots"), { recursive: true });
+    writeFileSync(onDisk("docs/shots/local.png"), stripes(240, 120, 60));
+    writeFileSync(onDisk("shared.png"), stripes(160, 100, 210));
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    await bridge?.close();
+    rmSync(DISK, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    execs.length = 0;
+    problems = [];
+    externalRequests = [];
+  });
+
+  afterEach(async () => {
+    await context?.close();
+    expect(externalRequests).toEqual([]);
+    expect(problems).toEqual([]);
+  });
+
+  async function openSpace(viewport: Viewport, extraInitScript = ""): Promise<void> {
+    context = await browser.createBrowserContext();
+    page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    page.on("pageerror", (error) => problems.push(String(error)));
+    page.on("request", (request) => {
+      const url = request.url();
+      if (!url.startsWith(bridge.url) && !url.startsWith("blob:")) {
+        externalRequests.push(url);
+      }
+    });
+    await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
+    await page.evaluateOnNewDocument(`
+      addEventListener("securitypolicyviolation", (event) => reportViolation(\`\${event.violatedDirective} \${event.blockedURI}\`));
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text) => {
+            window.__copied.push(text);
+          },
+        },
+      });
+      ${extraInitScript}
+    `);
+    await page.setViewport(viewport);
+    if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
+    await page.goto(bridge.url);
+    await page.locator('[data-space="demo"]').click();
+    await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("$")');
+  }
+
+  const untilMarkdown = () =>
+    page.waitForFunction('Boolean(document.querySelector(".markdown-host")?.shadowRoot?.querySelector("article.md"))');
+
+  test("frontmatter・アラート・details・相対パスの画像・リンク・Shiki の色付け・コードと全文のコピーが CSP の下で動く", async () => {
+    const source = [
+      "---",
+      "title: 設計メモ",
+      "owner: team",
+      "---",
+      "# 見出し 1",
+      "",
+      "> [!NOTE]",
+      "> ここが **要点** です。",
+      "",
+      "> [!WARNING]",
+      "> 気をつけること。",
+      "",
+      "<details>",
+      "<summary>詳しく見る</summary>",
+      "",
+      "折りたたみの本文。",
+      "",
+      "</details>",
+      "",
+      "![手元の図](./shots/local.png)",
+      "![親フォルダの図](../shared.png)",
+      "",
+      "[公式の案内](https://example.com/guide)",
+      "",
+      "```ts",
+      "const count: number = 42;",
+      "```",
+      "",
+      "```mermaid",
+      "graph TD",
+      "  A --> B",
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/guide.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/guide.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const imgs = [...(root?.querySelectorAll("img") ?? [])];
+      const highlighted = root?.querySelector('code[data-highlighted="ts"]');
+      return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth > 0) && Boolean(highlighted);
+    })()`);
+
+    const summary = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const details = root.querySelector("details");
+      const openBefore = details.open;
+      details.querySelector("summary").click();
+      const openAfter = details.open;
+      const imgs = [...root.querySelectorAll("img")].map((img) => ({
+        blob: img.src.startsWith("blob:"),
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+      }));
+      const link = root.querySelector("a[href]");
+      const tsCode = root.querySelector('code[data-highlighted="ts"]');
+      const coloredSpans = [...tsCode.querySelectorAll("span")].filter((s) => s.style.color !== "").length;
+      const mermaidText = root.querySelector("code.language-mermaid")?.textContent ?? "";
+      root.querySelector(".md-copy-btn").click();
+      return {
+        frontmatter: root.querySelector(".md-frontmatter")?.textContent ?? "",
+        heading: root.querySelector("h1")?.textContent ?? "",
+        alerts: [...root.querySelectorAll(".md-alert")].map((node) => [
+          node.className,
+          node.querySelector(".md-alert-title")?.textContent ?? "",
+        ]),
+        openBefore,
+        openAfter,
+        imgs,
+        link: link && { href: link.getAttribute("href"), target: link.getAttribute("target"), rel: link.getAttribute("rel") },
+        coloredSpans,
+        mermaidText,
+      };
+    })()`)) as {
+      frontmatter: string;
+      heading: string;
+      alerts: [string, string][];
+      openBefore: boolean;
+      openAfter: boolean;
+      imgs: { blob: boolean; width: number; height: number }[];
+      link: { href: string; target: string; rel: string } | null;
+      coloredSpans: number;
+      mermaidText: string;
+    };
+
+    expect(summary.frontmatter).toBe("title: 設計メモ\nowner: team");
+    expect(summary.heading).toBe("見出し 1");
+    expect(summary.alerts).toEqual([
+      ["md-alert md-alert-note", "Note"],
+      ["md-alert md-alert-warning", "Warning"],
+    ]);
+    expect([summary.openBefore, summary.openAfter]).toEqual([false, true]);
+    expect(summary.imgs).toEqual([
+      { blob: true, width: 240, height: 120 },
+      { blob: true, width: 160, height: 100 },
+    ]);
+    expect(summary.link).toEqual({
+      href: "https://example.com/guide",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    expect(summary.coloredSpans).toBeGreaterThan(0);
+    expect(summary.mermaidText).toContain("A --> B");
+
+    await page.locator('.viewer [aria-label="全文をコピー"]').click();
+    const copied = (await page.evaluate("window.__copied")) as string[];
+    expect(copied).toEqual(["const count: number = 42;\n", source]);
+  });
+
+  test("ネットの画像は初めは読まず枠と URL だけを出し、押すとマシンが curl で取ってきて blob で描く", async () => {
+    writeFileSync(onDisk("docs/remote.md"), "# 外の図\n\n![構成図](https://img.example.com/arch.png)\n");
+    core.layout.write(layoutWith(mdViewer("doc", "docs/remote.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+
+    const beforeClick = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      return {
+        imgCount: root.querySelectorAll("img").length,
+        alt: root.querySelector(".md-remote-alt")?.textContent ?? "",
+        url: root.querySelector(".md-remote-url")?.textContent ?? "",
+        button: root.querySelector(".md-remote-btn")?.textContent ?? "",
+      };
+    })()`)) as { imgCount: number; alt: string; url: string; button: string };
+
+    expect(beforeClick).toEqual({
+      imgCount: 0,
+      alt: "構成図",
+      url: "https://img.example.com/arch.png",
+      button: "マシンで画像を読む",
+    });
+    expect(execs.filter(({ argv }) => argv[0] === "curl")).toEqual([]);
+
+    await page.evaluate('document.querySelector(".markdown-host").shadowRoot.querySelector(".md-remote-btn").click()');
+    await page.waitForFunction(`(() => {
+      const img = document.querySelector(".markdown-host")?.shadowRoot?.querySelector("img");
+      return Boolean(img && img.complete && img.naturalWidth === 320);
+    })()`);
+
+    expect(execs.filter(({ argv }) => argv[0] === "curl").map(({ argv }) => [argv[0], argv.at(-2), argv.at(-1)])).toEqual([
+      ["curl", "--", "https://img.example.com/arch.png"],
+    ]);
+  });
+
+  test("悪い HTML（script・style・iframe・object・embed・on 属性・javascript: と data: のリンクと画像・フォーム）がどれも残らず、リンクを押してもこのページの中で何も動かない", async () => {
+    const evil = [
+      "# 安全の確かめ",
+      "",
+      '<script>window.__pwned = "IN_SCRIPT_TAG";</script>',
+      '<script src="https://evil.example/x.js"></script>',
+      "<style>body { display: none !important; }</style>",
+      '<p style="position:fixed;inset:0;background:red" onclick="window.__pwned=\'click\'" onmouseover="window.__pwned=\'over\'">安全な段落</p>',
+      '<img src="missing-local" onerror="window.__pwned=\'onerror\'" onload="window.__pwned=\'onload\'">',
+      '<img src="data:image/png;base64,iVBORw0KGgo=" alt="data画像">',
+      '<img src="javascript:window.__pwned=\'imgjs\'" alt="js画像">',
+      '<details open ontoggle="window.__pwned=\'toggle\'"><summary onclick="window.__pwned=\'sum\'">詳細</summary>中身</details>',
+      '<iframe src="https://evil.example/frame">枠の中</iframe>',
+      '<iframe srcdoc="<script>parent.__pwned=\'srcdoc\'</script>"></iframe>',
+      '<object data="https://evil.example/obj">obj</object>',
+      '<embed src="https://evil.example/emb">',
+      '<svg onload="window.__pwned=\'svg\'"><script>window.__pwned="IN_SVG_SCRIPT"</script></svg>',
+      '<math><mtext onclick="window.__pwned=\'math\'">x</mtext></math>',
+      '<form action="https://evil.example/steal" method="post"><input name="pw" value="1"><textarea>t</textarea><select><option>o</option></select><button type="submit">盗む</button></form>',
+      "",
+      "[JS1](javascript:window.__pwned='mdjs')",
+      '<a href="javascript:window.__pwned=\'htmljs\'">JS2</a>',
+      '<a href="&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;:window.__pwned=\'entjs\'">JS3</a>',
+      "[DATA1](data:text/html,<script>alert(1)</script>)",
+      '<a href="data:text/html,<script>alert(1)</script>">DATA2</a>',
+      '<a href="vbscript:msgbox(1)">VBS</a>',
+      '<a href="/api/unregister">内部API</a>',
+      '<a href="./guide.md">相対リンク</a>',
+      '<a href="#top">ページ内</a>',
+      "[外への安全なリンク](https://safe.example/ok)",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/evil.md"), evil);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/evil.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    const urlBefore = page.url();
+
+    const audit = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const forbidden = root.querySelectorAll(
+        "script, style, iframe, object, embed, form, input, button, select, textarea, option, fieldset, svg, math, base, link, meta",
+      );
+      const badAttrs = [];
+      for (const el of root.querySelectorAll("*")) {
+        for (const attr of el.attributes) {
+          const name = attr.name.toLowerCase();
+          const value = attr.value.toLowerCase().trim();
+          if (
+            name.startsWith("on") ||
+            name === "style" ||
+            name === "srcdoc" ||
+            name === "action" ||
+            name === "formaction" ||
+            value.startsWith("javascript:") ||
+            value.startsWith("vbscript:") ||
+            value.startsWith("data:")
+          ) {
+            badAttrs.push(\`\${el.tagName.toLowerCase()}[\${attr.name}=\${attr.value}]\`);
+          }
+        }
+      }
+      const anchors = [...root.querySelectorAll("a")].map((a) => ({
+        text: a.textContent,
+        href: a.getAttribute("href"),
+        target: a.getAttribute("target"),
+        rel: a.getAttribute("rel"),
+      }));
+      // href を外されたリンクと段落をすべて押しても、このページの中で何も起きないことを確かめる。
+      for (const a of root.querySelectorAll("a:not([href])")) a.click();
+      root.querySelector("p")?.click();
+      return {
+        forbiddenCount: forbidden.length,
+        badAttrs,
+        anchors,
+        bodyText: root.textContent ?? "",
+        pwned: window.__pwned ?? null,
+      };
+    })()`)) as {
+      forbiddenCount: number;
+      badAttrs: string[];
+      anchors: { text: string | null; href: string | null; target: string | null; rel: string | null }[];
+      bodyText: string;
+      pwned: unknown;
+    };
+
+    expect(audit.forbiddenCount).toBe(0);
+    expect(audit.badAttrs).toEqual([]);
+    expect(audit.pwned).toBeNull();
+    expect(audit.bodyText).toContain("安全な段落");
+    expect(audit.bodyText).not.toContain("IN_SCRIPT_TAG");
+    expect(audit.bodyText).not.toContain("IN_SVG_SCRIPT");
+    expect(audit.bodyText).not.toContain("display: none");
+    expect(audit.bodyText).not.toContain("盗む");
+    expect(audit.anchors.filter((a) => a.href !== null)).toEqual([
+      {
+        text: "外への安全なリンク",
+        href: "https://safe.example/ok",
+        target: "_blank",
+        rel: "noopener noreferrer",
+      },
+    ]);
+    expect(audit.anchors.filter((a) => a.href === null).length).toBeGreaterThanOrEqual(7);
+    expect(page.url()).toBe(urlBefore);
+    expect((await context.pages()).length).toBe(1);
+  });
+
+  test("ファイルを書き換えると見直しで新しい本文に描き直され、iPhone では下の帯から全文をコピーできる", async () => {
+    writeFileSync(onDisk("docs/live.md"), "# 書き換え前\n\n最初の文。\n");
+    core.layout.write(layoutWith(mdViewer("doc", "docs/live.md")));
+
+    // 5 秒ごとの見直しタイマーを 250 ミリ秒に縮めて確かめる。
+    await openSpace(
+      DEVICES.iphone,
+      "const realSetInterval = setInterval; setInterval = (fn, ms, ...rest) => realSetInterval(fn, ms === 5000 ? 250 : ms, ...rest);",
+    );
+    const [x, y] = (await page.evaluate(`(() => {
+      const r = document.querySelector(".terminals .tab:nth-child(2)").getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    })()`)) as [number, number];
+    await page.touchscreen.tap(x, y);
+    await untilMarkdown();
+
+    await until(
+      async () =>
+        ((await page.evaluate('document.querySelector(".markdown-host")?.shadowRoot?.querySelector("h1")?.textContent')) as string) ===
+        "書き換え前",
+    );
+    expect(await page.evaluate("document.activeElement.tagName")).not.toBe("TEXTAREA");
+
+    writeFileSync(onDisk("docs/live.md"), "# 書き換え後\n\n新しい文を足しました。\n");
+    await until(
+      async () =>
+        ((await page.evaluate('document.querySelector(".markdown-host")?.shadowRoot?.querySelector("h1")?.textContent')) as string) ===
+        "書き換え後",
+    );
+
+    const [kx, ky] = (await page.evaluate(`(() => {
+      const r = document.querySelector('.viewer-keys [aria-label="全文をコピー"]').getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    })()`)) as [number, number];
+    await page.touchscreen.tap(kx, ky);
+    await until(async () =>
+      ((await page.evaluate("window.__copied")) as string[]).includes("# 書き換え後\n\n新しい文を足しました。\n"),
+    );
+  });
+});

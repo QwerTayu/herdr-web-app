@@ -751,6 +751,15 @@ small {
   background: var(--bg);
 }
 
+/* Markdown。本文のスタイルは Shadow DOM の中に閉じ込める。 */
+.markdown-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+
 .canvas {
   display: flex;
   align-items: center;
