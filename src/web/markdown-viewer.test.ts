@@ -5,10 +5,14 @@ import {
   classifyImageSrc,
   extractLang,
   highlightCodeTokens,
+  isMarpMarkdown,
+  MAX_MARP_SLIDES,
   renderMarkdownHtml,
   sanitizeLinkHref,
   splitFrontmatter,
 } from "./markdown-parse.ts";
+import { extractSlideSize, MAX_MARP_CHARS, renderMarpDeck, sanitizeMarpCss } from "./markdown-marp.ts";
+import { hasUnsafeMermaidStyle, readsOutside } from "./markdown-mermaid.ts";
 import { MAX_MARKDOWN_BYTES, MarkdownViewer, WATCH_MS } from "./markdown-viewer.ts";
 
 const path = (value: string) => readAbsolutePath(value) as AbsolutePath;
@@ -83,6 +87,78 @@ describe("frontmatter と Markdown の変換", () => {
     expect(html).toContain('<code class="language-mermaid">graph TD\n  A--&gt;B\n</code>');
   });
 
+  test("先頭 frontmatter に marp: true があるときだけ Marp とみなす", () => {
+    expect(isMarpMarkdown("---\nmarp: true\n---\n# Slide 1\n")).toBe(true);
+    expect(isMarpMarkdown("\uFEFF---\r\ntheme: gaia\r\nmarp: true # slide\r\n---\r\n# Slide 1")).toBe(true);
+    expect(isMarpMarkdown("---\nmarp: false\n---\n# Not Marp\n")).toBe(false);
+    expect(isMarpMarkdown("# 普通の文書\n\n---\nmarp: true\n---\n")).toBe(false);
+    expect(isMarpMarkdown("---\nmarp: true\n閉じがない")).toBe(false);
+  });
+});
+
+describe("Mermaid と Marp の安全化と上限", () => {
+  test("Mermaid の CSS・属性の外部参照検査は # 始まりだけを許し、外への url・@import・逃げ文字を断る", () => {
+    expect(readsOutside("fill: url(#herdr-mermaid-1-gradient)")).toBe(false);
+    expect(readsOutside("color: #ccc; stroke-width: 2px;")).toBe(false);
+    expect(readsOutside("background: url(https://evil.example/a.png)")).toBe(true);
+    expect(readsOutside("background: url('data:image/svg+xml,<svg/>')")).toBe(true);
+    expect(readsOutside('@import "https://evil.example/a.css";')).toBe(true);
+    expect(readsOutside("background: \\75 rl(https://evil.example/a.png)")).toBe(true);
+
+    expect(hasUnsafeMermaidStyle("flowchart TD\n  A --> B\n  style A fill:#1e293b")).toBe(false);
+    expect(hasUnsafeMermaidStyle("flowchart TD\n  A --> B\n  style A fill:url(https://evil.example/x.png)")).toBe(true);
+    expect(hasUnsafeMermaidStyle("flowchart TD\n  classDef bad background:url(https://evil.example/x.png)")).toBe(true);
+  });
+
+  test("Marp の CSS 浄化は @import・外部 url・data url・style タグ脱出を落とし、内部参照とふつうの色は残す", () => {
+    const raw = [
+      '@import "https://fonts.bunny.net/css?family=Lato";',
+      "section { color: #123456; background-image: url('https://evil.example/bg.png'); }",
+      'h1::before { content: ""; background: url("data:image/svg+xml,<svg/>"); }',
+      "svg path { fill: url(#grad-1); }",
+      "p { content: '</style><script>alert(1)</script>'; }",
+    ].join("\n");
+    const cleaned = sanitizeMarpCss(raw);
+    expect(cleaned).toContain("color: #123456");
+    expect(cleaned).toContain("url(#grad-1)");
+    expect(cleaned).not.toContain("@import");
+    expect(cleaned).not.toContain("fonts.bunny.net");
+    expect(cleaned).not.toContain("evil.example");
+    expect(cleaned).not.toContain("data:image/svg+xml");
+    expect(cleaned).not.toContain("</style");
+  });
+
+  test("Marp スライドの縦横比を viewBox から取り出し、取れないときは 16:9 にする", () => {
+    expect(extractSlideSize('<svg data-marpit-svg="" viewBox="0 0 960 720"></svg>')).toEqual({ width: 960, height: 720 });
+    expect(extractSlideSize('<svg data-marpit-svg="" viewBox="0 0 1280 720"></svg>')).toEqual({ width: 1280, height: 720 });
+    expect(extractSlideSize("<div>no svg</div>")).toEqual({ width: 1280, height: 720 });
+  });
+
+  test("Marp のレンダリングはスライドごとに分け、上限を超える枚数と大きさを制限する", async () => {
+    const deck = await renderMarpDeck("---\nmarp: true\ntheme: gaia\n---\n# 1枚目\n\n---\n## 2枚目\n");
+    expect(deck.ok).toBe(true);
+    if (deck.ok) {
+      expect(deck.deck.slides.length).toBe(2);
+      expect(deck.deck.truncated).toBe(false);
+      expect(deck.deck.slides[0]).toContain('<div class="marpit">');
+      expect(deck.deck.slides[0]).not.toContain("fonts.bunny.net");
+      expect(deck.deck.slides[0]).toContain("1枚目");
+      expect(deck.deck.slides[1]).toContain("2枚目");
+    }
+
+    const tooMany = `---\nmarp: true\n---\n${Array.from({ length: MAX_MARP_SLIDES + 3 }, (_, i) => `# S${i + 1}`).join("\n---\n")}`;
+    const limited = await renderMarpDeck(tooMany);
+    expect(limited.ok).toBe(true);
+    if (limited.ok) {
+      expect(limited.deck.slides.length).toBe(MAX_MARP_SLIDES);
+      expect(limited.deck.totalSlides).toBe(MAX_MARP_SLIDES + 3);
+      expect(limited.deck.truncated).toBe(true);
+    }
+
+    const huge = `---\nmarp: true\n---\n${"a".repeat(MAX_MARP_CHARS + 1)}`;
+    const rejected = await renderMarpDeck(huge);
+    expect(rejected.ok).toBe(false);
+  });
 });
 
 describe("URL・画像・Shiki の色付け", () => {
@@ -436,6 +512,41 @@ describe("MarkdownViewer", () => {
     await flush();
     expect(viewer.state.get().remoteImages.get(remoteUrl)).toEqual({ kind: "failed", problem: "notImage" });
     expect(made).toEqual([]);
+    viewer.dispose();
+  });
+
+  test("Marp スライドの番号・前後移動・モード切り替えと、枚数が減ったときの収め方", () => {
+    const viewer = new MarkdownViewer(files, path("/docs/slides.md"));
+    expect(viewer.state.get()).toMatchObject({ slideCount: 0, slide: 0, marpMode: "slides" });
+
+    viewer.setSlides(3);
+    viewer.stepSlide(1);
+    expect(viewer.state.get().slide).toBe(1);
+    viewer.stepSlide(10);
+    expect(viewer.state.get().slide).toBe(2);
+    viewer.stepSlide(-10);
+    expect(viewer.state.get().slide).toBe(0);
+    viewer.goSlide(2);
+    expect(viewer.state.get().slide).toBe(2);
+
+    // 書き換えでスライド枚数が減ったら、最後のスライドに収める。
+    viewer.setSlides(2);
+    expect(viewer.state.get().slide).toBe(1);
+
+    // scroll モードでは stepSlide で slideJump が更新され、atSlide では更新されない。
+    viewer.setMarpMode("scroll");
+    const firstJump = viewer.state.get().slideJump;
+    expect(firstJump).toEqual({ slide: 1 });
+    viewer.atSlide(0);
+    expect(viewer.state.get().slide).toBe(0);
+    expect(viewer.state.get().slideJump).toBe(firstJump);
+    viewer.stepSlide(1);
+    expect(viewer.state.get().slide).toBe(1);
+    expect(viewer.state.get().slideJump).not.toBe(firstJump);
+
+    // ふつうの Markdown に戻ったら 0 に戻る。
+    viewer.setSlides(0);
+    expect(viewer.state.get()).toMatchObject({ slideCount: 0, slide: 0 });
     viewer.dispose();
   });
 });

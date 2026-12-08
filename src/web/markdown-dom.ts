@@ -5,6 +5,8 @@ import {
   classifyImageSrc,
   extractLang,
   highlightCodeTokens,
+  MAX_MERMAID_CHARS,
+  MAX_MERMAID_DIAGRAMS,
   renderMarkdownHtml,
   type StyledSpan,
   sanitizeLinkHref,
@@ -204,9 +206,10 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
 
   let disposed = false;
   let highlights = 0;
+  let mermaids = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
-  // 本文のコードブロックにコピーボタンを添え、Shiki で色付けする（frontmatter の <pre> は除く）。
+  // 本文のコードブロックにコピーボタンを添え、Mermaid は図に、ほかは Shiki で色付けする（frontmatter の <pre> は除く）。
   for (const pre of [...article.querySelectorAll("pre")]) {
     // 入れ子の <pre> は、外側だけを囲む。内側まで囲むと、コピーボタンも色付けも二重になる。
     if (pre.closest(".md-frontmatter, .md-code-block")) continue;
@@ -216,7 +219,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     const rawCode = (code ?? pre).textContent ?? "";
 
     const wrapper = doc.createElement("div");
-    wrapper.className = "md-code-block";
+    wrapper.className = lang === "mermaid" ? "md-code-block md-mermaid-block" : "md-code-block";
     const bar = doc.createElement("div");
     bar.className = "md-code-bar";
     const langLabel = doc.createElement("span");
@@ -240,6 +243,51 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     bar.append(langLabel, copyButton);
     pre.replaceWith(wrapper);
     wrapper.append(bar, pre);
+
+    if (code && lang === "mermaid") {
+      if (mermaids >= MAX_MERMAID_DIAGRAMS) {
+        showMermaidNote(doc, wrapper, pre, `Too many Mermaid diagrams (limit ${MAX_MERMAID_DIAGRAMS}). Showing code instead.`, "skipped");
+      } else if (rawCode.length > MAX_MERMAID_CHARS) {
+        showMermaidNote(doc, wrapper, pre, `Diagram is too large (limit ${MAX_MERMAID_CHARS} characters). Showing code instead.`, "skipped");
+      } else {
+        mermaids++;
+        wrapper.dataset.mermaid = "rendering";
+        const status = doc.createElement("div");
+        status.className = "md-mermaid-status";
+        status.textContent = "Rendering diagram…";
+        pre.hidden = true;
+        wrapper.insertBefore(status, pre);
+        void import("./markdown-mermaid.ts")
+          .then(({ renderMermaidDiagram }) => renderMermaidDiagram(rawCode, doc))
+          .then(
+            (result) => {
+              if (disposed) return;
+              if (result.ok) {
+                status.remove();
+                pre.remove();
+                const stage = doc.createElement("div");
+                stage.className = "md-mermaid-stage";
+                const stageShadow = stage.attachShadow({ mode: "open" });
+                stageShadow.adoptedStyleSheets = [mermaidStageStyleSheet()];
+                stageShadow.replaceChildren(result.svg);
+                wrapper.append(stage);
+                wrapper.dataset.mermaid = "rendered";
+              } else {
+                status.remove();
+                pre.hidden = false;
+                showMermaidNote(doc, wrapper, pre, `Couldn't draw Mermaid diagram: ${result.reason}`, "failed");
+              }
+            },
+            () => {
+              if (disposed) return;
+              status.remove();
+              pre.hidden = false;
+              showMermaidNote(doc, wrapper, pre, "Couldn't load the Mermaid renderer.", "failed");
+            },
+          );
+      }
+      continue;
+    }
 
     if (code && lang && highlights < MAX_HIGHLIGHTS) {
       highlights++;
@@ -425,6 +473,14 @@ function renderRemoteSlot(doc: Document, { holder, alt, url }: RemoteSlot, state
     box.append(button);
   }
   holder.replaceChildren(box);
+}
+
+function showMermaidNote(doc: Document, wrapper: HTMLElement, pre: HTMLElement, message: string, state: "failed" | "skipped"): void {
+  const note = doc.createElement("div");
+  note.className = state === "failed" ? "md-mermaid-error" : "md-mermaid-note";
+  note.textContent = message;
+  wrapper.insertBefore(note, pre);
+  wrapper.dataset.mermaid = state;
 }
 
 function applyHighlightedTokens(
@@ -698,6 +754,34 @@ details[open] > summary {
   color: inherit;
 }
 
+.md-mermaid-status,
+.md-mermaid-note,
+.md-mermaid-error {
+  padding: 8px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.md-mermaid-status,
+.md-mermaid-note {
+  color: #9d9d9d;
+}
+
+.md-mermaid-note,
+.md-mermaid-error {
+  border-bottom: 1px solid #2b2b2b;
+  background: #1c1c1c;
+}
+
+.md-mermaid-error {
+  color: #f14c4c;
+}
+
+.md-mermaid-stage {
+  padding: 14px;
+  background: #181818;
+}
+
 table {
   border-collapse: collapse;
   display: block;
@@ -768,6 +852,7 @@ img {
 `;
 
 let sharedSheet: CSSStyleSheet | null = null;
+let sharedMermaidSheet: CSSStyleSheet | null = null;
 
 /** Shadow DOM に当てる共通のスタイルシート。`<style>` 要素を DOM に置かずに済む。 */
 export function markdownStyleSheet(): CSSStyleSheet {
@@ -776,4 +861,24 @@ export function markdownStyleSheet(): CSSStyleSheet {
     sharedSheet.replaceSync(MARKDOWN_CSS);
   }
   return sharedSheet;
+}
+
+/** Mermaid 図 1 つごとの Shadow DOM に当てるスタイル。図の `<style>` が本文に漏れないように分離する。 */
+function mermaidStageStyleSheet(): CSSStyleSheet {
+  if (!sharedMermaidSheet) {
+    sharedMermaidSheet = new CSSStyleSheet();
+    sharedMermaidSheet.replaceSync(`
+:host {
+  display: block;
+  overflow-x: auto;
+}
+svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+`);
+  }
+  return sharedMermaidSheet;
 }
