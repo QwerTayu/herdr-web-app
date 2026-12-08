@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      # wrangler の使用状況の送信を止める。
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # `npm test` と `npm run test:gate` は headless の Google Chrome を
+      # `CHROME`（既定は macOS のパス）で探す。runner には Chrome が入っているが、
+      # そのパスは image の readme に書かれていないので、見つけてから $GITHUB_ENV に渡す。
+      - name: Find Chrome
+        run: |
+          set -eu
+          for candidate in "${CHROME_BIN:-}" /usr/bin/google-chrome /usr/bin/chromium; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              echo "CHROME=$candidate" >> "$GITHUB_ENV"
+              "$candidate" --version
+              exit 0
+            fi
+          done
+          echo "No Chrome found. Looked at CHROME_BIN, /usr/bin/google-chrome and /usr/bin/chromium." >&2
+          exit 1
+
+      # Ubuntu 24.04 以降は、権限のない user namespace を AppArmor が止めるので、
+      # Chrome の sandbox が動かないことがある。CI の中だけで外す。
+      # 設定の名前がなければ、何もしない。
+      - name: Allow Chrome's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      # `npm test` と `npm run test:gate` は、使い捨ての sshd を 127.0.0.1 に立てる。
+      # image の readme は openssh-server を挙げていないので、なければ入れる。
+      - name: Ensure sshd
+        run: |
+          set -eu
+          if [ ! -x /usr/sbin/sshd ]; then
+            sudo apt-get update
+            sudo apt-get install -y openssh-server
+          fi
+          test -x /usr/sbin/sshd
+          command -v ssh-keygen
+
+      - run: npm ci
+
+      # 型・テスト（`wrangler.example.jsonc` で組み立てた Worker と、Chrome で開いた画面）・
+      # ビルド（`wrangler deploy --dry-run`）。`wrangler.jsonc` も Cloudflare の認証情報も要らない。
+      - run: npm run check
+
+      # ログインからブラウザの登録までを、偽の Access・偽の番号・偽の端末で確かめる。
+      - run: npm run test:gate
