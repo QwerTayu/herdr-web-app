@@ -16,7 +16,7 @@ export const admit: Admit = async (request, env) => {
   return { kind: "admitted", registration, signedInUntil: visitor.until };
 };
 
-/** 1Password の番号を確かめて、このブラウザを登録する。 */
+/** 認証アプリの番号を確かめて、このブラウザを登録する。 */
 const register: Route = async (request, env) => {
   const visitor = await identify(request, env);
   if (visitor.kind !== "signedIn") return visitor.response;

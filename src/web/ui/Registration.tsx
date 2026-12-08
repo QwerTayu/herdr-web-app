@@ -3,7 +3,7 @@ import type { App, Attempt } from "../app.ts";
 import { type Browsers, signOut } from "../hub.ts";
 import { Reload } from "./Reload.tsx";
 
-/** 1Password の番号で、Register this browser画面。 */
+/** 認証アプリの番号で、Register this browser画面。 */
 export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt }) {
   const field = useRef<HTMLInputElement>(null);
   const sending = attempt.kind === "sending";
@@ -22,7 +22,7 @@ export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt 
       }}
     >
       <h1>Register this browser</h1>
-      <label for="code">Enter the 6-digit code shown in 1Password. Registration expires after 30 days.</label>
+      <label for="code">Enter the 6-digit code shown in your authenticator app. Registration expires after 30 days.</label>
       <input ref={field} id="code" name="otp" type="text" inputMode="numeric" autocomplete="one-time-code" />
       <p class="problem" role="alert">
         {problemOf(attempt)}
@@ -49,11 +49,11 @@ function problemOf(attempt: Attempt): string | null {
     case "notACode":
       return "Enter a 6-digit number.";
     case "wrongCode":
-      return "The code is wrong or already used. Enter the code 1Password shows now.";
+      return "The code is wrong or already used. Enter the code your authenticator app shows now.";
     case "locked":
       return `Registration is locked after repeated mistakes. Try again after ${clockAfter(attempt.until)}.`;
     case "failed":
-      return "No answer from the Hub. Try again with the next code from 1Password.";
+      return "No answer from the Hub. Try again with the next code from your authenticator app.";
   }
 }
 
@@ -68,12 +68,12 @@ export function clockAfter(time: number): string {
 const WORDS: Record<Browsers, { readonly open: string; readonly ask: string; readonly confirm: string }> = {
   this: {
     open: "Remove this browser's registration",
-    ask: "Remove this browser's registration and log out of Access too? To use it again you'll need to log in and enter a 1Password code. Other devices may need to log in again as well.",
+    ask: "Remove this browser's registration and log out of Access too? To use it again you'll need to log in and enter a code from your authenticator app. Other devices may need to log in again as well.",
     confirm: "Remove",
   },
   all: {
     open: "Remove all browsers' registrations",
-    ask: "Remove the registrations of all browsers, including this one, and log out of Access too? Open terminals stop working in every browser within about 15 seconds, but the programs inside keep running. To use it again, each browser needs a login and a new 1Password code.",
+    ask: "Remove the registrations of all browsers, including this one, and log out of Access too? Open terminals stop working in every browser within about 15 seconds, but the programs inside keep running. To use it again, each browser needs a login and a new code from your authenticator app.",
     confirm: "Remove all",
   },
 };

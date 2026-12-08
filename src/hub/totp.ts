@@ -53,7 +53,7 @@ function findStep(code: string, seed: Uint8Array, now: number): number | null {
   return found;
 }
 
-/** RFC 6238 の番号。1Password が作るものと同じ、SHA-1 の 6 桁。 */
+/** RFC 6238 の番号。ふつうの認証アプリが作るものと同じ、SHA-1 の 6 桁。 */
 function codeAt(step: number, seed: Uint8Array): string {
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(step));

@@ -1,4 +1,4 @@
-// Cloudflare Access と 1Password の代わり。鍵と種は、その場で作る。
+// Cloudflare Access と認証アプリの代わり。鍵と種は、その場で作る。
 import { createHmac, generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
 import { SignJWT } from "jose";
 

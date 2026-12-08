@@ -6,7 +6,7 @@ const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1"]);
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1"]);
 
 /**
- * この Mac のブラウザで、この入口から開いたページだけを通す。
+ * 手元のマシンのブラウザで、この入口から開いたページだけを通す。
  *
  * `request.url` と Host だけでは決められない。手元で Worker を動かす miniflare は、頼む側が MF-Original-URL を
  * 付けると、どちらもそのとおりに書き換える。ページを見分けるのは、ページの JavaScript から変えられない

@@ -1,4 +1,4 @@
-// Workers VPC（MESH）の代わりの Worker。頼まれたアドレスに、この Mac から TCP でつなぐ。
+// Workers VPC（MESH）の代わりの Worker。頼まれたアドレスに、手元のマシンから TCP でつなぐ。
 import { connect } from "cloudflare:sockets";
 
 export default {
