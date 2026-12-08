@@ -8,7 +8,7 @@ import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Terminal } from "../../src/protocol/index.ts";
+import { capped, type Terminal } from "../../src/protocol/index.ts";
 import { type Attach, FakeFiles, type FakeExec, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
@@ -42,19 +42,25 @@ const LAYOUT = {
 };
 
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
+/** 出力を上限で切る包み。中の argv を見るときは、これを外す。 */
+const WRAPPER = capped([]);
+const inside = (argv: readonly string[]): readonly string[] =>
+  WRAPPER.every((word, at) => argv[at] === word) ? argv.slice(WRAPPER.length) : argv;
 /** 動かした git の、`-C <フォルダ>` のあとの最初の言葉（log・status など）。 */
 const gitCommands = () => execs.map(({ argv }) => argv[argv.indexOf("-C") + 2] ?? "");
 
 /** 一時のフォルダの中のリポジトリで、git と、大きさを見る決まった形の sh だけを、本物で動かす。 */
 const exec: FakeExec = async (params) => {
   execs.push(params);
-  const [program = "", ...args] = params.argv;
+  const [program = "", ...args] = inside(params.argv);
   // git はフォルダが `-C` の次、sh は `sh -c <文> sh <パス>` の 4 つ目。
   const target = program === "git" ? (args[args.indexOf("-C") + 1] ?? "") : program === "sh" ? (args[3] ?? "") : "";
   if (!(target === DISK || target.startsWith(`${DISK}/`))) {
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
-  const ran = spawnSync(program, args, { env: GIT_ENV, maxBuffer: 16 * 1024 * 1024 });
+  // 包みも本物の sh で動かして、切り方と終了コードの受け渡しごと確かめる。
+  const [outer = "", ...outerArgs] = params.argv;
+  const ran = spawnSync(outer, outerArgs, { env: GIT_ENV, maxBuffer: 16 * 1024 * 1024 });
   const result = { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64"), truncated: false, timed_out: false, ms: 1 };
   return { result };
 };
@@ -169,7 +175,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       expect(rows).toBeLessThan(80);
       expect(await page.$eval(".git-rows", (list) => list.getBoundingClientRect().height)).toBe(400 * 24);
       // 動かしたのは git だけで、決まった前置きと、フォルダの 1 要素。
-      const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
+      const FIXED = [...WRAPPER, "git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
       for (const { argv } of execs) expect(argv.slice(0, FIXED.length + 1)).toEqual([...FIXED, argv[FIXED.length]]);
       expect(gitCommands().slice(0, 5)).toEqual(["rev-parse", "for-each-ref", "rev-parse", "status", "log"]);
       expect(execs[0]?.argv[FIXED.length]).toBe(join(REPO, "src"));

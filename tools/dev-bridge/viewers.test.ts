@@ -8,7 +8,7 @@ import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Terminal } from "../../src/protocol/index.ts";
+import { capped, type Terminal } from "../../src/protocol/index.ts";
 import { type Attach, FakeFiles, type FakeExec, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
@@ -52,10 +52,15 @@ const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 /** かたまりを読んだ exec。 */
 const pieces = () => execs.filter(({ argv }) => argv[2]?.includes("exec dd"));
 
+/** 出力を上限で切る包み。中の argv を見るときは、これを外す。 */
+const WRAPPER = capped([]);
+const inside = (argv: readonly string[]): readonly string[] =>
+  WRAPPER.every((word, at) => argv[at] === word) ? argv.slice(WRAPPER.length) : argv;
+
 /** 一時のフォルダの中のファイルを読む、決まった形のコマンド（sh -c <文> sh <パス> ...）だけを、本物の sh で動かす。 */
 const exec: FakeExec = async (params) => {
   execs.push(params);
-  const [program = "", ...args] = params.argv;
+  const [program = "", ...args] = inside(params.argv);
   const path = args[3] ?? "";
   const isOnDisk = path === DISK || path.startsWith(`${DISK}/`);
   if (program !== "sh" || !isOnDisk) return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
@@ -63,7 +68,9 @@ const exec: FakeExec = async (params) => {
     if (answering === 0) await new Promise<void>((resolve) => heldExecs.push(resolve));
     else answering--;
   }
-  const ran = spawnSync(program, args);
+  // 包みも本物の sh で動かして、切り方と終了コードの受け渡しごと確かめる。
+  const [outer = "", ...outerArgs] = params.argv;
+  const ran = spawnSync(outer, outerArgs);
   const result = { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64"), truncated: false, timed_out: false, ms: 1 };
   return { result };
 };
