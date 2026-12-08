@@ -246,7 +246,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     expect(attach.resumed).toBe(false);
     const [command] = box.exec.calls.filter(isDo).map(({ argv }) => argv);
     expect(command?.slice(0, 3)).toEqual(["herdr-app", "do", "tab.new"]);
-    expect(JSON.parse(command?.[3] ?? "")).toEqual({ space: "spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web", focus: false });
+    expect(JSON.parse(command?.[3] ?? "")).toEqual({ space: "spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web" });
     expect(box.runs.calls).toEqual([]);
     await until(async () => (await tabNames()).join() === "zsh,Claude Code");
     expect(await page.$eval('.tab[aria-current="true"]', (tab) => tab.textContent)).toBe("Claude Code");
@@ -369,7 +369,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await page.locator(".menu ::-p-text(server)").click();
     await attachOf(server, "t4");
     const command = box.exec.calls.find(isDo)?.argv;
-    expect(JSON.parse(command?.[3] ?? "")).toEqual({ machine: "srv", focus: false });
+    expect(JSON.parse(command?.[3] ?? "")).toEqual({ machine: "srv" });
     expect(server.exec.calls.filter(isStatus)).toHaveLength(1);
   });
 

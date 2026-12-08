@@ -49,25 +49,25 @@ describe("どのマシンのアプリに頼むか", () => {
 });
 
 describe("アプリに渡すコマンド", () => {
-  test("エージェントのタブは、名前と argv を渡し、Mac の画面は替えない", () => {
+  test("エージェントのタブは、名前と argv を渡す", () => {
     const wanted: Wanted = { kind: "tab", machine: "server", space: SPACE, folder: "/home/me/web", agent: CLAUDE ?? null };
     expect(appCommand(wanted, { machine: "box", prefix: "srv/" })).toEqual([
       "herdr-app",
       "do",
       "tab.new",
-      JSON.stringify({ space: "srv/spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web", focus: false }),
+      JSON.stringify({ space: "srv/spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web" }),
     ]);
   });
 
   test("シェルのタブは、名前も argv も渡さない。フォルダがわからなければ渡さない", () => {
     const wanted: Wanted = { kind: "tab", machine: "box", space: SPACE, folder: null, agent: null };
-    expect(appCommand(wanted, { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "tab.new", JSON.stringify({ space: "spweb", focus: false })]);
+    expect(appCommand(wanted, { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "tab.new", JSON.stringify({ space: "spweb" })]);
   });
 
   test("New space は、アプリでのマシンの名前を渡す。アプリのマシン自身なら空", () => {
     const wanted: Wanted = { kind: "space", machine: "server", folder: "/home/me" };
-    expect(appCommand(wanted, { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ machine: "srv", folder: "/home/me", focus: false }));
-    expect(appCommand({ ...wanted, machine: "box" }, { machine: "box", prefix: "" })[3]).toBe(JSON.stringify({ machine: "", folder: "/home/me", focus: false }));
+    expect(appCommand(wanted, { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ machine: "srv", folder: "/home/me" }));
+    expect(appCommand({ ...wanted, machine: "box" }, { machine: "box", prefix: "" })[3]).toBe(JSON.stringify({ machine: "", folder: "/home/me" }));
   });
 
   test("タブを閉じるのは、アプリでのタブの呼び名と confirmed", () => {
