@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # npm。1 週に 1 度、1 本の PR にまとめる。
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns:
+          - "*"
+    ignore:
+      # ssh2 は、中の作りに頼っているので 1.16.0 に固定する。
+      # わけは AGENTS.md の「Workers で ssh2 を動かす」。上げるときは手で確かめる。
+      - dependency-name: ssh2
+
+  # GitHub Actions も、1 週に 1 度、1 本の PR にまとめる。
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
