@@ -3,7 +3,6 @@ import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl, readAbso
 import type { ViewerFiles } from "./file-load.ts";
 import {
   classifyImageSrc,
-  disarmInlineEventAttrs,
   extractLang,
   highlightCodeTokens,
   renderMarkdownHtml,
@@ -79,13 +78,6 @@ describe("frontmatter と Markdown の変換", () => {
     expect(html).toContain('<code class="language-mermaid">graph TD\n  A--&gt;B\n</code>');
   });
 
-  test("開始タグの on* 属性だけを DOMParser の前に data-on* に変え、本文やコードやほかの属性値は変えない", () => {
-    const dirty =
-      '<details open ontoggle="bad()"><summary title="onclick=keep" onclick=\'bad2()\'>題</summary>本文の onclick=1 と <code>&lt;p onclick="x"&gt;</code></details><img/src=x onerror=bad3()>';
-    expect(disarmInlineEventAttrs(dirty)).toBe(
-      '<details open data-ontoggle="bad()"><summary title="onclick=keep" data-onclick=\'bad2()\'>題</summary>本文の onclick=1 と <code>&lt;p onclick="x"&gt;</code></details><img/src=x data-onerror=bad3()>',
-    );
-  });
 });
 
 describe("URL・画像・Shiki の色付け", () => {

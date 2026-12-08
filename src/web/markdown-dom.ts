@@ -3,7 +3,6 @@ import type { AbsolutePath, HttpUrl } from "../protocol/index.ts";
 import type { LoadProblem } from "./file-load.ts";
 import {
   classifyImageSrc,
-  disarmInlineEventAttrs,
   extractLang,
   highlightCodeTokens,
   renderMarkdownHtml,
@@ -149,9 +148,11 @@ type RemoteSlot = {
 
 export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestRemoteImage }: MarkdownDomOptions): BuiltMarkdownDom {
   const { frontmatter, body } = splitFrontmatter(source);
-  const rawHtml = disarmInlineEventAttrs(renderMarkdownHtml(body));
+  const rawHtml = renderMarkdownHtml(body);
 
   // DOMPurify は不活性な <template> 文書の中で解析する。活性な文書に移す前に、危ない属性と外の画像の src をすべて外す。
+  // 中の DOMParser は、不活性な文書でも開始タグの on* 属性を見つけると securitypolicyviolation (script-src-attr) を
+  // 出すが、スクリプトは動かず、on* 属性もここで落ちる。
   const fragment =
     DOMPurify.sanitize(rawHtml, {
       ALLOWED_TAGS: [...ALLOWED_TAGS],
