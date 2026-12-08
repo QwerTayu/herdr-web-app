@@ -239,13 +239,41 @@ describe.skipIf(!existsSync(CHROME))("タブの段", { timeout: 30_000 }, () => 
       await shot("ipad-tab-close-confirm");
     });
 
-    test("iPhone の幅では、タブ 1 つの space にタブの段が出ないので、× も確かめも出ない", async () => {
+    test("iPhone の幅でも、タブ 1 つの space にタブの段と × が出て、Cancel では何も送らず、Close で届く", async () => {
+      appCloses();
       onlyTab();
       await openWeb(DEVICES.iphone);
-      // 狭い画面は、選ぶものが 1 つだけならタブの段を出さない（前からの決まり）。
-      expect(await page.$('nav.tabs[aria-label="Tabs"]')).toBeNull();
-      expect(await closers()).toEqual([]);
+      // タブが 1 つでも段を出す。出さないと、space の最後のタブを閉じる道がない。
+      expect(await tabNames()).toEqual(["dev"]);
+      expect(await closers()).toEqual(["Close dev"]);
+      // 帯が動いている途中を撮らないように、動きが終わるまで待つ。
+      await page.waitForFunction("document.getAnimations().length === 0");
       await shot("iphone-one-tab");
+
+      await page.locator(".tabs .close").click();
+      await until(async () => (await asking()) !== null);
+      expect(await asking()).toEqual(["Close the space?", "This closes web and its terminals."]);
+      // 狭い画面では、下から出るシートで確かめる。下の辺が、見えている範囲の下端に合う。
+      const sheet = await page.$eval('.dialog[data-action="confirm"]', (box) => ({
+        sheet: box.classList.contains("sheet"),
+        bottom: box.getBoundingClientRect().bottom,
+        height: innerHeight,
+      }));
+      expect(sheet.sheet).toBe(true);
+      expect(Math.round(sheet.bottom)).toBe(sheet.height);
+      await shot("iphone-tab-close-confirm");
+
+      await press("Cancel");
+      await until(async () => (await asking()) === null);
+      expect(box.exec.calls.filter(isDo)).toEqual([]);
+
+      await page.locator(".tabs .close").click();
+      await until(async () => (await asking()) !== null);
+      await press("Close");
+      await until(() => box.exec.calls.filter(isDo).at(0));
+      const [command] = box.exec.calls.filter(isDo).map(({ argv }) => argv);
+      expect(command?.slice(0, 3)).toEqual(["herdr-app", "do", "tab.close"]);
+      expect(JSON.parse(command?.[3] ?? "")).toEqual({ id: "tbdev", confirmed: true });
     });
 
     test("指で使う画面でも、タブの段の同じところに出る", async () => {

@@ -72,13 +72,13 @@ type TabRowProps = {
 };
 
 /**
- * 開いている space のタブ。「+」を置く広い画面では、1 つでも出す。狭い画面では、1 つだけなら出さない。
+ * 開いている space のタブ。どの画面でも、タブが 1 つでも出す。狭い画面で隠していたころは、space の最後のタブに
+ * × が出ず、閉じる道がなかった。
  *
  * × は、アプリと同じに、見ているタブにだけ出す（アプリの `defaults/mods/tabs/main.js`）。アプリがまだ拾って
  * いない仮のタブには出さない。アプリに閉じてもらう道しかなく、アプリはそのタブをまだ知らないため。
  */
 export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go, plus, closing }: TabRowProps) {
-  if (!plus && space.tabs.length < 2) return null;
   return (
     <nav class="tabs" aria-label="Tabs">
       {space.tabs.map((tab) => {
