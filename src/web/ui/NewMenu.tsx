@@ -36,14 +36,14 @@ type Overlay =
   | { readonly kind: "worktree"; readonly action: "new" | "open"; readonly target: Target };
 
 export type NewMenuControl = {
-  /** 「+」を押した。もう開いていれば閉じる。 */
+  /** 「+」を押した。もう開いていればClose。 */
   readonly toggle: (target: Target | null, button: Element) => void;
   readonly isOpen: boolean;
   /** 画面の終わりに置く。 */
   readonly overlay: ComponentChildren;
 };
 
-/** 指で押す画面（iPhone・iPad）。ソフトキーボードに Esc がないので、押して閉じる・作るボタンを出す。 */
+/** 指で押す画面（iPhone・iPad）。ソフトキーボードに Esc がないので、押してClose・作るボタンを出す。 */
 const touch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
 
 /** Cmd+T と Cmd+N を受ける窓か。開いている間は変わらないので、初めに 1 度だけ調べる。 */
@@ -170,7 +170,7 @@ export function NewButton({ control, target }: { control: NewMenuControl; target
     <button
       type="button"
       class="new"
-      aria-label="新しく作る"
+      aria-label="New"
       aria-haspopup="menu"
       aria-expanded={control.isOpen}
       onMouseDown={keepFocus}
@@ -226,7 +226,7 @@ function Menu({ workspace, target, anchor, sheet, close, actions }: MenuProps) {
   };
 
   const terminals = sources.find(({ name }) => name === target?.machine)?.terminals ?? [];
-  const title = target ? `${spaceName(target.space, terminals)} に足す` : "space を開くと、そこに足せます";
+  const title = target ? `Add to ${spaceName(target.space, terminals)}` : "Open a space to add things to it";
   const left = Math.max(8, Math.min(anchor.left, innerWidth - 250 - 8));
   const top = anchor.bottom + 4;
   return (
@@ -236,7 +236,7 @@ function Menu({ workspace, target, anchor, sheet, close, actions }: MenuProps) {
         ref={root}
         class={sheet ? "menu sheet" : "menu"}
         role="menu"
-        aria-label="新しく作る"
+        aria-label="New"
         tabIndex={-1}
         style={sheet ? undefined : { left: `${left}px`, top: `${top}px`, maxHeight: `${innerHeight - top - 8}px` }}
         onKeyDown={keyDown}
@@ -247,7 +247,7 @@ function Menu({ workspace, target, anchor, sheet, close, actions }: MenuProps) {
         ))}
         {sheet && (
           <button type="button" class="close" onClick={close}>
-            閉じる
+            Close
           </button>
         )}
       </div>
@@ -354,7 +354,7 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
 
   const create = async () => {
     if (busy || !repo) return;
-    if (!home) return setError("このマシンのホームのフォルダがわからないので、作る場所が決まりません。");
+    if (!home) return setError("Can't decide where to create it: this machine's home folder is unknown.");
     setBusy(true);
     setError("");
     try {
@@ -391,7 +391,7 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
     }
   };
 
-  const where = folder ? tilde(folder, home) : "このフォルダ";
+  const where = folder ? tilde(folder, home) : "This folder";
   const title = `${action === "new" ? "New" : "Open"} worktree${repo ? ` of ${repo.name}` : ""}`;
   const field = (placeholder: string) => (
     <input
@@ -429,11 +429,11 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
           {action === "open" && checkouts && <small>{shown.length === checkouts.length ? `${checkouts.length} checkouts` : `${shown.length}/${checkouts.length} checkouts`}</small>}
         </header>
         {repo === undefined && !error && <p class="muted">…</p>}
-        {repo === null && !error && <p class="muted">{where} は、git のリポジトリの中ではありません。</p>}
+        {repo === null && !error && <p class="muted">{where} isn't inside a git repository.</p>}
         {repo && action === "new" && (
           <>
             <p class="muted">
-              {tilde(`${home}/.herdr/worktrees/${repo.name}/`, home)} に作り、新しい space で開きます。あるブランチなら、それを出します。ないブランチは、今いるところから分けます。
+              Creates the worktree in {tilde(`${home}/.herdr/worktrees/${repo.name}/`, home)} and opens it in a new space. An existing branch is checked out; a new branch is split from where you are now.
             </p>
             {field("branch name")}
           </>
@@ -475,17 +475,17 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
         {sheet || touch() ? (
           <div class="actions">
             <button type="button" onClick={close}>
-              やめる
+              Cancel
             </button>
             {action === "new" && (
               <button type="button" class="go" disabled={!repo || busy} onClick={() => void create()}>
-                {busy ? "作っています…" : "作る"}
+                {busy ? "Creating…" : "Create"}
               </button>
             )}
           </div>
         ) : (
           <p class="shortcuts">
-            {busy ? "作っています…" : action === "new" ? (repo ? "↵ 作る · esc やめる" : "esc 閉じる") : "↑↓ 選ぶ · ↵ 開く · esc 閉じる"}
+            {busy ? "Creating…" : action === "new" ? (repo ? "↵ create · esc cancel" : "esc close") : "↑↓ choose · ↵ open · esc close"}
           </p>
         )}
       </div>
@@ -500,12 +500,12 @@ export function MakerNotice({ workspace }: { workspace: Workspace }) {
   return (
     <div class="made" role="status">
       {state.kind === "working" ? (
-        <p class="notice">足しています。</p>
+        <p class="notice">Adding…</p>
       ) : (
         <p class="notice problem">
           <span>{state.message}</span>
           <button type="button" onClick={() => workspace.maker.dismiss()}>
-            閉じる
+            Close
           </button>
         </p>
       )}
@@ -515,7 +515,7 @@ export function MakerNotice({ workspace }: { workspace: Workspace }) {
 
 function machineOf(workspace: Workspace, name: string) {
   const machine = workspace.machines.find((each) => each.name === name);
-  if (!machine) throw new Error(`${name} は設定にないマシン`);
+  if (!machine) throw new Error(`${name} isn't a configured machine`);
   return machine;
 }
 

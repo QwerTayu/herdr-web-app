@@ -43,8 +43,8 @@ describe("リポジトリ", () => {
 
 describe("ブランチの名前", () => {
   test("空と、- で始まる名前は、git に渡す前に断る", () => {
-    expect(branchProblem("")).toBe("ブランチの名前を入れてください。");
-    expect(branchProblem("-b")).toContain("「-」で始めないでください");
+    expect(branchProblem("")).toBe("Enter a branch name.");
+    expect(branchProblem("-b")).toContain("Don't start it with");
     expect(branchProblem("--upload-pack=x")).not.toBeNull();
     expect(branchProblem("feat/x")).toBeNull();
   });
@@ -172,7 +172,7 @@ describe("worktree を作る", () => {
 
   test("git が名前を断ったら、作らずにわけを出す。空白には直し方を添える", async () => {
     const { exec, calls } = fakeExec({ "check-ref-format": { code: 1 } });
-    expect(await createWorktree(exec, REPO, "/home/me", "new menu")).toEqual({ problem: "「new menu」はブランチの名前に使えません。空白を「-」にしてください。" });
+    expect(await createWorktree(exec, REPO, "/home/me", "new menu")).toEqual({ problem: "\"new menu\" can't be used as a branch name. Replace spaces with hyphens." });
     expect(calls).toHaveLength(1);
   });
 
@@ -191,6 +191,6 @@ describe("worktree を作る", () => {
     const failing = fakeExec({ "show-ref": { code: 1 }, worktree: { code: 128, stderr: "fatal: '/x' already exists\n" } });
     expect(await createWorktree(failing.exec, REPO, "/home/me", "feat/x")).toEqual({ problem: "fatal: '/x' already exists" });
     const slow = fakeExec({ "show-ref": { code: 1 }, worktree: { code: null, timedOut: true } });
-    expect(await createWorktree(slow.exec, REPO, "/home/me", "feat/x")).toEqual({ problem: "git worktree add が 10 分で終わりませんでした。" });
+    expect(await createWorktree(slow.exec, REPO, "/home/me", "feat/x")).toEqual({ problem: "git worktree add didn't finish in 10 minutes." });
   });
 });

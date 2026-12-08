@@ -88,36 +88,36 @@ describe("アプリの答えの読み方", () => {
 
   test("アプリの断りは、そのわけを出す", () => {
     expect(() => readAppAnswer(result(1, JSON.stringify({ error: 'no space "srv/spweb"' })), route, "server")).toThrow(
-      'アプリに断られました: no space "srv/spweb"',
+      'The app refused: no space "srv/spweb"',
     );
   });
 
   test("時間切れは、作られたかどうかわからないと出す", () => {
-    expect(() => readAppAnswer(result(null, "", { timedOut: true }), route, "server")).toThrow("足せたかどうかはわかりません");
+    expect(() => readAppAnswer(result(null, "", { timedOut: true }), route, "server")).toThrow("unclear whether it was added");
   });
 
   test("ほかのマシンの id が返ってきたら、読めないとする", () => {
     const answer = JSON.stringify({ space: "x/spweb", tab: "x/tbnew", terminal: "x/t9" });
-    expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("読めませんでした");
+    expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("Couldn't read the app's answer");
   });
 
   test("頭の呼び名を外すと空になる id は、読めないとする", () => {
     const answer = JSON.stringify({ space: "srv/spweb", tab: "srv/", terminal: "srv/" });
-    expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("読めませんでした");
+    expect(() => readAppAnswer(result(0, answer), route, "server")).toThrow("Couldn't read the app's answer");
   });
 
   test("アプリ自身のマシンに頼んだのに、ほかのマシンの id が返ってきたら、読めないとする", () => {
     const here = { machine: "box", prefix: "" };
-    expect(() => readAppAnswer(result(0, JSON.stringify({ tab: "", terminal: "" })), here, "box")).toThrow("読めませんでした");
-    expect(() => readAppAnswer(result(0, JSON.stringify({ tab: "other/tb1", terminal: "other/t9" })), here, "box")).toThrow("読めませんでした");
+    expect(() => readAppAnswer(result(0, JSON.stringify({ tab: "", terminal: "" })), here, "box")).toThrow("Couldn't read the app's answer");
+    expect(() => readAppAnswer(result(0, JSON.stringify({ tab: "other/tb1", terminal: "other/t9" })), here, "box")).toThrow("Couldn't read the app's answer");
   });
 
   test("配列の答えは、読めないとする", () => {
-    expect(() => readAppAnswer(result(0, "[]"), route, "server")).toThrow("読めませんでした");
+    expect(() => readAppAnswer(result(0, "[]"), route, "server")).toThrow("Couldn't read the app's answer");
   });
 
   test("シグナルで終わったときは、終了コードを出さずに、わからないと伝える", () => {
-    expect(() => readAppAnswer(result(null, ""), route, "server")).toThrow("アプリが途中で終わりました。足せたかどうかはわかりません。");
+    expect(() => readAppAnswer(result(null, ""), route, "server")).toThrow("The app quit midway. It's unclear whether it was added.");
   });
 });
 
@@ -215,7 +215,7 @@ describe("足して開く", () => {
     expect(await maker.make(claudeTab("box"))).toBe(false);
     expect(hub.runs.calls).toEqual([]);
     expect(opened).toEqual([]);
-    expect(maker.state.get()).toEqual({ kind: "failed", message: `アプリが ${DO_SECONDS} 秒たっても答えませんでした。足せたかどうかはわかりません。` });
+    expect(maker.state.get()).toEqual({ kind: "failed", message: `The app didn't answer within ${DO_SECONDS}s. It's unclear whether it was added.` });
     maker.dismiss();
     expect(maker.state.get()).toEqual({ kind: "idle" });
   });
@@ -228,7 +228,7 @@ describe("足して開く", () => {
     expect(await making).toBe(false);
     expect(hub.runs.calls).toEqual([]);
     expect(opened).toEqual([]);
-    expect(maker.state.get()).toEqual({ kind: "failed", message: "接続が切れました。足せたかどうかはわかりません。" });
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "The connection dropped. It's unclear whether it was added." });
   });
 
   test("端末を始める頼みのあとで接続が切れたら、足せたかわからないと伝える", async () => {
@@ -244,14 +244,14 @@ describe("足して開く", () => {
     socketOf("box").drop();
     expect(await making).toBe(false);
     expect(opened).toEqual([]);
-    expect(maker.state.get()).toEqual({ kind: "failed", message: "接続が切れました。足せたかどうかはわかりません。" });
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "The connection dropped. It's unclear whether it was added." });
   });
 
   test("アプリが断ったら、ラベルの道に替えずに、そのわけを出す", async () => {
     answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 1, stdout: JSON.stringify({ error: 'no space "spweb"' }) } };
     expect(await maker.make(claudeTab("box"))).toBe(false);
     expect(hub.runs.calls).toEqual([]);
-    expect(maker.state.get()).toEqual({ kind: "failed", message: 'アプリに断られました: no space "spweb"' });
+    expect(maker.state.get()).toEqual({ kind: "failed", message: 'The app refused: no space "spweb"' });
   });
 
   test("New space をラベルで作るとき、フォルダがわからなければ、そのマシンのホームで始める。space の id も作る", async () => {
@@ -281,7 +281,7 @@ describe("足して開く", () => {
     machines[1]?.pause();
     expect(await maker.make(claudeTab("server"))).toBe(false);
     expect(hub.exec.calls).toEqual([]);
-    expect(maker.state.get()).toEqual({ kind: "failed", message: "server とつながっていないので、足せません。" });
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "Can't add: not connected to server." });
   });
 
   test("足している間に、もう 1 つ頼まれても、重ねて足さない", async () => {
@@ -297,6 +297,6 @@ describe("足して開く", () => {
   test("core が端末を始められなければ、そのわけを出す", async () => {
     hub.runs.refuse = "spawn_failed";
     expect(await maker.make(claudeTab("box"))).toBe(false);
-    expect(maker.state.get()).toEqual({ kind: "failed", message: "マシンに断られました: spawn_failed" });
+    expect(maker.state.get()).toEqual({ kind: "failed", message: "The machine refused: spawn_failed" });
   });
 });

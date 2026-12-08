@@ -254,7 +254,7 @@ export class OfflineError extends Error {
   override readonly name = "OfflineError";
 
   constructor(machine: string) {
-    super(`${machine} とつながっていません。`);
+    super(`Not connected to ${machine}.`);
   }
 }
 

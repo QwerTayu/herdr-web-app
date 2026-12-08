@@ -32,9 +32,9 @@ export function readRepo(top: ExecResult, common: ExecResult): Repo | null {
 
 /** 作る前に、ブラウザで断るもの。ほかは、マシンの `git check-ref-format --branch` に任せる。 */
 export function branchProblem(branch: string): string | null {
-  if (branch === "") return "ブランチの名前を入れてください。";
+  if (branch === "") return "Enter a branch name.";
   // git に渡すとき、オプションと取り違えられないように。git もこの名前を断る。
-  if (branch.startsWith("-")) return `「${branch}」はブランチの名前に使えません。「-」で始めないでください。`;
+  if (branch.startsWith("-")) return `"${branch}" can't be used as a branch name. Don't start it with "-".`;
   return null;
 }
 
@@ -165,14 +165,14 @@ export async function createWorktree(exec: Exec, repo: Repo, home: string, branc
   if (problem) return { problem };
   const valid = await exec(checkRefArgv(branch), { cwd: repo.top });
   if (valid.code !== 0) {
-    const hint = /\s/.test(branch) ? "空白を「-」にしてください。" : "";
-    return { problem: `「${branch}」はブランチの名前に使えません。${hint}` };
+    const hint = /\s/.test(branch) ? "Replace spaces with hyphens." : "";
+    return { problem: `"${branch}" can't be used as a branch name. ${hint}` };
   }
   const exists = (await exec(branchExistsArgv(branch), { cwd: repo.main })).code === 0;
   const path = worktreePath(home, repo, branch);
   const added = await exec(addArgv(branch, path, exists), { cwd: repo.top, timeout: ADD_SECONDS });
-  if (added.timedOut) return { problem: "git worktree add が 10 分で終わりませんでした。" };
-  if (added.code !== 0) return { problem: added.stderr.trim() || added.stdout.trim() || "git worktree add に失敗しました。" };
+  if (added.timedOut) return { problem: "git worktree add didn't finish in 10 minutes." };
+  if (added.code !== 0) return { problem: added.stderr.trim() || added.stdout.trim() || "git worktree add failed." };
   return { path };
 }
 

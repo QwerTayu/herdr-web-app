@@ -202,7 +202,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
   test("PC: タブが 1 つでもタブの段を出し、右端の「+」でアプリと同じ中身のメニューを出す", async () => {
     await openWeb(DEVICES.desktop);
     expect(await tabNames()).toEqual(["zsh"]);
-    expect(await page.$eval(".tabs", (row) => row.lastElementChild?.getAttribute("aria-label"))).toBe("新しく作る");
+    expect(await page.$eval(".tabs", (row) => row.lastElementChild?.getAttribute("aria-label"))).toBe("New");
     await page.locator(".tabs .new").click();
     await page.waitForSelector(".menu");
     await until(async () => (await items()).includes("Claude Code 1"));
@@ -313,7 +313,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await openWeb(DEVICES.desktop);
     await openMenu(".tabs .new");
     await press("Terminal");
-    await page.waitForSelector('.made ::-p-text(アプリに断られました: no space "spweb")');
+    await page.waitForSelector('.made ::-p-text(The app refused: no space "spweb")');
     expect(box.runs.calls).toEqual([]);
     await shot("pc-refused");
     await page.locator(".made button").click();
@@ -336,7 +336,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await openWeb(DEVICES.desktop);
     await openMenu(".tabs .new");
     await press("Terminal");
-    await page.waitForSelector(".made ::-p-text(足せたかどうかはわかりません)");
+    await page.waitForSelector(".made ::-p-text(unclear whether it was added)");
     expect(box.exec.calls.find(isDo)?.timeout).toBe(15);
     expect(box.runs.calls).toEqual([]);
   });
@@ -387,7 +387,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await page.locator(".main .bar .new").click();
     await page.waitForSelector(".menu.sheet");
     await until(async () => (await items()).includes("Claude Code"));
-    expect(await page.$eval(".sheet-title", (title) => title.textContent)).toBe("web に足す");
+    expect(await page.$eval(".sheet-title", (title) => title.textContent)).toBe("Add to web");
     const { height } = await page.$eval(".menu.sheet .item", (item) => item.getBoundingClientRect().toJSON());
     expect(height).toBe(44);
     await shot("iphone-menu");
@@ -404,14 +404,14 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await until(async () => (await items()).includes("box"));
     await press("box");
     // 足している間の知らせ。一覧の画面でも見えていること。
-    await page.waitForSelector(".made ::-p-text(足しています)");
-    expect(await drawnInside(".list > .made .notice", ".workspace")).toEqual(["足しています。: 見える"]);
+    await page.waitForSelector(".made ::-p-text(Adding)");
+    expect(await drawnInside(".list > .made .notice", ".workspace")).toEqual(["Adding…: 見える"]);
     await shot("iphone-list-making");
 
     box.exec.answer = (call) => (isStatus(call) ? { code: 0, stdout: "{}" } : isDo(call) ? { code: 1, stdout: JSON.stringify({ error: "no" }) } : { refuse: "spawn_failed" });
     box.exec.release();
-    await page.waitForSelector(".made ::-p-text(アプリに断られました: no)");
-    expect(await drawnInside(".list > .made .notice span", ".workspace")).toEqual(["アプリに断られました: no: 見える"]);
+    await page.waitForSelector(".made ::-p-text(The app refused: no)");
+    expect(await drawnInside(".list > .made .notice span", ".workspace")).toEqual(["The app refused: no: 見える"]);
     await shot("iphone-list-failed");
 
     // 別の画面に移ったら、その知らせは残らない。
@@ -425,7 +425,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await page.waitForSelector('[data-space="spweb"]');
     await page.locator(".list .bar .new").click();
     await page.waitForSelector(".menu.sheet");
-    expect(await page.$eval(".sheet-title", (title) => title.textContent)).toBe("space を開くと、そこに足せます");
+    expect(await page.$eval(".sheet-title", (title) => title.textContent)).toBe("Open a space to add things to it");
     await shot("iphone-list-menu");
   });
 
@@ -457,8 +457,8 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await page.waitForSelector(".dialog .field");
       await page.keyboard.type("new menu");
       await page.keyboard.press("Enter");
-      await page.waitForSelector(".dialog .error ::-p-text(空白を「-」にしてください)");
-      expect(await drawnInside(".dialog :is(h2, .shortcuts)", ".dialog")).toEqual(["New worktree of web: 見える", "↵ 作る · esc やめる: 見える"]);
+      await page.waitForSelector(".dialog .error ::-p-text(Replace spaces with)");
+      expect(await drawnInside(".dialog :is(h2, .shortcuts)", ".dialog")).toEqual(["New worktree of web: 見える", "↵ create · esc cancel: 見える"]);
       const [field, dialog] = await Promise.all([".dialog .field", ".dialog"].map((selector) => page.$eval(selector, (node) => node.getBoundingClientRect().width)));
       expect(field).toBeGreaterThan((dialog ?? 0) * 0.8);
       await shot("pc-new-worktree-refused");
@@ -484,7 +484,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       expect(await page.$eval(".dialog .field", (field) => getComputedStyle(field).fontSize)).toBe("16px");
       await page.locator(".dialog .field").fill("new-menu");
       await shot("iphone-new-worktree");
-      await page.locator(".dialog ::-p-text(やめる)").click();
+      await page.locator(".dialog ::-p-text(Cancel)").click();
       await until(async () => (await page.$(".dialog")) === null);
       expect(box.exec.calls.some(({ argv }) => argv[1] === "worktree")).toBe(false);
     });
@@ -504,7 +504,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await openWeb(DEVICES.desktop);
       await openMenu(".tabs .new");
       await press("New worktree…");
-      await page.waitForSelector(".dialog ::-p-text(git のリポジトリの中ではありません)");
+      await page.waitForSelector(".dialog ::-p-text(isn't inside a git repository)");
       await shot("pc-not-git");
       for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
       expect(await focusedIn(".dialog")).toBe(true);
@@ -557,7 +557,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       // 横向きの iPhone の Safari でソフトキーボードを出すと、114 ピクセルしか残らない。
       await page.evaluate("showKeyboard(114, 0)");
       await page.locator(".dialog .field").fill("x");
-      await page.locator(".dialog ::-p-text(作る)").click();
+      await page.locator(".dialog .actions ::-p-text(Create)").click();
       await page.waitForSelector(".dialog .error");
       await shot("iphone-landscape-keyboard-error");
 
@@ -619,7 +619,7 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       await press("New worktree…");
       await page.waitForSelector(".dialog .field");
       // ソフトキーボードに Esc がないので、押して閉じる・作るができること。13px だと Safari が拡大する。
-      expect(await drawnInside(".dialog .actions button", ".dialog")).toEqual(["やめる: 見える", "作る: 見える"]);
+      expect(await drawnInside(".dialog .actions button", ".dialog")).toEqual(["Cancel: 見える", "Create: 見える"]);
       expect(await page.$eval(".dialog .field", (field) => getComputedStyle(field).fontSize)).toBe("16px");
       await shot("ipad-new-worktree");
     });

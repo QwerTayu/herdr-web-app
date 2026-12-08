@@ -78,13 +78,13 @@ export function appCommand(wanted: Wanted, { prefix }: AppRoute): readonly strin
 
 /** アプリの答え（`{ space, tab, terminal }`）から、`machine` での id を取り出す。 */
 export function readAppAnswer(result: ExecResult, { prefix }: AppRoute, machine: string): Made {
-  if (result.timedOut) throw new MakeError(`アプリが ${DO_SECONDS} 秒たっても答えませんでした。足せたかどうかはわかりません。`);
+  if (result.timedOut) throw new MakeError(`The app didn't answer within ${DO_SECONDS}s. It's unclear whether it was added.`);
   const answer = parseObject(result.stdout);
   // シグナルで終わったときは、終了コードがない。アプリが頼みを受けたあとで終わったかもしれない。
-  if (result.code === null) throw new MakeError("アプリが途中で終わりました。足せたかどうかはわかりません。");
+  if (result.code === null) throw new MakeError("The app quit midway. It's unclear whether it was added.");
   if (result.code !== 0) {
-    const why = typeof answer?.error === "string" ? answer.error : result.stderr.trim() || `終了コード ${result.code}`;
-    throw new MakeError(`アプリに断られました: ${why}`);
+    const why = typeof answer?.error === "string" ? answer.error : result.stderr.trim() || `exit code ${result.code}`;
+    throw new MakeError(`The app refused: ${why}`);
   }
   // 頭の呼び名を外した残りが、そのマシンの中の id であること。空でも、ほかのマシンの `name/id` でもない。
   const local = (value: unknown) => {
@@ -94,7 +94,7 @@ export function readAppAnswer(result: ExecResult, { prefix }: AppRoute, machine:
   };
   const tab = local(answer?.tab);
   const address = local(answer?.terminal);
-  if (tab === null || address === null) throw new MakeError("アプリの答えが読めませんでした。");
+  if (tab === null || address === null) throw new MakeError("Couldn't read the app's answer.");
   return { machine, tab, address, route: "app" };
 }
 
@@ -180,7 +180,7 @@ export class Maker {
 
   async #make(wanted: Wanted, size: Size | undefined): Promise<Made> {
     const target = this.#machine(wanted.machine);
-    if (target.state.get().kind !== "online") throw new MakeError(`${target.name} とつながっていないので、足せません。`);
+    if (target.state.get().kind !== "online") throw new MakeError(`Can't add: not connected to ${target.name}.`);
     // 仮の space は、まだアプリの文書にないので、アプリに頼めない。ラベルで足せば、アプリは同じ space に拾う。
     const isProvisional = wanted.kind === "tab" && wanted.space.provisional === true;
     const route = isProvisional ? null : await this.#answeringApp(wanted.machine);
@@ -218,7 +218,7 @@ export class Maker {
 
   #machine(name: string): Machine {
     const machine = this.#options.machines.find((each) => each.name === name);
-    if (!machine) throw new MakeError(`${name} は設定にないマシンです。`);
+    if (!machine) throw new MakeError(`${name} isn't a configured machine.`);
     return machine;
   }
 }
@@ -231,7 +231,7 @@ async function afterSending<T>(sent: Promise<T>): Promise<T> {
   try {
     return await sent;
   } catch (error) {
-    if (error instanceof DisconnectedError) throw new MakeError("接続が切れました。足せたかどうかはわかりません。");
+    if (error instanceof DisconnectedError) throw new MakeError("The connection dropped. It's unclear whether it was added.");
     throw error;
   }
 }
@@ -256,6 +256,6 @@ export async function homeOf(machine: Machine): Promise<string | null> {
 function messageOf(error: unknown): string {
   if (error instanceof MakeError) return error.message;
   if (error instanceof OfflineError) return error.message;
-  if (error instanceof HcError) return `マシンに断られました: ${error.message}`;
-  return "足せませんでした。接続が切れたかもしれません。";
+  if (error instanceof HcError) return `The machine refused: ${error.message}`;
+  return "Couldn't add it. The connection may have dropped.";
 }
