@@ -120,11 +120,18 @@ export class FakeFiles {
 
 type Reply = (body: object) => void;
 
-/** `key=value` のオブジェクト。配列も、文字列でない中身も、本物の core は断る。 */
+/** `key=value` のオブジェクト。配列も、文字列でない中身も、本物の core は断る。渡さなくてもよい。 */
 function isLabels(value: unknown): value is Readonly<Record<string, string>> {
+  if (value === undefined) return true;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   return Object.values(value).every((each) => typeof each === "string");
 }
+
+/** 文字列の配列。`argv` は、文のまま渡すと本物の core が断る。渡さなくてもよい。 */
+const isWords = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every((each) => typeof each === "string"));
+
+/** `cols`・`rows` の uint16。 */
+const isCells = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 65535;
 
 /** 本物の core が、形の合わない params を断るときの返事。 */
 const invalidParams = (hint: string) => ({ error: { code: -32602, message: "Invalid params", data: { kind: "invalid_params", hint } } });
@@ -345,10 +352,14 @@ export class FakeSocket extends EventTarget {
     const reply = (body: object) =>
       this.#frame({ channel: 0, kind: "data", data: encode(JSON.stringify({ jsonrpc: "2.0", id: request.id, ...body })) });
     if (request.method === "server.status") reply({ result: {} });
-    if (request.method === "doc.get") this.#layout.receive(request.params.name, reply);
+    if (request.method === "doc.get") {
+      if (typeof request.params.name !== "string") return reply(invalidParams("doc.get needs name"));
+      this.#layout.receive(request.params.name, reply);
+    }
     if (request.method === "machine.list") reply({ result: { machines: this.#layout.machines } });
     if (request.method.startsWith("terminal.put")) this.#hub.files.receive(request.method, request.params, reply);
     if (request.method === "machine.exec") {
+      if (!isWords(request.params.argv)) return reply(invalidParams("machine.exec takes argv, an array of strings"));
       const exec = this.#hub.exec;
       // ビューアーのテストは答えを組み立てる関数、「+」のテストは答え方を決める FakeExecs を渡す。
       if (typeof exec === "function") void exec(request.params as Parameters<FakeExec>[0]).then(reply);
@@ -356,6 +367,8 @@ export class FakeSocket extends EventTarget {
       else reply({ error: { code: -32601, message: "method not found", data: { kind: "invalid_params", hint: "" } } });
     }
     if (request.method === "terminal.run") {
+      const { argv, labels } = request.params;
+      if (!isWords(argv) || !isLabels(labels)) return reply(invalidParams("terminal.run takes argv, an array of strings, and labels, an object of strings"));
       const runs = this.#hub.runs ?? new FakeRuns();
       const started = runs.start({ ...(request.params as Omit<RunCall, "machine">), machine: this.machine });
       if (!started) return reply({ error: { code: -32000, message: runs.refuse, data: { kind: runs.refuse, hint: "" } } });
@@ -367,7 +380,9 @@ export class FakeSocket extends EventTarget {
     // `hc schema` の terminal.label のとおり、`labels` は名前と中身のオブジェクトで、中身が空のものは消す。
     if (request.method === "terminal.label") {
       const { terminal: address, labels } = request.params as { terminal: unknown; labels: unknown };
-      if (typeof address !== "string" || !isLabels(labels)) return reply(invalidParams("terminal.label takes terminal and labels, an object of strings"));
+      if (typeof address !== "string" || labels === undefined || !isLabels(labels)) {
+        return reply(invalidParams("terminal.label takes terminal and labels, an object of strings"));
+      }
       this.labelled.push({ terminal: address, labels: { ...labels } });
       const found = this.#hub.terminals.find((each) => each.address === address);
       if (!found) return reply({ error: { code: -32000, message: "terminal_unknown", data: { kind: "terminal_unknown", hint: "" } } });
@@ -385,6 +400,9 @@ export class FakeSocket extends EventTarget {
     }
     if (request.method === "terminal.attach") {
       const { terminal: address, cols, rows, resumed } = request.params as Attach;
+      if (typeof address !== "string" || !isCells(cols) || !isCells(rows)) {
+        return reply(invalidParams("terminal.attach takes terminal, and cols and rows in 0…65535"));
+      }
       const channel = this.#nextChannel++;
       this.attaches.push({
         terminal: address,
