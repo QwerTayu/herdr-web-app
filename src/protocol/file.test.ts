@@ -119,6 +119,16 @@ describe("ファイルを読む", () => {
     expect(offset).toBeGreaterThanOrEqual(length);
   });
 
+  test("上限を渡すと、それより大きいファイルは中身を 1 バイトも読まずに断る", async () => {
+    writeFileSync(join(root, "mid.bin"), pattern(5000));
+    const core = coreWith();
+    const { file, signal, onProgress } = options("mid.bin");
+    expect(await readFile(core.call, { file, signal, onProgress, maxBytes: 4096 }).catch(problemOf)).toBe("tooBig");
+    // 大きさを見ただけで、かたまりは読んでいない。
+    expect(core.calls.length).toBe(1);
+    expect(await readFile(core.call, { file, signal, onProgress, maxBytes: 5000 })).toEqual(pattern(5000));
+  });
+
   test("64 MB を超えるファイルは、中身を 1 バイトも読まずに断る", async () => {
     writeFileSync(join(root, "big.bin"), "");
     truncateSync(join(root, "big.bin"), 64 * 1024 * 1024 + 1);

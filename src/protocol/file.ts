@@ -122,14 +122,16 @@ export type ReadOptions = {
   readonly signal: { readonly aborted: boolean };
   /** 読み終えたバイト数と、ファイルの大きさ。大きさがわかったときと、かたまりが届くたびに呼ぶ。 */
   readonly onProgress: (received: number, total: number) => void;
+  /** これより大きければ、中身を 1 バイトも読まずに tooBig。既定は MAX_READ_BYTES で、それより大きくはできない。 */
+  readonly maxBytes?: number | undefined;
 };
 
 /** やめたら null。読めなければ FileError。 */
-export async function readFile(call: Call, { file, signal, onProgress }: ReadOptions): Promise<Uint8Array<ArrayBuffer> | null> {
+export async function readFile(call: Call, { file, signal, onProgress, maxBytes = MAX_READ_BYTES }: ReadOptions): Promise<Uint8Array<ArrayBuffer> | null> {
   if (signal.aborted) return null;
   const before = await statOf(call, file);
   const total = before.bytes;
-  if (total > MAX_READ_BYTES) throw new FileError("tooBig", `${total} バイト`);
+  if (total > Math.min(maxBytes, MAX_READ_BYTES)) throw new FileError("tooBig", `${total} バイト`);
   if (signal.aborted) return null;
   onProgress(0, total);
   const bytes = new Uint8Array(total);

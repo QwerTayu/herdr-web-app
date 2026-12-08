@@ -7,6 +7,7 @@ import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport 
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Terminal } from "../../src/protocol/index.ts";
+import { MAX_HIGHLIGHTS } from "../../src/web/markdown-dom.ts";
 import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
@@ -485,6 +486,24 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(
       await page.evaluate('document.querySelector(".markdown-host").shadowRoot.querySelector("article.md").textContent.includes("画像を読んでいます")'),
     ).toBe(false);
+  });
+
+  test("コードの塊が多すぎるときは、決めた数までで色付けをやめ、残りはそのまま出す", async () => {
+    const blocks = Array.from({ length: MAX_HIGHLIGHTS + 1 }, (_, at) => `\`\`\`ts\nconst n${at}: number = ${at};\n\`\`\`\n`);
+    writeFileSync(onDisk("docs/many.md"), `# たくさんのコード\n\n${blocks.join("\n")}`);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/many.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    const counts = () =>
+      page.evaluate(`(() => {
+        const root = document.querySelector(".markdown-host").shadowRoot;
+        return [root.querySelectorAll(".md-code-block").length, root.querySelectorAll('code[data-highlighted="ts"]').length];
+      })()`) as Promise<[number, number]>;
+    await until(async () => (await counts())[1] === MAX_HIGHLIGHTS);
+    // 待っても、最後の 1 つには色が付かない。
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await counts()).toEqual([MAX_HIGHLIGHTS + 1, MAX_HIGHLIGHTS]);
   });
 
   test("入れ子の pre は外側だけを囲み、リンクの title は、いつも本当の行き先にする", async () => {

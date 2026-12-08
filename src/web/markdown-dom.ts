@@ -95,6 +95,9 @@ const ALLOWED_ATTR = [
   "height",
 ] as const;
 
+/** Shiki で色を付けるコードの塊の数。これより後は、色を付けずにそのまま出す。 */
+export const MAX_HIGHLIGHTS = 200;
+
 const TAG_SET: ReadonlySet<string> = new Set(ALLOWED_TAGS);
 const ATTR_SET: ReadonlySet<string> = new Set(ALLOWED_ATTR);
 /** Markdown の側から持ち込んでよいクラス名。内部の UI クラスを偽装させない。 */
@@ -200,6 +203,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
   });
 
   let disposed = false;
+  let highlights = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
   // 本文のコードブロックにコピーボタンを添え、Shiki で色付けする（frontmatter の <pre> は除く）。
@@ -237,7 +241,8 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     pre.replaceWith(wrapper);
     wrapper.append(bar, pre);
 
-    if (code && lang) {
+    if (code && lang && highlights < MAX_HIGHLIGHTS) {
+      highlights++;
       const trailingNewline = rawCode.endsWith("\n");
       void highlightCodeTokens(rawCode, lang).then((lines) => {
         if (disposed || !lines) return;

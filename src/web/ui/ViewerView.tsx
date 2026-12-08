@@ -282,7 +282,7 @@ const PROBLEMS: Readonly<Record<LoadProblem, string>> = {
   folder: "フォルダです。",
   notFile: "ふつうのファイルではありません。",
   denied: "読む許しがありません。",
-  tooBig: `${formatBytes(MAX_READ_BYTES)} を超えるので、読みません。`,
+  tooBig: "大きすぎるので、読みません。",
   notText: "テキストではありません。",
   changed: "読んでいる間に、ファイルが変わりました。",
   unreachable: "core の先のマシンに届きません。",
@@ -296,11 +296,16 @@ type LoadingProps = {
   readonly machine: string;
   readonly retry: () => void;
   readonly stop: () => void;
+  /** そのビューアーが読む大きさの上限。 */
+  readonly maxBytes?: number;
 };
 
 /** 読んでいる間と、読めなかったとき。 */
-export function Loading({ load, path, machine, retry, stop }: LoadingProps) {
-  if (load.kind === "failed") return <Problem text={`読めませんでした。${PROBLEMS[load.problem]}`} path={path} machine={machine} retry={retry} />;
+export function Loading({ load, path, machine, retry, stop, maxBytes = MAX_READ_BYTES }: LoadingProps) {
+  if (load.kind === "failed") {
+    const why = load.problem === "tooBig" ? `${formatBytes(maxBytes)} を超えるので、読みません。` : PROBLEMS[load.problem];
+    return <Problem text={`読めませんでした。${why}`} path={path} machine={machine} retry={retry} />;
+  }
   if (load.kind === "stopped") return <Problem text="読むのをやめました。" path={path} machine={machine} retry={retry} />;
   const { received, total } = load;
   return (

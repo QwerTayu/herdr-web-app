@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl, readAbsolutePath, readHttpUrl } from "../protocol/index.ts";
+import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl, MAX_READ_BYTES, readAbsolutePath, readHttpUrl } from "../protocol/index.ts";
 import type { ViewerFiles } from "./file-load.ts";
 import {
   classifyImageSrc,
@@ -10,7 +10,7 @@ import {
   sniffImageType,
   splitFrontmatter,
 } from "./markdown-parse.ts";
-import { MarkdownViewer, WATCH_MS } from "./markdown-viewer.ts";
+import { MAX_MARKDOWN_BYTES, MarkdownViewer, WATCH_MS } from "./markdown-viewer.ts";
 
 const path = (value: string) => readAbsolutePath(value) as AbsolutePath;
 const httpUrl = (value: string) => readHttpUrl(value) as HttpUrl;
@@ -157,6 +157,8 @@ class FakeViewerFiles implements ViewerFiles {
   #online: (() => void)[] = [];
 
   stampFails = 0;
+  holding = false;
+  readonly held: (() => void)[] = [];
 
   put(
     filePath: string,
@@ -168,12 +170,24 @@ class FakeViewerFiles implements ViewerFiles {
     this.files.set(filePath, { bytes, stamp });
   }
 
-  async read(target: AbsolutePath): Promise<Uint8Array<ArrayBuffer> | null> {
+  async read(
+    target: AbsolutePath,
+    _signal?: unknown,
+    _onProgress?: unknown,
+    maxBytes: number = MAX_READ_BYTES,
+  ): Promise<Uint8Array<ArrayBuffer> | null> {
     this.reads.push(target);
+    if (this.holding) await new Promise<void>((resolve) => this.held.push(resolve));
     if (this.offline) throw new DisconnectedError("切れている");
     const entry = this.files.get(target);
     if (!entry) throw new FileError("missing");
+    if (entry.bytes.length > maxBytes) throw new FileError("tooBig");
     return entry.bytes;
+  }
+
+  /** 読みを、テストが答えるまで待たせる。 */
+  release(): void {
+    for (const resolve of this.held.splice(0)) resolve();
   }
 
   async list(): Promise<readonly string[]> {
@@ -279,6 +293,42 @@ describe("MarkdownViewer", () => {
     files.put("/docs/a.md", "# 三度め\n", "13 1 102");
     await vi.advanceTimersByTimeAsync(WATCH_MS * 2);
     expect(viewer.state.get().load).toMatchObject({ kind: "read", value: "# 二度め\n" });
+    viewer.dispose();
+  });
+
+  test("4 MB を超える本文は、中身を読まずに、大きすぎると伝える", async () => {
+    const big = new Uint8Array(MAX_MARKDOWN_BYTES + 1).fill(0x61);
+    files.put("/docs/big.md", big);
+    const viewer = new MarkdownViewer(files, path("/docs/big.md"));
+    viewer.open();
+    await flush();
+    expect(viewer.state.get().load).toEqual({ kind: "failed", problem: "tooBig" });
+    viewer.dispose();
+  });
+
+  test("ローカルの画像は、一度に 4 枚までしか読まない。終わった分から、順に残りを読む", async () => {
+    files.put("/docs/a.md", "本文");
+    const shots = Array.from({ length: 6 }, (_, at) => path(`/docs/p${at}.png`));
+    for (const shot of shots) files.put(shot, encode(shot));
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+
+    const pngReads = () => files.reads.filter((each) => each.endsWith(".png")).length;
+    files.holding = true;
+    for (const shot of shots) viewer.requestLocalImage(shot);
+    await flush();
+    expect(pngReads()).toBe(4);
+    // 待っている分も、画面では「読んでいます」になっている。
+    expect([...viewer.state.get().localImages.values()].map(({ kind }) => kind)).toEqual(Array(6).fill("reading"));
+
+    files.release();
+    await flush();
+    expect(pngReads()).toBe(6);
+    files.holding = false;
+    files.release();
+    await flush();
+    expect([...viewer.state.get().localImages.values()].every(({ kind }) => kind === "read")).toBe(true);
     viewer.dispose();
   });
 

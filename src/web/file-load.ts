@@ -22,6 +22,8 @@ export interface Files {
     path: AbsolutePath,
     signal: { readonly aborted: boolean },
     onProgress: (received: number, total: number) => void,
+    /** これより大きければ、中身を読まずに tooBig。既定は MAX_READ_BYTES。 */
+    maxBytes?: number,
   ): Promise<Uint8Array<ArrayBuffer> | null>;
   /** フォルダの中の、ふつうのファイルの名前。 */
   list(folder: AbsolutePath): Promise<readonly string[]>;
@@ -49,7 +51,7 @@ export function callOn(machine: Machine): Call {
 export function filesOn(machine: Machine, on: string | null = null): ViewerFiles {
   const call = callOn(machine);
   return {
-    read: (path, signal, onProgress) => readFile(call, { file: { path, on }, signal, onProgress }),
+    read: (path, signal, onProgress, maxBytes) => readFile(call, { file: { path, on }, signal, onProgress, maxBytes }),
     list: (folder) => listFolder(call, { path: folder, on }),
     stamp: (path) => stampOf(call, { path, on }),
     fetchRemote: (url) => fetchRemoteFile(call, url, on),
@@ -84,17 +86,19 @@ export class FileLoad<T> {
   readonly #path: AbsolutePath;
   readonly #open: (bytes: Uint8Array<ArrayBuffer>) => T;
   readonly #close: (value: T) => void;
+  readonly #maxBytes: number | undefined;
   readonly #state = new Store<LoadState<T>>({ kind: "reading", received: 0, total: null });
   /** 今の読み。やめたり読み直したりしたら、前の読みから届いたものは捨てる。 */
   #reading = { aborted: false };
   #started = false;
   #stopWaiting = () => {};
 
-  constructor(files: Files, path: AbsolutePath, open: (bytes: Uint8Array<ArrayBuffer>) => T, close: (value: T) => void) {
+  constructor(files: Files, path: AbsolutePath, open: (bytes: Uint8Array<ArrayBuffer>) => T, close: (value: T) => void, maxBytes?: number) {
     this.#files = files;
     this.#path = path;
     this.#open = open;
     this.#close = close;
+    this.#maxBytes = maxBytes;
   }
 
   get state(): Readable<LoadState<T>> {
@@ -131,9 +135,14 @@ export class FileLoad<T> {
     this.#reading = reading;
     this.#state.set({ kind: "reading", received: 0, total: null });
     try {
-      const bytes = await this.#files.read(this.#path, reading, (received, total) => {
-        if (!reading.aborted) this.#state.set({ kind: "reading", received, total });
-      });
+      const bytes = await this.#files.read(
+        this.#path,
+        reading,
+        (received, total) => {
+          if (!reading.aborted) this.#state.set({ kind: "reading", received, total });
+        },
+        this.#maxBytes,
+      );
       if (reading.aborted || !bytes) return;
       this.#state.set({ kind: "read", value: this.#open(bytes), bytes: bytes.length });
     } catch (error) {

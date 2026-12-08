@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { AbsolutePath } from "../../protocol/index.ts";
 import type { LoadState } from "../file-load.ts";
 import type { BuiltMarkdownDom } from "../markdown-dom.ts";
-import type { MarkdownState, MarkdownViewer } from "../markdown-viewer.ts";
+import { MAX_MARKDOWN_BYTES, type MarkdownState, type MarkdownViewer } from "../markdown-viewer.ts";
 import { useStore } from "../store.ts";
 
 // md-preview の見出し、指で使う画面の帯、Shadow DOM の本文。
@@ -80,6 +80,7 @@ export type FallbackProps = {
   readonly path: AbsolutePath;
   readonly retry: () => void;
   readonly stop: () => void;
+  readonly maxBytes?: number;
 };
 
 type BodyProps = {
@@ -93,7 +94,7 @@ export function MarkdownBody({ model, renderLoading }: BodyProps) {
   useEffect(() => model.watch(), [model]);
   const { load, path } = state;
   if (load.kind !== "read") {
-    return <>{renderLoading({ load, path, retry: () => model.retry(), stop: () => model.stop() })}</>;
+    return <>{renderLoading({ load, path, retry: () => model.retry(), stop: () => model.stop(), maxBytes: MAX_MARKDOWN_BYTES })}</>;
   }
   return <MarkdownDocument model={model} text={load.value} state={state} />;
 }

@@ -9,6 +9,10 @@ import { type Readable, Store } from "./store.ts";
 // 相対パスの画像は同じマシンから読み、ネットの画像は人が押したときだけマシンが curl で取る。
 
 export const WATCH_MS = 5_000;
+/** 本文として読む大きさの上限。画像や PDF より小さく区切る。描くのは、1 本の本線でまとめて行うため。 */
+export const MAX_MARKDOWN_BYTES = 4 * 1024 * 1024;
+/** 本文の中のローカルの画像を、一度に読む枚数。残りは順に読む。 */
+const MAX_IMAGE_READS = 4;
 
 export type MarkdownState = {
   readonly path: AbsolutePath;
@@ -29,6 +33,9 @@ export class MarkdownViewer {
   readonly #unwatchLoad: () => void;
   #stamp: string | null = null;
   #stampRequested = false;
+  /** 読み始めるのを待っているローカルの画像と、いま読んでいる数。 */
+  readonly #waiting: AbsolutePath[] = [];
+  #reading = 0;
   #checking = false;
   #watchers = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -40,7 +47,7 @@ export class MarkdownViewer {
   constructor(files: ViewerFiles, path: AbsolutePath) {
     this.#files = files;
     this.#path = path;
-    this.#load = new FileLoad(files, path, decodeUtf8, () => {});
+    this.#load = new FileLoad(files, path, decodeUtf8, () => {}, MAX_MARKDOWN_BYTES);
     this.#state = new Store<MarkdownState>({
       path,
       load: this.#load.state.get(),
@@ -85,12 +92,30 @@ export class MarkdownViewer {
     };
   }
 
-  /** 本文に出てきた相対パスの画像を、同じマシンから読む。 */
+  /** 本文に出てきた相対パスの画像を、同じマシンから読む。一度に読むのは MAX_IMAGE_READS 枚までで、残りは順に。 */
   requestLocalImage(imagePath: AbsolutePath): void {
     if (this.#disposed || this.#state.get().localImages.has(imagePath)) return;
-    const signal = this.#localSignal;
     this.#setLocalImage(imagePath, { kind: "reading" });
-    void this.#files
+    this.#waiting.push(imagePath);
+    this.#pump();
+  }
+
+  /** 空いている分だけ、順番を待っている画像を読み始める。 */
+  #pump(): void {
+    while (this.#reading < MAX_IMAGE_READS) {
+      const next = this.#waiting.shift();
+      if (next === undefined) return;
+      this.#reading++;
+      void this.#readLocalImage(next).finally(() => {
+        this.#reading--;
+        this.#pump();
+      });
+    }
+  }
+
+  #readLocalImage(imagePath: AbsolutePath): Promise<void> {
+    const signal = this.#localSignal;
+    return this.#files
       .read(imagePath, signal, () => {})
       .then((bytes) => {
         if (this.#disposed || signal.aborted || !bytes) return;
@@ -197,7 +222,7 @@ export class MarkdownViewer {
       this.#reloadSignal.aborted = true;
       const signal = { aborted: false };
       this.#reloadSignal = signal;
-      const bytes = await this.#files.read(this.#path, signal, () => {});
+      const bytes = await this.#files.read(this.#path, signal, () => {}, MAX_MARKDOWN_BYTES);
       if (this.#disposed || signal.aborted || !bytes) return;
       const text = decodeUtf8(bytes);
       this.#stamp = nextStamp;
@@ -221,6 +246,7 @@ export class MarkdownViewer {
    * 残らないように、捨てることと入れ替えることを 1 つにしている。
    */
   #dropLocalImages(): Map<AbsolutePath, AssetState> {
+    this.#waiting.length = 0;
     this.#localSignal.aborted = true;
     this.#localSignal = { aborted: false };
     for (const stop of this.#onlineStops) stop();
