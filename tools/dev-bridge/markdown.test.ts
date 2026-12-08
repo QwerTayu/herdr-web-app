@@ -24,7 +24,7 @@ const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, typ
 const mdViewer = (id: string, name: string) => ({ id, type: "block", content: { mod: "md-preview", props: { file: onDisk(name) } } });
 
 const TERMINALS: readonly Terminal[] = [terminal("t1", { title: "claude" })];
-const layoutWith = (doc: object) => ({
+const layoutWith = (...docs: object[]) => ({
   spaces: [
     {
       id: "demo",
@@ -33,7 +33,10 @@ const layoutWith = (doc: object) => ({
         {
           id: "work",
           name: "work",
-          root: { type: "row", children: [block("t1", { size: { weight: 0.45 } }), { ...doc, size: { weight: 0.55 } }] },
+          root: {
+            type: "row",
+            children: [block("t1", { size: { weight: 0.45 } }), ...docs.map((doc) => ({ ...doc, size: { weight: 0.55 / docs.length } }))],
+          },
         },
       ],
     },
@@ -470,6 +473,59 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(
       await page.evaluate('document.querySelector(".markdown-host").shadowRoot.querySelector("article.md").textContent.includes("画像を読んでいます")'),
     ).toBe(false);
+  });
+
+  test("入れ子の pre は外側だけを囲み、リンクの title は、いつも本当の行き先にする", async () => {
+    const source = [
+      "<pre><pre><code>const a = 1;</code></pre></pre>",
+      "",
+      "[安全そうな案内](https://evil.example/go \"https://safe.example\")",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/nested.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/nested.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    const seen = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const link = root.querySelector("a[href]");
+      return {
+        blocks: root.querySelectorAll(".md-code-block").length,
+        buttons: root.querySelectorAll(".md-copy-btn").length,
+        href: link?.getAttribute("href") ?? "",
+        title: link?.getAttribute("title") ?? "",
+      };
+    })()`)) as { blocks: number; buttons: number; href: string; title: string };
+    expect(seen.blocks).toBe(1);
+    expect(seen.buttons).toBe(1);
+    expect(seen.title).toBe(seen.href);
+    expect(seen.href).toBe("https://evil.example/go");
+  });
+
+  test("別の Markdown に替えると、下の帯の「コピーしました」を引き継がない", async () => {
+    writeFileSync(onDisk("docs/one.md"), "# ひとつめ\n");
+    writeFileSync(onDisk("docs/two.md"), "# ふたつめ\n");
+    core.layout.write(layoutWith(mdViewer("doc1", "docs/one.md"), mdViewer("doc2", "docs/two.md")));
+
+    await openSpace(DEVICES.iphone);
+    await page.waitForSelector(".terminals .tab:nth-child(3)");
+    const tap = async (selector: string) => {
+      const { x, y, width, height } = await page.$eval(selector, (node) => node.getBoundingClientRect().toJSON() as Record<string, number>);
+      await page.touchscreen.tap((x ?? 0) + (width ?? 0) / 2, (y ?? 0) + (height ?? 0) / 2);
+    };
+    const keysLabel = () => page.evaluate('document.querySelector(".viewer-keys button")?.textContent ?? ""');
+
+    await tap(".terminals .tab:nth-child(2)");
+    await untilMarkdown();
+    await until(async () => (await keysLabel()) === "全文をコピー");
+    await tap('.viewer-keys [aria-label="全文をコピー"]');
+    await until(async () => (await keysLabel()) === "コピーしました");
+
+    // 隣の Markdown に替える。帯は、その Markdown の分に作り直す。
+    await tap(".terminals .tab:nth-child(3)");
+    await page.waitForFunction('document.querySelector(".markdown-host")?.shadowRoot?.querySelector("h1")?.textContent === "ふたつめ"');
+    expect(await keysLabel()).toBe("全文をコピー");
   });
 
   test("ファイルを書き換えると見直しで新しい本文に描き直され、iPhone では下の帯から全文をコピーできる", async () => {

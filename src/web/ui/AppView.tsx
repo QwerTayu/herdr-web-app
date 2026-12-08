@@ -168,7 +168,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           )}
         </div>
         {wide && <Foot machines={workspace.machines} view={view} />}
-        <KeyBar pane={active} viewer={target} />
+        <KeyBar pane={active} viewer={target} viewerKey={view?.viewer?.key ?? null} />
       </main>
     </div>
   );

@@ -22,10 +22,12 @@ type KeyBarProps = {
   readonly pane: Pane | null;
   /** 打つ先がビューアーなら、ブラウザで描ける種類のときの、その中身。 */
   readonly viewer: ViewerModel | null;
+  /** そのビューアーの見分け。別のビューアーに替わったら、帯も作り直す。 */
+  readonly viewerKey: string | null;
 };
 
 /** ソフトキーボードにないキーと、入力欄と、ファイルを選ぶところ。打つ先がビューアーなら、その操作。 */
-export function KeyBar({ pane, viewer }: KeyBarProps) {
+export function KeyBar({ pane, viewer, viewerKey }: KeyBarProps) {
   const files = useFilePicker();
   return (
     <>
@@ -33,7 +35,7 @@ export function KeyBar({ pane, viewer }: KeyBarProps) {
       {pane ? (
         <TerminalKeys key={pane.id} pane={pane} pickFiles={(button) => files.open(button, pane)} />
       ) : viewer ? (
-        <ViewerKeys model={viewer} />
+        <ViewerKeys key={viewerKey ?? undefined} model={viewer} />
       ) : (
         <div class="keys" />
       )}

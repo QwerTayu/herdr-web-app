@@ -203,7 +203,8 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
 
   // 本文のコードブロックにコピーボタンを添え、Shiki で色付けする（frontmatter の <pre> は除く）。
   for (const pre of [...article.querySelectorAll("pre")]) {
-    if (pre.closest(".md-frontmatter")) continue;
+    // 入れ子の <pre> は、外側だけを囲む。内側まで囲むと、コピーボタンも色付けも二重になる。
+    if (pre.closest(".md-frontmatter, .md-code-block")) continue;
     const code = pre.querySelector("code");
     const langClass = [...(code?.classList ?? [])].find((name) => name.toLowerCase().startsWith("language-")) ?? "";
     const lang = extractLang(langClass);
@@ -321,7 +322,8 @@ function scrubLinks(fragment: DocumentFragment): void {
       anchor.setAttribute("href", safe);
       anchor.setAttribute("target", "_blank");
       anchor.setAttribute("rel", "noopener noreferrer");
-      if (!anchor.getAttribute("title")) anchor.setAttribute("title", safe);
+      // title は、書いた人のものを残さず、いつも本当の行き先にする。別の URL を書いて、行き先を偽れないように。
+      anchor.setAttribute("title", safe);
     }
   }
 }
