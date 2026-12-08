@@ -8,6 +8,7 @@ import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Terminal } from "../../src/protocol/index.ts";
 import { MAX_HIGHLIGHTS } from "../../src/web/markdown-dom.ts";
+import { MAX_MARP_SLIDES, MAX_MERMAID_CHARS, MAX_MERMAID_DIAGRAMS } from "../../src/web/markdown-frontmatter.ts";
 import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
@@ -241,7 +242,8 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       const root = document.querySelector(".markdown-host")?.shadowRoot;
       const imgs = [...(root?.querySelectorAll("img") ?? [])];
       const highlighted = root?.querySelector('code[data-highlighted="ts"]');
-      return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth > 0) && Boolean(highlighted);
+      const mermaidSvg = root?.querySelector('.md-mermaid-block[data-mermaid="rendered"] .md-mermaid-stage')?.shadowRoot?.querySelector("svg");
+      return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth > 0) && Boolean(highlighted) && Boolean(mermaidSvg);
     })()`);
 
     const summary = (await page.evaluate(`(() => {
@@ -258,7 +260,9 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       const link = root.querySelector("a[href]");
       const tsCode = root.querySelector('code[data-highlighted="ts"]');
       const coloredSpans = [...tsCode.querySelectorAll("span")].filter((s) => s.style.color !== "").length;
-      const mermaidText = root.querySelector("code.language-mermaid")?.textContent ?? "";
+      const mermaidSvg = root.querySelector('.md-mermaid-block[data-mermaid="rendered"] .md-mermaid-stage')?.shadowRoot?.querySelector("svg");
+      const mermaidSvgText = mermaidSvg?.textContent ?? "";
+      const mermaidRectHeight = Number(mermaidSvg?.querySelector("g.node rect")?.getAttribute("height") ?? 0);
       root.querySelector(".md-copy-btn").click();
       return {
         frontmatter: root.querySelector(".md-frontmatter")?.textContent ?? "",
@@ -272,7 +276,9 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
         imgs,
         link: link && { href: link.getAttribute("href"), target: link.getAttribute("target"), rel: link.getAttribute("rel") },
         coloredSpans,
-        mermaidText,
+        mermaidRendered: Boolean(mermaidSvg),
+        mermaidSvgText,
+        mermaidRectHeight,
       };
     })()`)) as {
       frontmatter: string;
@@ -283,7 +289,9 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       imgs: { blob: boolean; width: number; height: number }[];
       link: { href: string; target: string; rel: string } | null;
       coloredSpans: number;
-      mermaidText: string;
+      mermaidRendered: boolean;
+      mermaidSvgText: string;
+      mermaidRectHeight: number;
     };
 
     expect(summary.frontmatter).toBe("title: 設計メモ\nowner: team");
@@ -303,7 +311,11 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       rel: "noopener noreferrer",
     });
     expect(summary.coloredSpans).toBeGreaterThan(0);
-    expect(summary.mermaidText).toContain("A --> B");
+    expect(summary.mermaidRendered).toBe(true);
+    expect(summary.mermaidSvgText).toContain("A");
+    expect(summary.mermaidSvgText).toContain("B");
+    // アプリの .row スタイルが計測に干渉していないこと（潰れると 24px になる）。
+    expect(summary.mermaidRectHeight).toBeGreaterThanOrEqual(36);
 
     await page.locator('.viewer [aria-label="Copy all"]').click();
     const copied = (await page.evaluate("window.__copied")) as string[];
@@ -656,5 +668,398 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     await until(async () =>
       ((await page.evaluate("window.__copied")) as string[]).includes("# 書き換え後\n\n新しい文を足しました。\n"),
     );
+  });
+
+  test("Mermaid は複数の図を Shadow DOM に描き、描けない図と上限を超えた図はわけを出してコードのまま見せる", async () => {
+    const source = [
+      "# Mermaid の確かめ",
+      "",
+      "```mermaid",
+      "sequenceDiagram",
+      "  Alice->>Bob: こんにちは",
+      "  Bob-->>Alice: 了解",
+      "```",
+      "",
+      "```mermaid",
+      "flowchart TD",
+      "  A --> --> ??? broken",
+      "```",
+      "",
+      "```mermaid",
+      `flowchart TD\n  A["${"x".repeat(MAX_MERMAID_CHARS + 10)}"]`,
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/mermaid-states.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-states.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const blocks = [...(root?.querySelectorAll(".md-mermaid-block") ?? [])];
+      return blocks.length === 3 && blocks.every((b) => b.dataset.mermaid && b.dataset.mermaid !== "rendering");
+    })()`);
+
+    const states = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const [ok, bad, huge] = [...root.querySelectorAll(".md-mermaid-block")];
+      const svg = ok.querySelector(".md-mermaid-stage")?.shadowRoot?.querySelector("svg");
+      return {
+        okState: ok.dataset.mermaid,
+        okHasSvg: Boolean(svg),
+        okText: svg?.textContent ?? "",
+        badState: bad.dataset.mermaid,
+        badError: bad.querySelector(".md-mermaid-error")?.textContent ?? "",
+        badCode: bad.querySelector("pre code")?.textContent ?? "",
+        badPreHidden: bad.querySelector("pre")?.hidden ?? true,
+        hugeState: huge.dataset.mermaid,
+        hugeNote: huge.querySelector(".md-mermaid-note")?.textContent ?? "",
+        hugeCodeLen: huge.querySelector("pre code")?.textContent?.length ?? 0,
+      };
+    })()`)) as {
+      okState: string;
+      okHasSvg: boolean;
+      okText: string;
+      badState: string;
+      badError: string;
+      badCode: string;
+      badPreHidden: boolean;
+      hugeState: string;
+      hugeNote: string;
+      hugeCodeLen: number;
+    };
+
+    expect(states.okState).toBe("rendered");
+    expect(states.okHasSvg).toBe(true);
+    expect(states.okText).toContain("Alice");
+    expect(states.okText).toContain("Bob");
+    expect(states.badState).toBe("failed");
+    expect(states.badError).toContain("Couldn't draw Mermaid diagram:");
+    expect(states.badCode).toContain("A --> --> ??? broken");
+    expect(states.badPreHidden).toBe(false);
+    expect(states.hugeState).toBe("skipped");
+    expect(states.hugeNote).toContain("too large");
+    expect(states.hugeCodeLen).toBeGreaterThan(MAX_MERMAID_CHARS);
+  });
+
+  test("Mermaid の図が多すぎるときは上限までで止め、残りはわけを出してコードのまま見せる", async () => {
+    const blocks = Array.from({ length: MAX_MERMAID_DIAGRAMS + 1 }, (_, i) => `\`\`\`mermaid\ngraph LR\n  N${i} --> M${i}\n\`\`\`\n`);
+    writeFileSync(onDisk("docs/mermaid-many.md"), `# たくさんの図\n\n${blocks.join("\n")}`);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-many.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const blocks = [...(root?.querySelectorAll(".md-mermaid-block") ?? [])];
+      return blocks.length === ${MAX_MERMAID_DIAGRAMS + 1} && blocks.every((b) => b.dataset.mermaid && b.dataset.mermaid !== "rendering");
+    })()`, { timeout: 25_000 });
+
+    const counts = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const blocks = [...root.querySelectorAll(".md-mermaid-block")];
+      return {
+        rendered: blocks.filter((b) => b.dataset.mermaid === "rendered").length,
+        skipped: blocks.filter((b) => b.dataset.mermaid === "skipped").length,
+        lastNote: blocks.at(-1)?.querySelector(".md-mermaid-note")?.textContent ?? "",
+        lastCode: blocks.at(-1)?.querySelector("pre code")?.textContent ?? "",
+      };
+    })()`)) as { rendered: number; skipped: number; lastNote: string; lastCode: string };
+
+    expect(counts.rendered).toBe(MAX_MERMAID_DIAGRAMS);
+    expect(counts.skipped).toBe(1);
+    expect(counts.lastNote).toContain(`limit ${MAX_MERMAID_DIAGRAMS}`);
+    expect(counts.lastCode).toContain(`N${MAX_MERMAID_DIAGRAMS}`);
+  });
+
+  test("悪い Mermaid 図（click・href・script・onerror・外部 themeCSS）でリンクもスクリプトも残らず、押しても何も動かない", async () => {
+    const source = [
+      "# 悪い Mermaid",
+      "",
+      "```mermaid",
+      '%%{init: {"themeCSS": "@import url(https://evil.example/a.css); .node rect { background: url(https://evil.example/b.png); }"}}%%',
+      "flowchart TD",
+      '  A["<script>window.__pwned=\'mmd_script\'</script>SafeA"] --> B["<img src=x onerror=window.__pwned=\'mmd_img\'>SafeB"]',
+      '  B --> C["<a href=https://evil.example/link>SafeC</a>"]',
+      '  click A "https://evil.example/click" "tooltip"',
+      '  click B "javascript:window.__pwned=\'mmd_click\'"',
+      "  click C callbackFn",
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/mermaid-evil.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-evil.md")));
+
+    await openSpace(DEVICES.desktop, "window.callbackFn = () => { window.__pwned = 'callback'; };");
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const block = root?.querySelector(".md-mermaid-block");
+      return Boolean(block && block.dataset.mermaid && block.dataset.mermaid !== "rendering");
+    })()`);
+
+    const urlBefore = page.url();
+    const audit = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const block = root.querySelector(".md-mermaid-block");
+      const stageShadow = block.querySelector(".md-mermaid-stage")?.shadowRoot;
+      const svg = stageShadow?.querySelector("svg");
+      const forbidden = svg ? svg.querySelectorAll("script, foreignObject, a, iframe, object, embed").length : -1;
+      const badAttrs = [];
+      if (svg) {
+        for (const el of [svg, ...svg.querySelectorAll("*")]) {
+          for (const attr of el.attributes) {
+            const name = attr.localName.toLowerCase();
+            const val = attr.value.trim().toLowerCase();
+            if (name.startsWith("on")) badAttrs.push(\`\${el.localName}[\${attr.name}]\`);
+            if (name === "href" && !val.startsWith("#")) badAttrs.push(\`\${el.localName}[\${attr.name}=\${attr.value}]\`);
+            if (val.includes("evil.example") || val.includes("javascript:")) badAttrs.push(\`\${el.localName}[\${attr.name}=\${attr.value}]\`);
+          }
+          if (el.localName === "style" && (el.textContent.includes("@import") || el.textContent.includes("evil.example"))) {
+            badAttrs.push("style:outside");
+          }
+        }
+        // 図の中のノードを全部クリックしても何も動かないこと。
+        for (const node of svg.querySelectorAll("g, rect, text")) {
+          node.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        }
+      }
+      return {
+        state: block.dataset.mermaid,
+        hasSvg: Boolean(svg),
+        forbidden,
+        badAttrs,
+        markup: svg?.outerHTML ?? "",
+        pwned: window.__pwned ?? null,
+      };
+    })()`)) as { state: string; hasSvg: boolean; forbidden: number; badAttrs: string[]; markup: string; pwned: unknown };
+
+    expect(audit.state).toBe("rendered");
+    expect(audit.hasSvg).toBe(true);
+    expect(audit.forbidden).toBe(0);
+    expect(audit.badAttrs).toEqual([]);
+    expect(audit.pwned).toBeNull();
+    expect(audit.markup).not.toContain("<script");
+    expect(audit.markup).not.toContain("@import");
+    expect(audit.markup).not.toContain("url(https://evil.example");
+    expect(page.url()).toBe(urlBefore);
+    expect((await context.pages()).length).toBe(1);
+  });
+
+  test("Mermaid の classDef / style に外部 url() を入れた図は描画前に断り、外へ何も送らずコードのまま見せる", async () => {
+    const source = [
+      "# 外部 CSS を入れた Mermaid",
+      "",
+      "```mermaid",
+      "flowchart TD",
+      "  A --> B",
+      "  style A fill:url(https://evil.example/leak.png)",
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/mermaid-style-evil.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-style-evil.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const block = root?.querySelector(".md-mermaid-block");
+      return Boolean(block && block.dataset.mermaid && block.dataset.mermaid !== "rendering");
+    })()`);
+
+    const state = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const block = root.querySelector(".md-mermaid-block");
+      return {
+        mermaid: block.dataset.mermaid,
+        error: block.querySelector(".md-mermaid-error")?.textContent ?? "",
+        code: block.querySelector("pre code")?.textContent ?? "",
+      };
+    })()`)) as { mermaid: string; error: string; code: string };
+
+    expect(state.mermaid).toBe("failed");
+    expect(state.error).toContain("External CSS references");
+    expect(state.code).toContain("style A fill:url(https://evil.example/leak.png)");
+  });
+
+  test("Marp スライドは sandbox の iframe (srcdoc) で描き、PC でボタンとキー（←→）と Scroll 切り替えが動く", async () => {
+    const deck = [
+      "---",
+      "marp: true",
+      "theme: gaia",
+      "paginate: true",
+      "---",
+      "<style>",
+      "section { background: #1e293b; color: #f8fafc; }",
+      "h1 { color: #38bdf8; }",
+      "</style>",
+      "",
+      "# 1枚目のスライド",
+      "",
+      "数式 $E = mc^2$ と絵文字 :rocket:",
+      "",
+      "![手元の画像](./shots/local.png)",
+      "![外の画像](https://evil.example/remote.png)",
+      "",
+      "---",
+      "![bg](https://evil.example/bg.png)",
+      "## 2枚目のスライド",
+      "",
+      "```ts",
+      "const ok = true;",
+      "```",
+      "",
+      "---",
+      "## 3枚目のスライド",
+      "",
+      "おわり。",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/slides.md"), deck);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/slides.md")));
+
+    await openSpace(DEVICES.desktop);
+    await page.waitForSelector(".marp-view iframe.marp-iframe");
+
+    const initial = (await page.evaluate(`(() => {
+      const iframe = document.querySelector(".marp-view iframe.marp-iframe");
+      return {
+        hasSandbox: iframe.hasAttribute("sandbox"),
+        sandboxValue: iframe.getAttribute("sandbox"),
+        hasSrc: iframe.hasAttribute("src"),
+        srcdoc: iframe.getAttribute("srcdoc") ?? "",
+        counter: document.querySelector(".viewer .head [data-slide-counter]")?.textContent ?? "",
+        facts: document.querySelector(".viewer .head small")?.textContent ?? "",
+      };
+    })()`)) as {
+      hasSandbox: boolean;
+      sandboxValue: string | null;
+      hasSrc: boolean;
+      srcdoc: string;
+      counter: string;
+      facts: string;
+    };
+
+    expect(initial.hasSandbox).toBe(true);
+    expect(initial.sandboxValue).toBe("");
+    expect(initial.hasSrc).toBe(false);
+    expect(initial.counter).toBe("1 / 3");
+    expect(initial.facts).toContain("3 slides");
+    expect(initial.srcdoc).toContain('<div class="marpit">');
+    expect(initial.srcdoc).toContain("1枚目のスライド");
+    expect(initial.srcdoc).toContain("#1e293b");
+    expect(initial.srcdoc).not.toContain("fonts.bunny.net");
+    expect(initial.srcdoc).not.toContain("evil.example");
+    expect(initial.srcdoc).not.toContain("<img");
+
+    // ビューアーを押してフォーカスを移し、矢印キーとボタンで前後にめくる。
+    await page.locator(".viewer").click();
+    await page.keyboard.press("ArrowRight");
+    await until(async () => (await page.$eval(".viewer .head [data-slide-counter]", (el) => el.textContent)) === "2 / 3");
+    expect(await page.$eval("iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "")).toContain("2枚目のスライド");
+
+    await page.locator('.viewer .head [aria-label="Next slide"]').click();
+    await until(async () => (await page.$eval(".viewer .head [data-slide-counter]", (el) => el.textContent)) === "3 / 3");
+    expect(await page.$eval("iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "")).toContain("3枚目のスライド");
+
+    await page.keyboard.press("ArrowLeft");
+    await until(async () => (await page.$eval(".viewer .head [data-slide-counter]", (el) => el.textContent)) === "2 / 3");
+
+    await page.keyboard.press("Home");
+    await until(async () => (await page.$eval(".viewer .head [data-slide-counter]", (el) => el.textContent)) === "1 / 3");
+
+    await page.keyboard.press("End");
+    await until(async () => (await page.$eval(".viewer .head [data-slide-counter]", (el) => el.textContent)) === "3 / 3");
+
+    // Scroll モードに切り替えると 3 枚が縦に並ぶ。
+    await page.locator('.viewer .head button[title="Scroll through slides"]').click();
+    await page.waitForSelector(".marp-scroll .marp-item:nth-child(3)");
+    const captions = (await page.$$eval(".marp-scroll .marp-caption", (els) => els.map((e) => e.textContent))) as string[];
+    expect(captions).toEqual(["1 / 3", "2 / 3", "3 / 3"]);
+  });
+
+  test("iPhone では Marp スライドの下の帯に前と次が出て、タップでめくれる", async () => {
+    const deck = "---\nmarp: true\n---\n# 最初のスライド\n\n---\n## 次のスライド\n\n---\n## 最後のスライド\n";
+    writeFileSync(onDisk("docs/mobile-slides.md"), deck);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mobile-slides.md")));
+
+    await openSpace(DEVICES.iphone);
+    const tap = async (selector: string) => {
+      const { x, y, width, height } = await page.$eval(selector, (node) => node.getBoundingClientRect().toJSON() as Record<string, number>);
+      await page.touchscreen.tap((x ?? 0) + (width ?? 0) / 2, (y ?? 0) + (height ?? 0) / 2);
+    };
+    await tap(".terminals .tab:nth-child(2)");
+    await page.waitForSelector(".marp-view iframe.marp-iframe");
+    await page.waitForSelector('.viewer-keys [aria-label="Next slide"]');
+
+    const counter = () => page.$eval(".viewer-keys [data-slide-counter]", (el) => el.textContent ?? "");
+    expect(await counter()).toBe("1 / 3");
+
+    await tap('.viewer-keys [aria-label="Next slide"]');
+    await until(async () => (await counter()) === "2 / 3");
+    expect(await page.$eval("iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "")).toContain("次のスライド");
+
+    await tap('.viewer-keys [aria-label="Previous slide"]');
+    await until(async () => (await counter()) === "1 / 3");
+    expect(await page.$eval("iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "")).toContain("最初のスライド");
+  });
+
+  test("悪い Marp スライド（script・onerror・javascript:・style 脱出・外部 CSS）で何も動かず、スライド数の上限も守る", async () => {
+    const evilSlide = [
+      "---",
+      "marp: true",
+      "---",
+      "<style>",
+      '@import "https://evil.example/leak.css";',
+      "section { background: url(https://evil.example/bg.png); color: #222; }",
+      "</style>",
+      "",
+      "# 安全なスライド",
+      "",
+      '<script>parent.__pwned = "marp_script"; window.__pwned = "marp_script";</script>',
+      '<img src="x" onerror="parent.__pwned=\'marp_onerror\'">',
+      '<div onclick="parent.__pwned=\'marp_click\'">本文</div>',
+      '<iframe src="https://evil.example/frame"></iframe>',
+      '<a href="javascript:parent.__pwned=\'marp_js\'">JS</a>',
+      "<style>body{}</style><script>parent.__pwned='marp_breakout'</script>",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/marp-evil.md"), evilSlide);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/marp-evil.md")));
+
+    await openSpace(DEVICES.desktop);
+    await page.waitForSelector(".marp-view iframe.marp-iframe");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const audit = (await page.evaluate(`(() => {
+      const iframe = document.querySelector(".marp-view iframe.marp-iframe");
+      return {
+        sandbox: iframe.getAttribute("sandbox"),
+        srcdoc: iframe.getAttribute("srcdoc") ?? "",
+        pwned: window.__pwned ?? null,
+      };
+    })()`)) as { sandbox: string | null; srcdoc: string; pwned: unknown };
+
+    expect(audit.sandbox).toBe("");
+    expect(audit.pwned).toBeNull();
+    expect(audit.srcdoc).toContain("安全なスライド");
+    for (const bad of ["<script", "marp_script", "marp_onerror", "marp_click", "marp_breakout", "onerror", "onclick", "evil.example", "@import", "<iframe", "javascript:"]) {
+      expect(audit.srcdoc).not.toContain(bad);
+    }
+  });
+
+  test("Marp スライドが上限を超えるときは先頭だけを描き、枚数の上限を知らせる", async () => {
+    const manySlides = `---\nmarp: true\n---\n${Array.from({ length: MAX_MARP_SLIDES + 5 }, (_, i) => `# Slide ${i + 1}`).join("\n---\n")}`;
+    writeFileSync(onDisk("docs/marp-many.md"), manySlides);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/marp-many.md")));
+
+    await openSpace(DEVICES.desktop);
+    await page.waitForSelector(".marp-notice");
+    const notice = await page.$eval(".marp-notice", (el) => el.textContent ?? "");
+    const counter = await page.$eval(".viewer .head [data-slide-counter]", (el) => el.textContent ?? "");
+    expect(notice).toContain(`Showing first ${MAX_MARP_SLIDES} of ${MAX_MARP_SLIDES + 5} slides.`);
+    expect(counter).toBe(`1 / ${MAX_MARP_SLIDES}`);
   });
 });
