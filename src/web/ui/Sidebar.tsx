@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import type { Space } from "../../protocol/index.ts";
-import { spaceName, worstStatus } from "../layout.ts";
+import { spaceName, spaceStatus, worstStatus } from "../layout.ts";
 import type { Machine } from "../machine.ts";
 import { type Agent, type AgentGroup, agentGroups, type Helper, type ListedTerminal, type Source, unplacedTerminals } from "../overview.ts";
 import { useStore } from "../store.ts";
@@ -119,6 +119,7 @@ function Spaces({ sources, view, open }: SpacesProps) {
                   </span>
                   <span class="name">{name}</span>
                   <small>{sources.length > 1 ? machine : folderBeside(name, space)}</small>
+                  <StatusMark status={spaceStatus(space, terminals)} idle />
                 </button>
               </li>
             );

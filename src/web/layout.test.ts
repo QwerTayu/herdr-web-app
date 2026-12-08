@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { readLayout, type Space, type Tab } from "../protocol/index.ts";
-import { agentStatus, type Length, panesOf, placePanes, seenTurn, spaceFolder, spaceName, tabName, tabStatus, terminalsOf } from "./layout.ts";
+import { agentStatus, type Length, panesOf, placePanes, seenTurn, spaceFolder, spaceName, spaceStatus, tabName, tabStatus, terminalsOf } from "./layout.ts";
 import { terminal } from "./test/fake-hub.ts";
 
 const shell = (address: string, rest: object = {}) => ({ id: address, type: "block", content: { terminal: address }, ...rest });
@@ -180,6 +180,22 @@ describe("状態", () => {
   ])("タブの状態は、中の %j のうち、いちばん急ぐもの", (addresses, expected) => {
     const tab = tabOf(group("row", addresses.map((address) => shell(address))));
     expect(tabStatus(tab, all)).toBe(expected);
+  });
+
+  test.each([
+    [[["idle", "working"], ["shell", "blocked"]], "blocked"],
+    [[["idle"], ["shell"], ["done"]], "done"],
+    [[["shell"], ["working", "idle"]], "working"],
+    [[["shell", "idle"]], "idle"],
+    [[["shell"], ["gone"]], null],
+    [[["shell", "over"]], null],
+    [[[]], null],
+    [[], null],
+  ])("space の状態は、どのタブの %j のうちでも、いちばん急ぐもの", (tabs, expected) => {
+    const space = spaceOf({
+      tabs: tabs.map((addresses, index) => ({ id: `tab${index}`, root: group("row", addresses.map((address) => shell(address))) })),
+    });
+    expect(spaceStatus(space, all)).toBe(expected);
   });
 });
 
