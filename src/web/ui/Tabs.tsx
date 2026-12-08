@@ -8,6 +8,7 @@ import { choicesOf, type View, type ViewedTerminal } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
 import { keepFocus } from "./focus.ts";
 import type { Go } from "./go.ts";
+import { Icon } from "./Icon.tsx";
 import { ProgramIcon, StatusMark } from "./Mark.tsx";
 import { ViewerIcon } from "./ViewerView.tsx";
 
@@ -20,14 +21,16 @@ type TabProps = {
   readonly press: () => void;
   /** アプリがまだ並びに入れていない、仮のタブ。 */
   readonly provisional?: boolean;
+  /** × を押したとき。× を出さないなら null。 */
+  readonly close?: (() => void) | null;
 };
 
-function Tab({ name, status, icon, isCurrent, press, provisional = false }: TabProps) {
+function Tab({ name, status, icon, isCurrent, press, provisional = false, close = null }: TabProps) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (isCurrent) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [isCurrent, name]);
-  return (
+  const tab = (
     <button
       type="button"
       class="tab"
@@ -43,6 +46,16 @@ function Tab({ name, status, icon, isCurrent, press, provisional = false }: TabP
       <StatusMark status={status} />
     </button>
   );
+  if (!close) return tab;
+  // タブの中にボタンは入れられないので、重ねて置く。
+  return (
+    <span class="tab-slot">
+      {tab}
+      <button type="button" class="close" aria-label={`Close ${name}`} title={`Close ${name}`} onMouseDown={keepFocus} onClick={close}>
+        <Icon name="close" />
+      </button>
+    </span>
+  );
 }
 
 type TabRowProps = {
@@ -55,7 +68,12 @@ type TabRowProps = {
   readonly plus: ComponentChildren;
 };
 
-/** 開いている space のタブ。「+」を置く広い画面では、1 つでも出す。狭い画面では、1 つだけなら出さない。 */
+/**
+ * 開いている space のタブ。「+」を置く広い画面では、1 つでも出す。狭い画面では、1 つだけなら出さない。
+ *
+ * × は、アプリと同じに、見ているタブにだけ出す（アプリの `defaults/mods/tabs/main.js`）。アプリがまだ拾って
+ * いない仮のタブには出さない。アプリに閉じてもらう道しかなく、アプリはそのタブをまだ知らないため。
+ */
 export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go, plus }: TabRowProps) {
   if (!plus && space.tabs.length < 2) return null;
   return (
@@ -63,15 +81,17 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
       {space.tabs.map((tab) => {
         const lead = leadOf(tab, terminals);
         const viewer = firstViewerOf(tab);
+        const isCurrent = tab === current;
         return (
           <Tab
             key={tab.id}
             name={tabName(space, tab, terminals)}
             status={tabStatus(tab, terminals)}
             icon={lead ? <ProgramIcon terminal={lead} /> : viewer && <ViewerIcon viewer={viewer} />}
-            isCurrent={tab === current}
+            isCurrent={isCurrent}
             press={() => go(() => workspace.openTab({ machine, space, tab }))}
             provisional={tab.provisional === true}
+            close={isCurrent && tab.provisional !== true ? () => void workspace.maker.closeTab(machine, tab.id) : null}
           />
         );
       })}

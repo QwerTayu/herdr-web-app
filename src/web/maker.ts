@@ -63,8 +63,19 @@ export const DO_SECONDS = 15;
 export const PROBE_ARGV = ["herdr-app", "status"] as const;
 
 /** アプリのコマンド 1 つ。引数は 1 つの JSON にして、argv の 1 つの要素で渡す。 */
-export function doArgv(command: "tab.new" | "space.new", args: Readonly<Record<string, unknown>>): readonly string[] {
+export function doArgv(command: "tab.new" | "space.new" | "tab.close", args: Readonly<Record<string, unknown>>): readonly string[] {
   return ["herdr-app", "do", command, JSON.stringify(args)];
+}
+
+/**
+ * アプリにタブを閉じてもらうコマンド。`id` は、`tab.new` の `space` と同じく、アプリでのそのタブの呼び名。
+ * 引数の形は herdr-app v0.1.18 の docs/commands.md（`id` と `confirmed`）と src/window.rs で確かめた。
+ *
+ * `confirmed` を付ける。その space の最後のタブだと、アプリは `space.close` に回し、`herdr-app do`（人ではない）
+ * には `confirmed: true` を求めて断るため。Mac のアプリは人に聞くが、ブラウザからは聞けない。
+ */
+export function closeCommand(tab: string, { prefix }: AppRoute): readonly string[] {
+  return doArgv("tab.close", { id: `${prefix}${tab}`, confirmed: true });
 }
 
 /** アプリに渡すコマンド。`route.prefix` は、アプリでの `wanted.machine` の呼び名と `/`。 */
@@ -76,16 +87,25 @@ export function appCommand(wanted: Wanted, { prefix }: AppRoute): readonly strin
   return doArgv("tab.new", { space: `${prefix}${space.id}`, ...program, ...folder, focus: false });
 }
 
-/** アプリの答え（`{ space, tab, terminal }`）から、`machine` での id を取り出す。 */
-export function readAppAnswer(result: ExecResult, { prefix }: AppRoute, machine: string): Made {
-  if (result.timedOut) throw new MakeError(`The app didn't answer within ${DO_SECONDS}s. It's unclear whether it was added.`);
+/**
+ * アプリが頼みを終えたか。終えていなければ `MakeError`。終えていれば、答えの JSON（読めなければ null）。
+ * `what` は「added」「closed」のような、終わったかどうかわからないときに出す言葉。
+ */
+export function readAppDone(result: ExecResult, what: string): Record<string, unknown> | null {
+  if (result.timedOut) throw new MakeError(`The app didn't answer within ${DO_SECONDS}s. It's unclear whether it was ${what}.`);
   const answer = parseObject(result.stdout);
   // シグナルで終わったときは、終了コードがない。アプリが頼みを受けたあとで終わったかもしれない。
-  if (result.code === null) throw new MakeError("The app quit midway. It's unclear whether it was added.");
+  if (result.code === null) throw new MakeError(`The app quit midway. It's unclear whether it was ${what}.`);
   if (result.code !== 0) {
     const why = typeof answer?.error === "string" ? answer.error : result.stderr.trim() || `exit code ${result.code}`;
     throw new MakeError(`The app refused: ${why}`);
   }
+  return answer;
+}
+
+/** アプリの答え（`{ space, tab, terminal }`）から、`machine` での id を取り出す。 */
+export function readAppAnswer(result: ExecResult, { prefix }: AppRoute, machine: string): Made {
+  const answer = readAppDone(result, "added");
   // 頭の呼び名を外した残りが、そのマシンの中の id であること。空でも、ほかのマシンの `name/id` でもない。
   const local = (value: unknown) => {
     if (typeof value !== "string" || !value.startsWith(prefix)) return null;
@@ -132,7 +152,8 @@ export function newId(kind: "sp" | "tb"): string {
 
 export type MakerState =
   | { readonly kind: "idle" }
-  | { readonly kind: "working" }
+  /** 何をしている間か。知らせの言葉を決める。 */
+  | { readonly kind: "working"; readonly what: "add" | "close" }
   | { readonly kind: "failed"; readonly message: string };
 
 type MakerOptions = {
@@ -161,11 +182,28 @@ export class Maker {
    */
   async make(wanted: Wanted, size?: Size, opens = true): Promise<boolean> {
     if (this.#state.get().kind === "working") return false;
-    this.#state.set({ kind: "working" });
+    this.#state.set({ kind: "working", what: "add" });
     try {
       const made = await this.#make(wanted, size);
       this.#state.set({ kind: "idle" });
       if (opens) this.#options.opened(made);
+      return true;
+    } catch (error) {
+      this.#state.set({ kind: "failed", message: messageOf(error) });
+      return false;
+    }
+  }
+
+  /**
+   * 人がタブの × を押した。アプリに閉じてもらう。閉じられたら、アプリが並びを書き直し、画面はそれに従う。
+   * 閉じられなければ、`state` にわけを出して false。
+   */
+  async closeTab(machine: string, tab: string): Promise<boolean> {
+    if (this.#state.get().kind === "working") return false;
+    this.#state.set({ kind: "working", what: "close" });
+    try {
+      await this.#closeTab(machine, tab);
+      this.#state.set({ kind: "idle" });
       return true;
     } catch (error) {
       this.#state.set({ kind: "failed", message: messageOf(error) });
@@ -178,6 +216,16 @@ export class Maker {
     if (this.#state.get().kind === "failed") this.#state.set({ kind: "idle" });
   }
 
+  /** ブラウザは文書 `herdr-app` を書かないので、アプリが答えなければ閉じる道はない。端末を終わらせる代わりもしない。 */
+  async #closeTab(machine: string, tab: string): Promise<void> {
+    const target = this.#machine(machine);
+    if (target.state.get().kind !== "online") throw new MakeError(`Can't close: not connected to ${target.name}.`);
+    const route = await this.#answeringApp(machine);
+    if (!route) throw new MakeError("Herdr app isn't running, so the tab can't be closed.");
+    const result = await afterSending(this.#machine(route.machine).exec(closeCommand(tab, route), { timeout: DO_SECONDS }), "closed");
+    readAppDone(result, "closed");
+  }
+
   async #make(wanted: Wanted, size: Size | undefined): Promise<Made> {
     const target = this.#machine(wanted.machine);
     if (target.state.get().kind !== "online") throw new MakeError(`Can't add: not connected to ${target.name}.`);
@@ -185,7 +233,7 @@ export class Maker {
     const isProvisional = wanted.kind === "tab" && wanted.space.provisional === true;
     const route = isProvisional ? null : await this.#answeringApp(wanted.machine);
     if (route) {
-      const result = await afterSending(this.#machine(route.machine).exec(appCommand(wanted, route), { timeout: DO_SECONDS }));
+      const result = await afterSending(this.#machine(route.machine).exec(appCommand(wanted, route), { timeout: DO_SECONDS }), "added");
       return readAppAnswer(result, route, wanted.machine);
     }
     return this.#withLabels(target, wanted, size);
@@ -212,6 +260,7 @@ export class Maker {
         ...(size ? { size } : {}),
         display: DISPLAY,
       }),
+      "added",
     );
     return { machine: target.name, tab, address: terminal.address, route: "labels" };
   }
@@ -224,14 +273,14 @@ export class Maker {
 }
 
 /**
- * 足す頼みを送ったあと。ここで接続が切れたら、マシン側では足し終わっているかもしれないので、
- * 時間切れと同じく、足せたかどうかはわからないと伝える。すぐ押し直して 2 つできるのを防ぐ。
+ * 頼みを送ったあと。ここで接続が切れたら、マシン側では終わっているかもしれないので、
+ * 時間切れと同じく、できたかどうかはわからないと伝える。すぐ押し直して 2 つできるのを防ぐ。
  */
-async function afterSending<T>(sent: Promise<T>): Promise<T> {
+async function afterSending<T>(sent: Promise<T>, what: string): Promise<T> {
   try {
     return await sent;
   } catch (error) {
-    if (error instanceof DisconnectedError) throw new MakeError("The connection dropped. It's unclear whether it was added.");
+    if (error instanceof DisconnectedError) throw new MakeError(`The connection dropped. It's unclear whether it was ${what}.`);
     throw error;
   }
 }

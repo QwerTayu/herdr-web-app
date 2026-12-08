@@ -517,6 +517,47 @@ small {
   max-width: none;
 }
 
+/* タブを閉じる ×。アプリと同じに、見ているタブの名前の右に、いつも出す。 */
+.tab-slot {
+  flex: none;
+  position: relative;
+  display: flex;
+}
+
+.tab-slot > .tab {
+  padding-right: calc(var(--tab) + 2px);
+}
+
+.tab-slot > .close {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: calc(var(--tab) - 8px);
+  height: calc(var(--tab) - 8px);
+  border-radius: 5px;
+  color: var(--dim);
+}
+
+.tab-slot > .close svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+@media (hover: hover) {
+  .tab-slot > .close:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+}
+
 .stage {
   flex: 1;
   min-height: 0;

@@ -493,14 +493,14 @@ function WorktreeDialog({ workspace, target, action, sheet, close, make }: Dialo
   );
 }
 
-/** 足したものの知らせ。足している間と、足せなかったとき。 */
+/** 足したものと閉じたタブの知らせ。頼んでいる間と、できなかったとき。 */
 export function MakerNotice({ workspace }: { workspace: Workspace }) {
   const state = useStore(workspace.maker.state);
   if (state.kind === "idle") return null;
   return (
     <div class="made" role="status">
       {state.kind === "working" ? (
-        <p class="notice">Adding…</p>
+        <p class="notice">{state.what === "close" ? "Closing…" : "Adding…"}</p>
       ) : (
         <p class="notice problem">
           <span>{state.message}</span>

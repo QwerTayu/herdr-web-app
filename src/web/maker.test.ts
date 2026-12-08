@@ -6,6 +6,7 @@ import { Machine } from "./machine.ts";
 import {
   appCommand,
   appRoutes,
+  closeCommand,
   DO_SECONDS,
   launchArgv,
   type Made,
@@ -67,6 +68,11 @@ describe("アプリに渡すコマンド", () => {
     const wanted: Wanted = { kind: "space", machine: "server", folder: "/home/me" };
     expect(appCommand(wanted, { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ machine: "srv", folder: "/home/me", focus: false }));
     expect(appCommand({ ...wanted, machine: "box" }, { machine: "box", prefix: "" })[3]).toBe(JSON.stringify({ machine: "", folder: "/home/me", focus: false }));
+  });
+
+  test("タブを閉じるのは、アプリでのタブの呼び名と confirmed", () => {
+    expect(closeCommand("tbdev", { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "tab.close", JSON.stringify({ id: "tbdev", confirmed: true })]);
+    expect(closeCommand("tbdev", { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ id: "srv/tbdev", confirmed: true }));
   });
 
   test("人が入れたフォルダの文字は、JSON の中の文字のまま、1 つの要素で渡る", () => {
@@ -298,5 +304,57 @@ describe("足して開く", () => {
     hub.runs.refuse = "spawn_failed";
     expect(await maker.make(claudeTab("box"))).toBe(false);
     expect(maker.state.get()).toEqual({ kind: "failed", message: "The machine refused: spawn_failed" });
+  });
+
+  describe("タブを閉じる", () => {
+    test("アプリが答えれば、アプリに閉じてもらう", async () => {
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 0, stdout: "{}" } };
+      expect(await maker.closeTab("box", "tbdev")).toBe(true);
+      expect(callsTo("box")).toEqual([[...PROBE_ARGV], ["herdr-app", "do", "tab.close", JSON.stringify({ id: "tbdev", confirmed: true })]]);
+      expect(hub.exec.calls.find(({ argv }) => argv[1] === "do")).toMatchObject({ timeout: DO_SECONDS });
+      expect(maker.state.get()).toEqual({ kind: "idle" });
+    });
+
+    test("ほかのマシンの space のタブは、そのマシンを足した Mac のアプリに、Mac での呼び名を付けて頼む", async () => {
+      answers.server = {};
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 0, stdout: "{}" } };
+      expect(await maker.closeTab("server", "tbdev")).toBe(true);
+      expect(callsTo("box")[1]).toEqual(["herdr-app", "do", "tab.close", JSON.stringify({ id: "srv/tbdev", confirmed: true })]);
+    });
+
+    test.each([
+      ["アプリがない", { refuse: "spawn_failed" }],
+      ["アプリが動いていない", NO_WINDOW],
+      ["アプリが 2 秒で答えない", { code: null, timedOut: true }],
+    ] as const)("%s なら、何も送らずに、アプリが要ると知らせる", async (_, status) => {
+      answers.box = { "herdr-app status": status };
+      expect(await maker.closeTab("box", "tbdev")).toBe(false);
+      expect(hub.exec.calls.filter(({ argv }) => argv[1] === "do")).toEqual([]);
+      // 端末を終わらせる代わりの道は作らない。
+      expect(hub.runs.calls).toEqual([]);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: "Herdr app isn't running, so the tab can't be closed." });
+    });
+
+    test("アプリが断ったら、そのわけを出す", async () => {
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 1, stdout: JSON.stringify({ error: 'no tab "tbdev"' }) } };
+      expect(await maker.closeTab("box", "tbdev")).toBe(false);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: 'The app refused: no tab "tbdev"' });
+    });
+
+    test("時間切れは、閉じたかどうかわからないと出す", async () => {
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: null, timedOut: true } };
+      expect(await maker.closeTab("box", "tbdev")).toBe(false);
+      expect(maker.state.get()).toEqual({
+        kind: "failed",
+        message: `The app didn't answer within ${DO_SECONDS}s. It's unclear whether it was closed.`,
+      });
+    });
+
+    test("つながっていなければ、何も頼まずに知らせる", async () => {
+      machines[1]?.pause();
+      expect(await maker.closeTab("server", "tbdev")).toBe(false);
+      expect(hub.exec.calls).toEqual([]);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: "Can't close: not connected to server." });
+    });
   });
 });

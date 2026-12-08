@@ -63,6 +63,8 @@ const line = () => {
 };
 
 const isStatus = ({ argv }: ExecCall) => argv[0] === "herdr-app" && argv[1] === "status";
+const isDo = ({ argv }: ExecCall) => argv[0] === "herdr-app" && argv[1] === "do";
+const NO_WINDOW = { code: 2, stderr: "herdr-app: no Herdr window at /x/herdr-app.sock: Connection refused (os error 61)\n" };
 
 const until = <T>(read: () => T) => vi.waitUntil(read, { timeout: 10_000 });
 
@@ -133,6 +135,76 @@ describe.skipIf(!existsSync(CHROME))("タブの段", { timeout: 30_000 }, () => 
     await until(async () => (await onScreen()).join() === "t2$");
     expect(await current()).toBe("logs");
     await shot("pc-after-exit");
+  });
+
+  describe("タブを閉じる ×", () => {
+    /** アプリが、頼まれたとおりタブを閉じて、並びを書き直した。 */
+    const appCloses = () => {
+      box.exec.answer = (call) => {
+        if (isStatus(call)) return { code: 0, stdout: "{}" };
+        if (!isDo(call)) return { refuse: "spawn_failed" };
+        setTimeout(() => {
+          // アプリは、タブを閉じるときに、その端末も終わらせる。
+          box.layout.write(layoutOf(tab("tblogs", "logs", "t2")));
+          line().documentChanged();
+          line().event("finished", "t1", {});
+        }, 50);
+        return { code: 0, stdout: "{}" };
+      };
+    };
+    const closers = () => page.$$eval(".tabs .close", (buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+    const problem = () => page.$eval(".made .notice.problem", (line) => line.textContent).catch(() => null);
+
+    test("見ているタブにだけ出て、押すとアプリに閉じてもらう", async () => {
+      appCloses();
+      await openWeb(DEVICES.desktop);
+      // アプリと同じに、× は見ているタブにだけ。
+      expect(await closers()).toEqual(["Close dev"]);
+      await shot("pc-tab-close");
+
+      await page.locator(".tabs .close").click();
+      await until(() => box.exec.calls.filter(isDo).at(0));
+      const [command] = box.exec.calls.filter(isDo).map(({ argv }) => argv);
+      expect(command?.slice(0, 3)).toEqual(["herdr-app", "do", "tab.close"]);
+      expect(JSON.parse(command?.[3] ?? "")).toEqual({ id: "tbdev", confirmed: true });
+      // アプリが書き直した並びに従って、タブが消える。
+      await until(async () => (await tabNames()).join() === "logs");
+    });
+
+    test("指で使う画面でも、タブの段の同じところに出る", async () => {
+      appCloses();
+      await openWeb(DEVICES.ipad);
+      expect(await closers()).toEqual(["Close dev"]);
+      const [row, close] = await page.evaluate(() => [
+        document.querySelector(".tabs")?.getBoundingClientRect().toJSON(),
+        document.querySelector(".tabs .close")?.getBoundingClientRect().toJSON(),
+      ]);
+      expect(close.width).toBeGreaterThan(20);
+      expect(close.top >= row.top && close.bottom <= row.bottom).toBe(true);
+      await shot("ipad-tab-close");
+    });
+
+    test("アプリが動いていなければ、何も送らずに知らせる", async () => {
+      box.exec.answer = (call) => (isStatus(call) ? NO_WINDOW : { refuse: "spawn_failed" });
+      await openWeb(DEVICES.desktop);
+      await page.locator(".tabs .close").click();
+      await until(async () => (await problem()) !== null);
+      expect(await problem()).toContain("Herdr app isn't running, so the tab can't be closed.");
+      expect(box.exec.calls.filter(isDo)).toEqual([]);
+      expect(box.runs.calls).toEqual([]);
+      expect(await tabNames()).toEqual(["dev", "logs"]);
+      await shot("pc-tab-close-no-app");
+    });
+
+    test("仮のタブには出さない。アプリがまだそのタブを知らないため", async () => {
+      box.layout.write(layoutOf(tab("tbdev", "dev", "t1")));
+      box.terminals = [...box.terminals, terminal("t9", { title: "zsh", labels: { "herdr.space": "spweb", "herdr.tab": "tbnew" } })];
+      await openWeb(DEVICES.desktop);
+      await until(async () => (await tabNames()).length === 2);
+      await page.locator(".tab[data-provisional]").click();
+      await until(async () => (await page.$eval('.tab[aria-current="true"]', (tab) => tab.hasAttribute("data-provisional"))) === true);
+      expect(await closers()).toEqual([]);
+    });
   });
 
   test("space にタブがなくなれば、一覧に戻る", async () => {
