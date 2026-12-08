@@ -19,9 +19,13 @@ export {
   type FileProblem,
   fetchRemoteFile,
   fileName,
+  type FolderEntry,
+  type FolderListing,
   type HttpUrl,
   inFolder,
+  listEntries,
   listFolder,
+  MAX_FOLDER_ENTRIES,
   MAX_READ_BYTES,
   MAX_EXEC_BYTES,
   parentFolder,
@@ -33,6 +37,7 @@ export {
   readText,
   resolveRelativePath,
   run,
+  sortEntries,
   stampOf,
 } from "./file.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";
