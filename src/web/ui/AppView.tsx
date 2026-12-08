@@ -15,6 +15,7 @@ import { KeyBar } from "./KeyBar.tsx";
 import { StatusMark } from "./Mark.tsx";
 import { MACHINE_LABEL, Waiting } from "./messages.tsx";
 import { MakerNotice, NewButton, useNewMenu } from "./NewMenu.tsx";
+import { useOpenChoice } from "./OpenChoice.tsx";
 import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { Reload } from "./Reload.tsx";
@@ -78,6 +79,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const focusedViewer = view?.viewer ? (shown?.viewers.get(view.viewer.key) ?? null) : null;
   const go = goIn(workspace.panes);
   const menu = useNewMenu(workspace);
+  const choice = useOpenChoice(workspace);
   /** 「+」で足す先の space。 */
   const target = view?.place ? { machine: view.place.machine, space: view.place.space } : null;
   useNoticeKey(active);
@@ -201,6 +203,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         <KeyBar pane={active} viewer={focusedViewer} viewerKey={view?.viewer?.key ?? null} />
       </main>
       {menu.overlay}
+      {choice.overlay}
     </div>
   );
 }

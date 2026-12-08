@@ -62,7 +62,7 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
           ? pressPdfKey(model, event)
           : model?.kind === "git-graph"
             ? pressGitKey(model, event)
-            : model?.kind === "image" && pressKey(model, event)
+            : model?.kind === "image" && pressImageKey(model, event)
       }
     >
       <div class="pane">
@@ -142,7 +142,7 @@ function Unshown({ viewer }: { viewer: Viewer }) {
 }
 
 /** ← → で前後、+ - で拡大と縮小、0 でFit、1 で 1:1。アプリと同じ。 */
-function pressKey(model: ImageViewer, event: KeyboardEvent): void {
+export function pressImageKey(model: ImageViewer, event: KeyboardEvent): void {
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   const act = KEYS[event.key];
   if (!act) return;
@@ -163,7 +163,7 @@ const KEYS: Readonly<Record<string, (model: ImageViewer) => void>> = {
 };
 
 /** 見出しの名前と、大きさと、ボタン。 */
-function ImageHead({ model }: { model: ImageViewer }) {
+export function ImageHead({ model }: { model: ImageViewer }) {
   const state = useStore(model.state);
   const { path, load, natural } = state;
   const drawn = load.kind === "read" && natural && natural !== "broken" ? natural : null;
@@ -266,7 +266,7 @@ function ImageKeys({ model }: { model: ImageViewer }) {
   );
 }
 
-function ImageBody({ model, machine }: { model: ImageViewer; machine: string }) {
+export function ImageBody({ model, machine }: { model: ImageViewer; machine: string }) {
   const state = useStore(model.state);
   useEffect(() => model.open(), [model]);
   const { load, natural, path } = state;
