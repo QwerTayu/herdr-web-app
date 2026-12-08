@@ -57,6 +57,8 @@ type Shared = {
   readonly files: FileSender;
   /** この端末に打てるようになった。 */
   readonly onFocus: () => void;
+  /** この端末に出たパスを押した。 */
+  readonly onOpenPath?: (pane: Pane, rawPath: string) => void;
 };
 
 /** 選んでからこれだけ経つと、同じ端末をほかの画面で使い始めているかもしれない。 */
@@ -103,7 +105,7 @@ export class Pane {
   #focusesWhenMounted = false;
   #entered = 0;
 
-  constructor(key: string, target: Target, { drafts, files, onFocus }: Shared, createScreen = (input: ScreenInput) => new Screen(input)) {
+  constructor(key: string, target: Target, { drafts, files, onFocus, onOpenPath }: Shared, createScreen = (input: ScreenInput) => new Screen(input)) {
     this.key = key;
     this.target = target;
     this.drafts = drafts;
@@ -118,6 +120,7 @@ export class Pane {
       pastedFiles: (files) => this.files.send(files),
       focused: (focused) => this.#setFocused(focused),
       fitted: (size) => this.#setFit(size),
+      openPath: (rawPath) => onOpenPath?.(this, rawPath),
     });
     this.keys = new BarKeys(
       this.#screen,

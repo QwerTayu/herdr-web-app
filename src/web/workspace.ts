@@ -4,6 +4,7 @@ import { placePanes, seenTurn, terminalsOf, visibleTerminalsOf } from "./layout.
 import type { Machine } from "./machine.ts";
 import { type Made, Maker } from "./maker.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
+import { HostInfoCache } from "./open-choice.ts";
 import { type ListedTerminal, type Source, sourceOf, type TabPlace, terminalKey } from "./overview.ts";
 import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
@@ -47,6 +48,8 @@ export class Workspace {
   readonly maker: Maker;
   /** マシンごとの、入っているエージェント。 */
   readonly agents = new AgentChecks();
+  /** マシンごとの OS（macOS かどうか）とホームフォルダ。端末のパスを開くときに使う。 */
+  readonly hosts = new HostInfoCache();
   /** 見えている「完了」のエージェントに書く、既読の印。 */
   readonly #seen = new SeenMarks();
   /** いま見えていて、まだ既読の印を書いていない端末。 */

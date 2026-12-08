@@ -6,6 +6,7 @@ import { pastedFiles } from "./clipboard.ts";
 import { afterComposing } from "./composition.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
+import { type BufferLink, findLinkAtCell, findLinksInBuffer } from "./terminal-links.ts";
 import { takeTypedText } from "./typed-text.ts";
 
 export type Size = { readonly cols: number; readonly rows: number };
@@ -25,6 +26,8 @@ export interface ScreenInput {
   focused(focused: boolean): void;
   /** 今の表示の大きさに入る文字数が変わった。隠れていて測れなければ null。 */
   fitted(size: Size | null): void;
+  /** 端末に出たパスを Cmd/Ctrl+クリックするか、指で長押しした。 */
+  openPath?(rawPath: string): void;
 }
 
 /** Herdr アプリのテーマ dark-modern と同じ。 */
@@ -70,6 +73,15 @@ const FOCUS_REPORTS = ["\x1b[I", "\x1b[O"];
 
 /** 窓の端をつまんでいる間などは、大きさが落ち着くのを待つ。 */
 const FIT_DELAY_MS = 60;
+/** 指でパスを長押ししたとみなす時間と、指が動いてよい距離。 */
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE_PX = 10;
+
+/** パスを開く修飾キーが押されているか。Mac は Cmd、ほかは Ctrl。 */
+export function isLinkModifier(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "altKey">, platform = globalThis.navigator?.platform ?? ""): boolean {
+  if (event.altKey) return false;
+  return /^(Mac|iP)/.test(platform) ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
 
 /**
  * xterm の公開の API には、人の入力と、プログラムの問い合わせへの自動の応答を見分ける方法がない。
@@ -127,6 +139,28 @@ export class Screen {
       else if (!FOCUS_REPORTS.includes(data)) this.#source?.reply(new TextEncoder().encode(data));
     });
     this.#xterm.onBinary((data) => input.typedBytes(Uint8Array.from(data, (char) => char.charCodeAt(0))));
+    this.#registerPathLinks();
+  }
+
+  /** 端末の行からローカルのパスを見つけ、Mac は Cmd+クリック、ほかは Ctrl+クリックで開く。修飾キーなしは端末に任せる。 */
+  #registerPathLinks(): void {
+    this.#xterm.registerLinkProvider({
+      provideLinks: (bufferLineNumber, callback) => {
+        const links = findLinksInBuffer(this.#xterm.buffer.active, bufferLineNumber - 1);
+        if (links.length === 0) return callback(undefined);
+        callback(
+          links.map((link) => ({
+            range: { start: link.start, end: link.end },
+            text: link.text,
+            activate: (event) => {
+              if (!isLinkModifier(event)) return;
+              event.preventDefault();
+              this.#input.openPath?.(link.path);
+            },
+          })),
+        );
+      },
+    });
   }
 
   /** プログラムが頼んでいる、打鍵の形。 */
@@ -323,15 +357,37 @@ export class Screen {
     element.addEventListener("copy", () => this.#xterm.clearSelection());
   }
 
-  /** xterm 6 は、指でのスクロールを扱わない。 */
+  /** xterm 6 は、指でのスクロールを扱わない。あわせて、パス上の長押しで開き方の窓を出す。 */
   #scrollByTouch(element: HTMLElement): void {
     let lastY = 0;
     let unscrolled = 0;
+    let pressTimer: ReturnType<typeof setTimeout> | undefined;
+    let pressOrigin: { readonly x: number; readonly y: number } | null = null;
+    let longPressed = false;
+    const cancelPress = () => {
+      clearTimeout(pressTimer);
+      pressTimer = undefined;
+      pressOrigin = null;
+    };
     element.addEventListener(
       "touchstart",
       ({ touches }) => {
-        lastY = touches[0]?.clientY ?? 0;
+        cancelPress();
+        longPressed = false;
+        const touch = touches[0];
+        lastY = touch?.clientY ?? 0;
         unscrolled = 0;
+        if (touches.length !== 1 || !touch) return;
+        const { clientX, clientY } = touch;
+        pressOrigin = { x: clientX, y: clientY };
+        pressTimer = setTimeout(() => {
+          pressTimer = undefined;
+          pressOrigin = null;
+          const found = this.#linkAtPoint(clientX, clientY);
+          if (!found) return;
+          longPressed = true;
+          this.#input.openPath?.(found.path);
+        }, LONG_PRESS_MS);
       },
       { passive: true },
     );
@@ -339,7 +395,17 @@ export class Screen {
       "touchmove",
       (event) => {
         const touch = event.touches[0];
-        if (!touch || event.touches.length > 1) return;
+        if (!touch || event.touches.length > 1) {
+          cancelPress();
+          return;
+        }
+        if (pressOrigin && Math.hypot(touch.clientX - pressOrigin.x, touch.clientY - pressOrigin.y) > LONG_PRESS_MOVE_PX) {
+          cancelPress();
+        }
+        if (longPressed) {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
         const { clientX, clientY } = touch;
         const rowHeight = element.clientHeight / this.#xterm.rows;
@@ -361,5 +427,27 @@ export class Screen {
       },
       { passive: false },
     );
+    const endTouch = (event: TouchEvent) => {
+      cancelPress();
+      if (!longPressed) return;
+      event.preventDefault();
+      longPressed = false;
+    };
+    element.addEventListener("touchend", endTouch, { passive: false });
+    element.addEventListener("touchcancel", endTouch, { passive: false });
+    element.addEventListener("contextmenu", (event) => {
+      if (longPressed) event.preventDefault();
+    });
+  }
+
+  /** 画面上の座標（clientX, clientY）の下にあるパス候補。 */
+  #linkAtPoint(clientX: number, clientY: number): BufferLink | null {
+    const screen = this.#xterm.element?.querySelector(".xterm-screen") ?? this.#xterm.element;
+    const rect = screen?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    const col = Math.floor(((clientX - rect.left) / rect.width) * this.#xterm.cols);
+    const row = Math.floor(((clientY - rect.top) / rect.height) * this.#xterm.rows);
+    if (col < 0 || col >= this.#xterm.cols || row < 0 || row >= this.#xterm.rows) return null;
+    return findLinkAtCell(this.#xterm.buffer.active, { x: col + 1, y: this.#xterm.buffer.active.viewportY + row + 1 });
   }
 }
