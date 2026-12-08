@@ -25,7 +25,8 @@ interface TokenOptions {
  * wrangler の test harness は、Worker の外への fetch を、このプロセスの `globalThis.fetch` で送る。
  */
 export class FakeAccess {
-  readonly teamDomain = "example.cloudflareaccess.com";
+  // wrangler.example.jsonc の例の値は readGateConfig が断るので、別の名前にする。
+  readonly teamDomain = "test-team.cloudflareaccess.com";
   readonly audience = randomBytes(32).toString("hex");
   readonly key = makeSigningKey("current");
   /** 公開鍵の一覧に `alg` がない鍵。 */

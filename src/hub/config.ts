@@ -36,6 +36,15 @@ const ADDRESS = /^[A-Za-z0-9.-]+:([0-9]{1,5})$/;
 const TEAM_DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/;
 const AUDIENCE = /^[0-9a-f]{64}$/;
 
+// wrangler.example.jsonc の例の値。形は正しいので、書き換え忘れると門番が黙って働くように見える。
+// 認証の前に ConfigError にして、画面に「The Hub is misconfigured」を出す。
+const EXAMPLE_TEAM_DOMAIN = "example.cloudflareaccess.com";
+const EXAMPLE_AUDIENCE = /^0{64}$/;
+/** RFC 5737 の、文書に書くためだけのアドレス。 */
+const EXAMPLE_ADDRESS = /^(192\.0\.2|198\.51\.100|203\.0\.113)\.[0-9]{1,3}:/;
+/** wrangler.example.jsonc の hostKey。使い捨てのダミーで、どのマシンのものでもない。 */
+const EXAMPLE_HOST_KEY = "AAAAC3NzaC1lZDI1NTE5AAAAICLrD2R+ttmwDKdgVcvRHvaoMVmddFjLzYvOim+BWH6C";
+
 /** RFC 4226 が勧める、種の長さ。 */
 const MIN_SEED_BYTES = 20;
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -67,6 +76,12 @@ export function readGateConfig(vars: {
   if (typeof audience !== "string" || !AUDIENCE.test(audience)) {
     throw new ConfigError("Set ACCESS_AUD to the Access app's AUD (64 hex digits)");
   }
+  if (teamDomain === EXAMPLE_TEAM_DOMAIN) {
+    throw new ConfigError("ACCESS_TEAM_DOMAIN is still the example value. Set your own Access team domain");
+  }
+  if (EXAMPLE_AUDIENCE.test(audience)) {
+    throw new ConfigError("ACCESS_AUD is still the example value. Set the AUD of your own Access app");
+  }
   return { issuer: `https://${teamDomain}`, audience, totpSeed: readSeed(vars.TOTP_SECRET) };
 }
 
@@ -85,6 +100,9 @@ function readMachine(name: string, value: unknown): Machine {
   if (typeof address !== "string" || !isAddress(address)) {
     throw new ConfigError(`Write ${path}.address as "host:port"`);
   }
+  if (EXAMPLE_ADDRESS.test(address)) {
+    throw new ConfigError(`${path}.address is still the example value. Set your own machine's host:port`);
+  }
   if (typeof user !== "string" || user === "") throw new ConfigError(`Set ${path}.user to the SSH user name`);
   return { name, address, user, hostKey: readHostKey(hostKey, `${path}.hostKey`) };
 }
@@ -100,6 +118,9 @@ function readHostKey(value: unknown, path: string): Uint8Array {
   const key = base64 === undefined ? null : decodeBase64(base64);
   if (key?.length !== ED25519_HEADER.length + 32 || ED25519_HEADER.some((byte, i) => key[i] !== byte)) {
     throw new ConfigError(`Write ${path} as "ssh-ed25519 AAAA..."`);
+  }
+  if (base64 === EXAMPLE_HOST_KEY) {
+    throw new ConfigError(`${path} is still the example value. Set your own machine's host key`);
   }
   return key;
 }

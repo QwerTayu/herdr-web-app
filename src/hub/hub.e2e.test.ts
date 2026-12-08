@@ -253,9 +253,9 @@ describe("経路", () => {
 });
 
 describe("設定", () => {
-  test("wrangler.example.jsonc の例は、そのまま読める", () => {
-    expect([...readConfig({ ...example.vars, SSH_KEY: "key" }).machines.keys()]).toEqual(["box"]);
-    expect(readGateConfig({ ...example.vars, TOTP_SECRET: "A".repeat(32) }).issuer).toBe("https://example.cloudflareaccess.com");
+  test("wrangler.example.jsonc の例は、書き換えるまで読めない", () => {
+    expect(() => readConfig({ ...example.vars, SSH_KEY: "key" })).toThrow(/MACHINES\.box\.address/);
+    expect(() => readGateConfig({ ...example.vars, TOTP_SECRET: "A".repeat(32) })).toThrow(/ACCESS_TEAM_DOMAIN/);
   });
 
   test("wrangler.example.jsonc は、Access をかける独自ドメインにだけ出す", () => {
@@ -282,7 +282,7 @@ describe("設定", () => {
     expect(broken.hub.getLogs().map(({ message }) => message).join("\n")).toMatch(place);
   }
 
-  const cut = { address: "192.0.2.1:22", user: "me", hostKey: "ssh-ed25519 AAAA" };
+  const cut = { address: "box.example.com:22", user: "me", hostKey: "ssh-ed25519 AAAA" };
   test.each<[string, (vars: Vars) => Vars, string]>([
     ["ホスト鍵が途中で切れている", (vars) => ({ ...vars, MACHINES: { box: cut } }), "MACHINES.box.hostKey"],
     ["SSH_KEY がない", ({ MACHINES }) => (MACHINES === undefined ? {} : { MACHINES }), "SSH_KEY"],
