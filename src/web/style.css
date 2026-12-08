@@ -2136,6 +2136,11 @@ small {
 .viewer-dialog .viewer-close {
   font-size: 18px;
   line-height: 1;
+  margin-left: auto;
+}
+
+.viewer-dialog .head > .tools + .viewer-close {
+  margin-left: 0;
 }
 
 .viewer-dialog.sheet-viewer {
@@ -2156,6 +2161,13 @@ small {
   height: 44px;
   padding-left: calc(12px + var(--left));
   padding-right: calc(6px + var(--right));
+}
+
+.viewer-dialog.sheet-viewer .head .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .viewer-dialog.sheet-viewer .viewer-close {
