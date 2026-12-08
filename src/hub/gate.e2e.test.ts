@@ -680,8 +680,8 @@ describe("設定が足りないか間違っていれば、登録したブラウ�
 
 test("Hub のログには、断ったわけがあり、JWT・Cookie・番号・種がない", () => {
   const log = main.hub.getLogs().map(({ level, message }) => `${level}: ${message}`).join("\n");
-  expect(log).toContain("登録を断った: locked");
-  expect(log).toContain('Access の JWT を断った: JWTClaimValidationFailed: unexpected "aud" claim value');
+  expect(log).toContain("Registration refused: locked");
+  expect(log).toContain('Rejected the Access JWT: JWTClaimValidationFailed: unexpected "aud" claim value');
   expect(log).not.toMatch(/uncaught|unhandled/i);
   expect(secrets.size).toBeGreaterThan(20);
   for (const secret of secrets) expect(log).not.toContain(secret);

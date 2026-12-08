@@ -2,7 +2,7 @@
   "id": "/",
   "name": "herdr-web-app",
   "short_name": "herdr-web",
-  "lang": "ja",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -16,15 +16,15 @@ export function whileAdmitted(isAdmitted: () => Promise<boolean>, dial: Dial): D
     let failures = 0;
     const timer = setInterval(() => {
       const answer = isAdmitted();
-      const limit = new Promise<never>((_, giveUp) => setTimeout(giveUp, ANSWER_LIMIT_MS, "答えがない"));
+      const limit = new Promise<never>((_, giveUp) => setTimeout(giveUp, ANSWER_LIMIT_MS, "no answer"));
       Promise.race([answer, limit]).catch((why) => {
-        if (++failures === MAX_FAILURES) events.ended("failed", `登録を確かめられない: ${why}`);
+        if (++failures === MAX_FAILURES) events.ended("failed", `Can't verify the registration: ${why}`);
       });
       // 遅れて届いた答えも使う。
       answer.then(
         (admitted) => {
           failures = 0;
-          if (!admitted) events.ended("failed", "ブラウザの登録がなくなったか、ログインが切れた");
+          if (!admitted) events.ended("failed", "The browser's registration is gone or the login expired");
         },
         () => {},
       );

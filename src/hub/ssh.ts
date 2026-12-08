@@ -41,7 +41,7 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
   } catch {
     // 壊れた鍵では、ssh2 は Error を返すほかに、例外を出すことも、undefined を返すこともある。
   }
-  if (!usable) throw new ConfigError("secret の SSH_KEY を秘密鍵として読めない");
+  if (!usable) throw new ConfigError("The SSH_KEY secret can't be read as a private key");
 
   return ({ opened, data, ended }) => {
     const socket = toDuplex(mesh.connect(machine.address));
@@ -52,9 +52,9 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
     let loggingIn = false;
     const lost = (detail: string) => ended(socket.readableDidRead ? "failed" : "unreachable", detail);
 
-    const deadline = setTimeout(() => lost("時間切れ"), CONNECT_TIMEOUT_MS);
+    const deadline = setTimeout(() => lost("timed out"), CONNECT_TIMEOUT_MS);
     socket.on("end", () => socket.destroy());
-    socket.on("close", () => lost("ソケットが閉じた"));
+    socket.on("close", () => lost("the socket closed"));
 
     // 鍵を取り替えるたびに起きるので、最初の 1 度だけを見る。
     client.once("handshake", () => {
@@ -87,7 +87,7 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
         });
         stream.on("close", () => {
           running = null;
-          ended(exit === 0 ? "ended" : "failed", `hc connect の終了コード: ${exit}`);
+          ended(exit === 0 ? "ended" : "failed", `hc connect exit code: ${exit}`);
         });
         opened((bytes, sent) => void stream.write(bytes, () => sent()));
       });
@@ -102,7 +102,7 @@ export async function prepareHcConnect({ machine, sshKey, mesh }: Login): Promis
         const valid = key.equals(machine.hostKey);
         verify(valid);
         // ssh2 は、断ったあとも、同じかたまりで届いた続きを読み、ログインの署名まで進む。例外で抜けて、そこで止める。
-        if (!valid) throw new Error("ホスト鍵を断った");
+        if (!valid) throw new Error("Rejected the host key");
       },
       algorithms: {
         // ssh2 は、相手が決めて送ってくる素数を確かめない。

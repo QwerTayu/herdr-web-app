@@ -300,7 +300,7 @@ describe("設定", () => {
     ["鍵でない", () => "key"],
   ])("SSH_KEY が%sなら、つながずに、設定のせいだと伝えて閉じる", async (_, sshKey) => {
     const broken = keep(await startHub({ vars: { ...vars, SSH_KEY: sshKey() }, web, main: "src/hub/dev.ts" }));
-    await expectMisconfigured(broken, /SSH_KEY を秘密鍵として読めない/);
+    await expectMisconfigured(broken, /SSH_KEY secret can't be read as a private key/);
   });
 
   test("MESH のバインディングがなければ、つながずに、設定のせいだと伝えて閉じる", async () => {
@@ -387,7 +387,7 @@ describe("ホスト鍵", () => {
   test("設定と違えば、ログインを試みずに 4001 で閉じる", async () => {
     const before = sshd.log().length;
     const browser = await open("changed-key");
-    expect(await browser.closed()).toEqual({ code: 4001, reason: "ホスト鍵が設定と合わない" });
+    expect(await browser.closed()).toEqual({ code: 4001, reason: "The host key doesn't match the configuration" });
     await waitFor("sshd が切れたことに気づく", () =>
       /Received disconnect|Connection (closed|reset) by/.test(sshd.log().slice(before)),
     );
@@ -418,35 +418,35 @@ describe("終わり方", () => {
   test("ログインを断られたら 4002 で閉じる", async () => {
     const before = sshd.log().length;
     const browser = await open("other-user");
-    expect(await browser.closed()).toEqual({ code: 4002, reason: "SSH のログインを断られた" });
+    expect(await browser.closed()).toEqual({ code: 4002, reason: "SSH login was refused" });
     expect(sshd.log().slice(before)).toMatch(LOGIN_ATTEMPT);
   });
 
   test("sshd が、ログインを断る返事の代わりに SSH を切っても、4002 で閉じる", async () => {
     const browser = await open("one-try");
-    expect(await browser.closed()).toEqual({ code: 4002, reason: "SSH のログインを断られた" });
+    expect(await browser.closed()).toEqual({ code: 4002, reason: "SSH login was refused" });
     await waitFor("sshd のログに出る", () => oneTrySshd.log().includes("Too many authentication failures"));
   });
 
   test("ホスト鍵を確かめる前に相手が SSH を切ったら、4002 ではなく 1011 で閉じる", async () => {
     const browser = await open("refuses-handshake");
-    expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
+    expect(await browser.closed()).toEqual({ code: 1011, reason: "The connection to the machine dropped" });
   });
 
   test("ログインの途中で回線が切れただけなら、4002 ではなく 1011 で閉じる", async () => {
     const browser = await open("vanishing");
-    expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
+    expect(await browser.closed()).toEqual({ code: 1011, reason: "The connection to the machine dropped" });
   });
 
   test("マシンに届かなければ 4003 で閉じる", async () => {
     const browser = await open("closed");
-    expect(await browser.closed()).toEqual({ code: 4003, reason: "マシンに届かない" });
+    expect(await browser.closed()).toEqual({ code: 4003, reason: "Can't reach the machine" });
   });
 
   test("hc connect が終わったら、残りの出力を届けてから 1000 で閉じ、SSH も切る", async () => {
     const browser = await openBox();
     browser.send("exit 0");
-    expect(await browser.closed()).toEqual({ code: 1000, reason: "マシンの側が終わった" });
+    expect(await browser.closed()).toEqual({ code: 1000, reason: "The machine side ended" });
     expect(browser.text()).toBe(`${HELLO_REPLY}bye`);
     await waitFor("SSH が切れる", () => box.open === 0);
   });
@@ -454,13 +454,13 @@ describe("終わり方", () => {
   test("hc connect が失敗で終わったら 1011 で閉じる", async () => {
     const browser = await openBox();
     browser.send("exit 3");
-    expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
+    expect(await browser.closed()).toEqual({ code: 1011, reason: "The connection to the machine dropped" });
   });
 
   test("使っている途中で SSH が切れたら 1011 で閉じる", async () => {
     const browser = await openBox();
     box.cut();
-    expect(await browser.closed()).toEqual({ code: 1011, reason: "マシンとの接続が切れた" });
+    expect(await browser.closed()).toEqual({ code: 1011, reason: "The connection to the machine dropped" });
   });
 
   // 急いで切ると、数十回に 1 回だけ失われる。くり返して確かめる。
@@ -539,7 +539,7 @@ describe.runIf(process.env.HUB_SLOW_TESTS)("時間切れと合図", () => {
 
 test("ここまでの Hub のログに、捕まえていない例外も秘密鍵もない", () => {
   const log = hub.getLogs().map(({ level, message }) => `${level}: ${message}`);
-  expect(log).toContain("warn: ホスト鍵が設定と合わない（4001）: Host denied (verification failed)");
+  expect(log).toContain("warn: The host key doesn't match the configuration (4001): Host denied (verification failed)");
   expect(log.join("\n")).not.toMatch(/uncaught|unhandled/i);
   for (const line of loginKey.privateKey.trim().split("\n")) expect(log.join("\n")).not.toContain(line);
 });

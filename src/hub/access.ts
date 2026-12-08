@@ -51,7 +51,7 @@ export async function readSignIn(request: Request, { issuer, audience }: GateCon
   } catch (error) {
     if (!BAD_TOKEN.some((type) => error instanceof type)) throw error;
     // 「unexpected "aud" claim value」のような文で、JWT の中身は入らない。
-    console.warn(`Access の JWT を断った: ${error}`);
+    console.warn(`Rejected the Access JWT: ${error}`);
     return null;
   }
 }

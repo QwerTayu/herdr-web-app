@@ -136,7 +136,7 @@ async function expectNoTerminals(on = page): Promise<void> {
 /** 新しく開いたページは、前に見ていた端末から始まる。狭い画面では、一覧に戻らないと見えない。 */
 async function showList(): Promise<void> {
   await page.waitForSelector(".workspace");
-  if (await page.$('[data-wide="false"][data-view="terminal"]')) await button("‹ 一覧").click();
+  if (await page.$('[data-wide="false"][data-view="terminal"]')) await button("‹ List").click();
 }
 
 /** 一覧から端末を選び、1 行打つ。 */
@@ -201,7 +201,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await page.goto(HUB);
     assert.equal(new URL(page.url()).hostname, access.teamDomain);
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     await shoot(`${name}-1-register`);
     assert.equal(box.accepted, before);
   });
@@ -218,18 +218,18 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
 
   await step("ソフトキーボードで低くなっても、欄・知らせ・ボタンが見えている", async () => {
     await enter("12345");
-    await shown("6 桁の数字を入れてください。");
+    await shown("Enter a 6-digit number.");
     await page.evaluate('document.documentElement.style.setProperty("--view-height", "400px")');
     const boxes = await page.$$eval(".registration > *", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
     assert.ok(boxes.every(({ top, bottom }) => top >= 0 && bottom <= 400), JSON.stringify(boxes));
     await shoot(`${name}-2-keyboard`);
     await page.reload();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
   });
 
   await step("番号を間違えると、そう出て、欄が空になる", async () => {
     assert.equal(await register(phone.wrongCode()), 403);
-    await shown("番号が違うか、もう使われています。");
+    await shown("The code is wrong or already used.");
     assert.equal(await page.$eval("#code", (node: any) => node.value), "");
     await shoot(`${name}-3-wrong`);
   });
@@ -237,20 +237,20 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
   await step("ログインが切れていれば、ログインを頼む。ページを開き直すと、Access の画面が出る", async () => {
     edge.signedIn = false;
     await enter(phone.code());
-    await shown("ログインが必要です。");
-    await button("ログインする").click();
+    await shown("Login required.");
+    await button("Log in").click();
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
   });
 
   await step("5 回間違えると、いつまで待つかが出て、正しい番号も断られる", async () => {
     for (let failures = 2; failures <= 4; failures++) assert.equal(await register(phone.wrongCode()), 403);
     assert.equal(await register(phone.wrongCode()), 429);
-    const text = await shown("登録を止めています。");
+    const text = await shown("Registration is locked");
     assert.equal(await register(phone.code()), 429);
     await shoot(`${name}-4-locked`);
     await forgetCodes();
-    return /間違いが続いたので.*/.exec(text)?.[0];
+    return /Registration is locked.*/.exec(text)?.[0];
   });
 
   await step("正しい番号で登録すると一覧が出て、端末に打てる。xterm の色も付く", async () => {
@@ -282,7 +282,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     });
     const startedAt = performance.now();
     if (viewport.hasTouch) {
-      const [chooser] = await Promise.all([page.waitForFileChooser(), button("ファイル").click()]);
+      const [chooser] = await Promise.all([page.waitForFileChooser(), button("Files").click()]);
       await chooser.accept(paths);
     } else {
       await dropFiles(page, ".xterm-screen", ...paths);
@@ -304,13 +304,13 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     edge.signedInUntil = Date.now() + 5_000;
     await page.reload();
     await shown("fake>");
-    await shown("ログインが必要です。", page, 30_000);
+    await shown("Login required.", page, 30_000);
     const late = Date.now() - edge.signedInUntil;
     assert.ok(late >= 0);
     await expectNoTerminals();
     await until("SSH が切れる", () => box.open, (open) => open === 0);
     await shoot(`${name}-6-signed-out`);
-    await button("ログインする").click();
+    await button("Log in").click();
     await signIn();
     await shown("fake>");
     return `期限から ${late} ms で切れた`;
@@ -345,18 +345,18 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     page = await open(context, viewport);
     await page.goto(HUB);
     await showList();
-    await button("このブラウザの登録を外す").click();
-    await shown("Access からもログアウトしますか。");
+    await button("Remove this browser's registration").click();
+    await shown("log out of Access too?");
     await shoot(`${name}-7-unregister`);
     const heights = await page.$$eval(".unregister-ask button", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().height));
     assert.ok(heights.length === 2 && heights.every((height) => height >= 44), String(heights));
-    await button("やめる").click();
+    await button("Cancel").click();
     await page.waitForSelector(".unregister");
 
     edge.signedIn = false;
-    await button("このブラウザの登録を外す").click();
-    await button("外す").click();
-    await shown("まだ外せていません。");
+    await button("Remove this browser's registration").click();
+    await button("Remove").click();
+    await shown("been removed yet.");
     assert.equal((await registrationCookies(context)).length, 1);
     await expectNoTerminals();
     edge.signedIn = true;
@@ -367,12 +367,12 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("fake>", other);
     await page.bringToFront();
 
-    await button("このブラウザの登録を外す").click();
-    await button("外す").click();
+    await button("Remove this browser's registration").click();
+    await button("Remove").click();
     const startedAt = performance.now();
     await shown("logged out");
     assert.deepEqual(await registrationCookies(context), []);
-    await shown("このブラウザを登録する", other, 3_000);
+    await shown("Register this browser", other, 3_000);
     const elapsed = Math.round(performance.now() - startedAt);
     for (const tab of [other, page]) await expectNoTerminals(tab);
     await until("SSH がすべて切れる", () => box.open, (open) => open === 0);
@@ -384,15 +384,15 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await page.bringToFront();
     await shoot(`${name}-8-other-tab`);
     await enter("123456");
-    await shown("ログインが必要です。");
-    await button("ログインする").click();
+    await shown("Login required.");
+    await button("Log in").click();
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     return `ほかのタブは ${elapsed} ms で移った`;
   });
 
   await step("すべての登録を外すと、置いてきたブラウザの端末も、隠れて接続を休んでいるものも消え、登録し直しになる", async () => {
-    const opener = "すべてのブラウザの登録を外す";
+    const opener = "Remove all browsers' registrations";
     await forgetCodes();
     assert.equal(await register(phone.code()), 204);
     const here = page;
@@ -400,34 +400,34 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     // 5 分ごとの確かめを、2 秒ごとにする。
     const resting = await leaveOpen("const every = setInterval; setInterval = (run, ms) => every(run, ms === 300_000 ? 2_000 : ms);");
     await resting.browserContext().newPage();
-    await shown("画面が隠れている間は、接続を休みます。", resting);
+    await shown("The connection pauses while the screen is hidden.", resting);
     assert.match(await htmlOf(resting), /you typed: secret/);
     await until("隠れたタブの SSH が切れる", () => box.open, (open) => open === 2);
     page = here;
     await page.bringToFront();
-    await shown("接続中");
+    await shown("Connected");
 
     const [single, all] = await rectsOf(".unregister");
     assert.ok(single.height >= 44 && all.height >= 44 && all.top - single.bottom >= 16, JSON.stringify([single, all]));
     await shoot(`${name}-9-list`);
     await press(viewport, opener);
-    await shown("すべてのブラウザの登録を、このブラウザも含めて外し");
-    assert.equal(await focused(), "やめる");
+    await shown("Remove the registrations of all browsers, including this one");
+    assert.equal(await focused(), "Cancel");
     const answers = await rectsOf(".unregister-ask button");
     assert.ok(answers.length === 2 && answers.every(({ height, bottom }) => height >= 44 && bottom <= viewport.height), JSON.stringify(answers));
     await shoot(`${name}-10-unregister-all`);
-    await press(viewport, "やめる");
+    await press(viewport, "Cancel");
     assert.equal(await focused(), opener);
 
     const before = box.accepted;
     await press(viewport, opener);
-    await press(viewport, "すべて外す");
+    await press(viewport, "Remove all");
     const startedAt = performance.now();
     await shown("logged out");
     assert.deepEqual(await registrationCookies(context), []);
-    await shown("ログインが必要です。", resting);
+    await shown("Login required.", resting);
     await expectNoTerminals(resting);
-    await shown("ログインが必要です。", left, 20_000);
+    await shown("Login required.", left, 20_000);
     const elapsed = Math.round(performance.now() - startedAt);
     await expectNoTerminals(left);
     assert.equal(box.accepted, before);
@@ -435,14 +435,14 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
 
     page = left;
     await page.bringToFront();
-    await button("ログインする").click();
+    await button("Log in").click();
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     for (const other of [left, resting]) await other.browserContext().close();
     page = here;
     await page.goto(HUB);
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     return `置いてきたブラウザは ${elapsed} ms で移った`;
   });
 
@@ -451,7 +451,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await forgetCodes();
       assert.equal(await register(phone.code()), 204);
       await useTerminal(viewport, "secret");
-      if (viewport.hasTouch) await button("‹ 一覧").click();
+      if (viewport.hasTouch) await button("‹ List").click();
     };
     const unregister = async (opener: string, confirm: string) => {
       await button(opener).click();
@@ -461,40 +461,40 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     };
     await registerAgain();
     edge.losesAnswers = true;
-    await unregister("すべてのブラウザの登録を外す", "すべて外す");
-    await shown("ほかのブラウザの登録を外せたかどうかわかりません。");
+    await unregister("Remove all browsers' registrations", "Remove all");
+    await shown("unclear whether the other browsers' registrations were removed.");
     edge.losesAnswers = false;
     await expectNoTerminals();
     await shoot(`${name}-11-answer-lost`);
     // 開き直すと、外そうとしたことは忘れる。ログアウトはできる。
     await page.reload();
-    assert.doesNotMatch(await shown("このブラウザを登録する"), /わかりません/);
-    await button("ログアウトする").click();
+    assert.doesNotMatch(await shown("Register this browser"), /unclear whether/);
+    await button("Log out").click();
     await shown("logged out");
     await page.goto(HUB);
     await signIn();
 
     await registerAgain();
     await page.setOfflineMode(true);
-    await unregister("このブラウザの登録を外す", "外す");
-    await shown("Hub から答えがないので");
-    await button("やめる").click();
+    await unregister("Remove this browser's registration", "Remove");
+    await shown("No answer from the Hub, so");
+    await button("Cancel").click();
     await page.waitForSelector(".unregister");
     // ほかのタブからの知らせ。やめたあとなので、ログアウトはしない。
     await page.evaluate('new BroadcastChannel("herdr-web-app").postMessage({ kind: "registrationNeeded" })');
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     await page.setOfflineMode(false);
     await page.reload();
-    await shown("接続中");
+    await shown("Connected");
 
     edge.losesAnswers = true;
-    await unregister("このブラウザの登録を外す", "外す");
+    await unregister("Remove this browser's registration", "Remove");
     await shown("logged out");
     edge.losesAnswers = false;
     await expectNoTerminals();
     await page.goto(HUB);
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
   });
 
   await step("Content-Security-Policy は、この画面が使うものを 1 つも止めず、外のホストは止める", async () => {
@@ -537,7 +537,7 @@ async function testInstallable(): Promise<void> {
   page = await open(browser.defaultBrowserContext(), DEVICES.desktop);
   await page.goto(HUB);
   await signIn();
-  await shown("このブラウザを登録する");
+  await shown("Register this browser");
   const cdp = await page.createCDPSession();
 
   await step("Access の内側のマニフェストとアイコンを Chrome が読み、アプリとして入れられると答える", async () => {
@@ -563,7 +563,7 @@ async function testInstallable(): Promise<void> {
     const ios = await open(page.browserContext(), DEVICES.desktop);
     await ios.evaluateOnNewDocument("navigator.standalone = false");
     await ios.goto(HUB);
-    await shown("このブラウザを登録する", ios);
+    await shown("Register this browser", ios);
     assert.deepEqual(Buffer.from((await iconOf(ios)).replace("data:image/png;base64,", ""), "base64"), readFileSync(TOUCH_ICON));
     await ios.close();
     await page.bringToFront();
@@ -576,12 +576,12 @@ async function testInstallable(): Promise<void> {
     await until("ログインの画面に転送されて止まる", () => problems.splice(0), (found) => found.some((what) => what.startsWith("CSP: manifest-src")));
     edge.signedIn = true;
     assert.equal(await register(phone.code()), 204);
-    await shown("接続中");
+    await shown("Connected");
     problems.length = 0;
   });
 
   await step("タブには「読み直す」を出さない。service worker もない", async () => {
-    assert.doesNotMatch(await textOf(page), /読み直す/);
+    assert.doesNotMatch(await textOf(page), /Reload/);
     assert.equal(await serviceWorkers(), 0);
   });
   await page.close();
@@ -601,23 +601,23 @@ async function testApp(): Promise<void> {
 
   await step("ログインすると窓の中で戻り、登録の画面から読み直せる", async () => {
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     assert.equal(await standalone(), true);
     const [reload] = await rectsOf(".reload");
     assert.ok(reload.height >= 44, JSON.stringify(reload));
     await shoot("app-1-register");
-    await reloadWith("読み直す");
-    await shown("このブラウザを登録する");
+    await reloadWith("Reload");
+    await shown("Register this browser");
   });
 
   await step("一覧の終わりでは、登録を外すボタンの上に「読み直す」がある", async () => {
     assert.equal(await register(phone.code()), 204);
-    await shown("接続中");
+    await shown("Connected");
     const [reload, single] = [...(await rectsOf(".reload")), ...(await rectsOf(".unregister"))];
     assert.ok(reload.height >= 44 && single.top - reload.bottom >= 16, JSON.stringify([reload, single]));
     await shoot("app-2-list");
-    await reloadWith("読み直す");
-    await shown("接続中");
+    await reloadWith("Reload");
+    await shown("Connected");
     await useTerminal(DEVICES.iphone, "hello");
     await shoot("app-3-terminal");
   });
@@ -630,9 +630,9 @@ async function testApp(): Promise<void> {
       void request.continue();
     });
     const screens = [
-      { text: "Hub に届きません。", label: "読み直す", answer: { status: 503 } },
-      { text: "Hub の設定が間違っています。", label: "もう一度試す", answer: { status: 500, body: '{"reason":"misconfigured","problem":"ACCESS_AUD"}' } },
-      { text: "ログインが必要です。", label: "ログインする", answer: { status: 401 } },
+      { text: "Can't reach the Hub.", label: "Reload", answer: { status: 503 } },
+      { text: "The Hub is misconfigured.", label: "Try again", answer: { status: 500, body: '{"reason":"misconfigured","problem":"ACCESS_AUD"}' } },
+      { text: "Login required.", label: "Log in", answer: { status: 401 } },
     ];
     for (const [index, { text, label, answer }] of screens.entries()) {
       refusal = answer;
@@ -643,28 +643,28 @@ async function testApp(): Promise<void> {
       await shown(text);
     }
     refusal = null;
-    await reloadWith("ログインする");
+    await reloadWith("Log in");
     await shown("fake>");
   });
 
   await step("登録を外してログアウトしても、窓の中でログインの画面に着き、ログインし直すと戻る", async () => {
-    await button("‹ 一覧").click();
+    await button("‹ List").click();
     const cookies = async () => (await page.browserContext().cookies()).map(({ name }) => name).sort();
     assert.deepEqual(await cookies(), ["CF_Authorization", "__Host-registration"]);
-    await button("このブラウザの登録を外す").click();
-    await button("外す").click();
+    await button("Remove this browser's registration").click();
+    await button("Remove").click();
     await page.waitForSelector("#enter");
     assert.equal(new URL(page.url()).hostname, access.teamDomain);
     assert.equal(edge.signedIn, false);
     assert.deepEqual(await cookies(), []);
     await shoot("app-5-signed-out");
     await signIn();
-    await shown("このブラウザを登録する");
-    await button("ログアウトする").click();
+    await shown("Register this browser");
+    await button("Log out").click();
     await page.waitForSelector("#enter");
     assert.equal(edge.signedIn, false);
     await signIn();
-    await shown("このブラウザを登録する");
+    await shown("Register this browser");
     assert.equal(await standalone(), true);
     assert.equal(await serviceWorkers(), 0);
     assert.deepEqual(problems, []);

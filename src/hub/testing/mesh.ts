@@ -5,7 +5,7 @@ export default {
   fetch: () => new Response("Not Found", { status: 404 }),
   async connect(inbound) {
     const { localAddress } = await inbound.opened;
-    if (localAddress === undefined) throw new Error("つなぎ先がわからない");
+    if (localAddress === undefined) throw new Error("Unknown destination");
     const outbound = connect(localAddress);
     await Promise.allSettled([
       inbound.readable.pipeTo(outbound.writable),

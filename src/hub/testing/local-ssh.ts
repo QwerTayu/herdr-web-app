@@ -7,7 +7,7 @@ import { join } from "node:path";
 export async function waitFor(what: string, done: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!done()) {
-    if (Date.now() > deadline) throw new Error(`待っても起きなかった: ${what}`);
+    if (Date.now() > deadline) throw new Error(`Didn't happen in time: ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
@@ -27,7 +27,7 @@ export function makeKey(dir: string, name: string, type = "ed25519"): KeyPair {
 async function listen(server: Server, port = 0): Promise<number> {
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("ポートがわからない");
+  if (address === null || typeof address === "string") throw new Error("Unknown port");
   return address.port;
 }
 
@@ -81,8 +81,8 @@ export async function startSshd(options: {
   sshd.stderr.on("data", (chunk) => {
     log += chunk;
   });
-  await waitFor("sshd が待ち始める", () => {
-    if (sshd.exitCode !== null) throw new Error(`sshd が始まらない: ${log}`);
+  await waitFor("sshd starts listening", () => {
+    if (sshd.exitCode !== null) throw new Error(`sshd didn't start: ${log}`);
     return log.includes("Server listening on");
   });
   return { port, log: () => log, stop: () => void sshd.kill() };

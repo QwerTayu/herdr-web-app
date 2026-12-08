@@ -84,7 +84,7 @@ function refuseMethod(allowed: string): Response {
 
 /** 途中で失敗したリクエストは、通さない。 */
 function explainFailure(error: unknown): Response {
-  console.error(`リクエストに答えられない: ${error}`);
+  console.error(`Couldn't answer the request: ${error}`);
   return error instanceof ConfigError ? refuseMisconfigured(error.message) : refuse("unavailable");
 }
 

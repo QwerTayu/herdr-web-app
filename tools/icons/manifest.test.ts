@@ -18,7 +18,7 @@ function describePng(png: Buffer) {
 
 test("マニフェストから、ブラウザの帯のないアプリとして入れられる", () => {
   const at = (path: string) => new URL(path, "https://hub.example.com/manifest.webmanifest");
-  expect(manifest).toMatchObject({ name: "herdr-web-app", display: "standalone", lang: "ja" });
+  expect(manifest).toMatchObject({ name: "herdr-web-app", display: "standalone", lang: "en" });
   expect(at(manifest.id).origin).toBe("https://hub.example.com");
   expect(at(manifest.start_url).href.startsWith(at(manifest.scope).href)).toBe(true);
   // ホーム画面では、長い名前は途中で切れる。

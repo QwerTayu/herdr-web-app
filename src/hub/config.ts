@@ -48,9 +48,9 @@ const ED25519_HEADER = Uint8Array.of(0, 0, 0, 11, ...new TextEncoder().encode("s
 
 /** Worker の vars と secret を確かめて型に直す。1 か所でも間違っていれば ConfigError にする。 */
 export function readConfig(vars: { readonly MACHINES?: unknown; readonly SSH_KEY?: unknown }): HubConfig {
-  if (typeof vars.SSH_KEY !== "string" || vars.SSH_KEY === "") throw new ConfigError("secret の SSH_KEY がない");
+  if (typeof vars.SSH_KEY !== "string" || vars.SSH_KEY === "") throw new ConfigError("The SSH_KEY secret is missing");
   const machines = Object.entries(readRecord(vars.MACHINES, "MACHINES")).map(([name, value]) => readMachine(name, value));
-  if (machines.length === 0) throw new ConfigError("MACHINES にマシンがない");
+  if (machines.length === 0) throw new ConfigError("MACHINES has no machines");
   return { machines: new Map(machines.map((machine) => [machine.name, machine])), sshKey: vars.SSH_KEY };
 }
 
@@ -62,10 +62,10 @@ export function readGateConfig(vars: {
 }): GateConfig {
   const { ACCESS_TEAM_DOMAIN: teamDomain, ACCESS_AUD: audience } = vars;
   if (typeof teamDomain !== "string" || !TEAM_DOMAIN.test(teamDomain)) {
-    throw new ConfigError("ACCESS_TEAM_DOMAIN を「<team 名>.cloudflareaccess.com」の形で書く");
+    throw new ConfigError("Write ACCESS_TEAM_DOMAIN as <team name>.cloudflareaccess.com");
   }
   if (typeof audience !== "string" || !AUDIENCE.test(audience)) {
-    throw new ConfigError("ACCESS_AUD に、Access のアプリの AUD（64 桁の 16 進数）を書く");
+    throw new ConfigError("Set ACCESS_AUD to the Access app's AUD (64 hex digits)");
   }
   return { issuer: `https://${teamDomain}`, audience, totpSeed: readSeed(vars.TOTP_SECRET) };
 }
@@ -73,19 +73,19 @@ export function readGateConfig(vars: {
 function readSeed(value: unknown): Uint8Array {
   const seed = typeof value === "string" ? decodeBase32(value.trim()) : null;
   if (seed === null || seed.length < MIN_SEED_BYTES) {
-    throw new ConfigError(`secret の TOTP_SECRET を、${MIN_SEED_BYTES} バイト以上の base32 で入れる`);
+    throw new ConfigError(`Set the TOTP_SECRET secret to base32 of at least ${MIN_SEED_BYTES} bytes`);
   }
   return seed;
 }
 
 function readMachine(name: string, value: unknown): Machine {
-  if (!NAME.test(name)) throw new ConfigError("MACHINES の名前を、英字で始まる英数字と - と _ で書く");
+  if (!NAME.test(name)) throw new ConfigError("Write MACHINES names with letters, digits, - and _, starting with a letter");
   const path = `MACHINES.${name}`;
   const { address, user, hostKey } = readRecord(value, path);
   if (typeof address !== "string" || !isAddress(address)) {
-    throw new ConfigError(`${path}.address を「ホスト:ポート」の形で書く`);
+    throw new ConfigError(`Write ${path}.address as "host:port"`);
   }
-  if (typeof user !== "string" || user === "") throw new ConfigError(`${path}.user に SSH のユーザー名を書く`);
+  if (typeof user !== "string" || user === "") throw new ConfigError(`Set ${path}.user to the SSH user name`);
   return { name, address, user, hostKey: readHostKey(hostKey, `${path}.hostKey`) };
 }
 
@@ -99,7 +99,7 @@ function readHostKey(value: unknown, path: string): Uint8Array {
   const base64 = typeof value === "string" ? PUBLIC_KEY_LINE.exec(value.trim())?.[1] : undefined;
   const key = base64 === undefined ? null : decodeBase64(base64);
   if (key?.length !== ED25519_HEADER.length + 32 || ED25519_HEADER.some((byte, i) => key[i] !== byte)) {
-    throw new ConfigError(`${path} を「ssh-ed25519 AAAA...」の形で書く`);
+    throw new ConfigError(`Write ${path} as "ssh-ed25519 AAAA..."`);
   }
   return key;
 }
@@ -132,7 +132,7 @@ function decodeBase32(value: string): Uint8Array | null {
 
 function readRecord(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new ConfigError(`${path} をオブジェクトで書く`);
+    throw new ConfigError(`Write ${path} as an object`);
   }
   return Object.fromEntries(Object.entries(value));
 }

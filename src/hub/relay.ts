@@ -23,13 +23,13 @@ export class Relay extends DurableObject<Env> {
     server.accept();
     try {
       const mesh = this.env.MESH;
-      if (!mesh) throw new ConfigError("wrangler.jsonc の vpc_networks に、binding が MESH のものがない");
+      if (!mesh) throw new ConfigError("vpc_networks in wrangler.jsonc has no entry with binding MESH");
       const dial = await prepareHcConnect({ machine, sshKey: config.sshKey, mesh });
       pipe(server, whileAdmitted(isAdmitted, dial));
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       // ブラウザの WebSocket には、断った HTTP の答えが見えない。開いてから、わけを付けて閉じる。
-      console.error(`Hub の設定が間違っている: ${error.message}`);
+      console.error(`The Hub is misconfigured: ${error.message}`);
       server.close(ENDINGS.misconfigured.code, ENDINGS.misconfigured.reason);
     }
     return new Response(null, { status: 101, webSocket: browser });

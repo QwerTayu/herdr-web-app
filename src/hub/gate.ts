@@ -64,7 +64,7 @@ export class Gate extends DurableObject<Env> {
       next.lockedUntil,
     );
     if (result.kind !== "accepted") {
-      console.warn(`登録を断った: ${result.kind}、続けて ${next.failures} 回目の間違い`);
+      console.warn(`Registration refused: ${result.kind}, mistake #${next.failures} in a row`);
       return result;
     }
     if (replaces !== null) this.unregister(replaces, subject);

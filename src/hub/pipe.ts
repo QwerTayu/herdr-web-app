@@ -3,14 +3,14 @@
  * 理由は画面にそのまま出せるように、アドレス・ユーザー名・秘密の値を入れない。
  */
 export const ENDINGS = {
-  ended: { code: 1000, reason: "マシンの側が終わった" },
-  left: { code: 1000, reason: "ブラウザが閉じた" },
-  hostKeyMismatch: { code: 4001, reason: "ホスト鍵が設定と合わない" },
-  loginRefused: { code: 4002, reason: "SSH のログインを断られた" },
-  unreachable: { code: 4003, reason: "マシンに届かない" },
-  misconfigured: { code: 4004, reason: "Hub の設定が間違っている" },
-  overflow: { code: 1011, reason: "マシンに送りきれないデータが溜まった" },
-  failed: { code: 1011, reason: "マシンとの接続が切れた" },
+  ended: { code: 1000, reason: "The machine side ended" },
+  left: { code: 1000, reason: "The browser closed" },
+  hostKeyMismatch: { code: 4001, reason: "The host key doesn't match the configuration" },
+  loginRefused: { code: 4002, reason: "SSH login was refused" },
+  unreachable: { code: 4003, reason: "Can't reach the machine" },
+  misconfigured: { code: 4004, reason: "The Hub is misconfigured" },
+  overflow: { code: 1011, reason: "Too much unsent data piled up for the machine" },
+  failed: { code: 1011, reason: "The connection to the machine dropped" },
 } as const;
 
 export type Ending = keyof typeof ENDINGS;
@@ -61,7 +61,7 @@ export function pipe(browser: Browser, dial: Dial): void {
     clearTimeout(silence);
     hangUp();
     const { code, reason } = ENDINGS[ending];
-    if (code !== 1000) console.warn(`${reason}（${code}）: ${detail}`);
+    if (code !== 1000) console.warn(`${reason} (${code}): ${detail}`);
     try {
       browser.close(code, reason);
     } catch {
@@ -112,7 +112,7 @@ export function pipe(browser: Browser, dial: Dial): void {
     heard();
     const message = typeof data === "string" ? new Blob([data]) : data;
     unsent += message instanceof Blob ? message.size : message.byteLength;
-    if (unsent > MAX_UNSENT_BYTES) return end("overflow", `${unsent} バイト`);
+    if (unsent > MAX_UNSENT_BYTES) return end("overflow", `${unsent} bytes`);
     inOrder(async () => {
       const bytes = new Uint8Array(message instanceof Blob ? await message.arrayBuffer() : message);
       if (state.kind === "connecting") state.waiting.push(bytes);

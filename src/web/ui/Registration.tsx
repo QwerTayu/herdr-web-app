@@ -3,7 +3,7 @@ import type { App, Attempt } from "../app.ts";
 import { type Browsers, signOut } from "../hub.ts";
 import { Reload } from "./Reload.tsx";
 
-/** 1Password の番号で、このブラウザを登録する画面。 */
+/** 1Password の番号で、Register this browser画面。 */
 export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt }) {
   const field = useRef<HTMLInputElement>(null);
   const sending = attempt.kind === "sending";
@@ -21,19 +21,19 @@ export function RegistrationForm({ app, attempt }: { app: App; attempt: Attempt 
         void app.register(field.current?.value ?? "");
       }}
     >
-      <h1>このブラウザを登録する</h1>
-      <label for="code">1Password に出ている 6 桁の番号を入れてください。登録は 30 日で切れます。</label>
+      <h1>Register this browser</h1>
+      <label for="code">Enter the 6-digit code shown in 1Password. Registration expires after 30 days.</label>
       <input ref={field} id="code" name="otp" type="text" inputMode="numeric" autocomplete="one-time-code" />
       <p class="problem" role="alert">
         {problemOf(attempt)}
       </p>
       <button type="submit" disabled={sending}>
-        {sending ? "確かめています" : "登録する"}
+        {sending ? "Checking…" : "Register"}
       </button>
       <Reload />
       {/* 共用の PC で登録がなくなり、登録し直さずに離れる人のため。 */}
       <button type="button" disabled={sending} onClick={signOut}>
-        ログアウトする
+        Log out
       </button>
     </form>
   );
@@ -45,15 +45,15 @@ function problemOf(attempt: Attempt): string | null {
     case "sending":
       return null;
     case "unregisterRefused":
-      return "このブラウザの登録がなくなっていたので、ほかのブラウザの登録を外せたかどうかわかりません。登録し直してから、もう一度外してください。";
+      return "This browser's registration was gone, so it's unclear whether the other browsers' registrations were removed. Register again, then remove them again.";
     case "notACode":
-      return "6 桁の数字を入れてください。";
+      return "Enter a 6-digit number.";
     case "wrongCode":
-      return "番号が違うか、もう使われています。1Password に今出ている番号を入れてください。";
+      return "The code is wrong or already used. Enter the code 1Password shows now.";
     case "locked":
-      return `間違いが続いたので、登録を止めています。${clockAfter(attempt.until)} になったら、もう一度試してください。`;
+      return `Registration is locked after repeated mistakes. Try again after ${clockAfter(attempt.until)}.`;
     case "failed":
-      return "Hub から答えがありませんでした。1Password の次の番号で、もう一度試してください。";
+      return "No answer from the Hub. Try again with the next code from 1Password.";
   }
 }
 
@@ -62,19 +62,19 @@ export function clockAfter(time: number): string {
   const minute = new Date(Math.ceil(time / 60_000) * 60_000);
   const isToday = minute.toDateString() === new Date().toDateString();
   const day = isToday ? {} : ({ month: "long", day: "numeric" } as const);
-  return minute.toLocaleString("ja-JP", { ...day, hour: "numeric", minute: "2-digit" });
+  return minute.toLocaleString("en-US", { ...day, hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ");
 }
 
 const WORDS: Record<Browsers, { readonly open: string; readonly ask: string; readonly confirm: string }> = {
   this: {
-    open: "このブラウザの登録を外す",
-    ask: "このブラウザの登録を外し、Access からもログアウトしますか。また使うときは、ログインと 1Password の番号が要ります。ほかの端末でも、ログインし直しになることがあります。",
-    confirm: "外す",
+    open: "Remove this browser's registration",
+    ask: "Remove this browser's registration and log out of Access too? To use it again you'll need to log in and enter a 1Password code. Other devices may need to log in again as well.",
+    confirm: "Remove",
   },
   all: {
-    open: "すべてのブラウザの登録を外す",
-    ask: "すべてのブラウザの登録を、このブラウザも含めて外し、Access からもログアウトしますか。開いている端末は、どのブラウザでも 15 秒ほどで使えなくなりますが、中のプログラムは動き続けます。また使うときは、ブラウザごとに、ログインと 1Password の新しい番号が要ります。",
-    confirm: "すべて外す",
+    open: "Remove all browsers' registrations",
+    ask: "Remove the registrations of all browsers, including this one, and log out of Access too? Open terminals stop working in every browser within about 15 seconds, but the programs inside keep running. To use it again, each browser needs a login and a new 1Password code.",
+    confirm: "Remove all",
   },
 };
 
@@ -115,8 +115,8 @@ function Ask({ app, browsers, onCancel }: AskProps) {
   const { open, ask, confirm } = WORDS[browsers];
   const text = {
     asking: ask,
-    sending: "外しています。",
-    failed: "Hub から答えがないので、外せたかどうかわかりません。もう一度外してください。",
+    sending: "Removing…",
+    failed: "No answer from the Hub, so it's unclear whether it was removed. Remove it again.",
   }[step];
   const unregister = async () => {
     setStep("sending");
@@ -128,7 +128,7 @@ function Ask({ app, browsers, onCancel }: AskProps) {
         {text}
       </p>
       <button type="button" ref={cancel} disabled={step === "sending"} onClick={onCancel}>
-        やめる
+        Cancel
       </button>
       <button type="button" class={browsers} disabled={step === "sending"} onClick={() => void unregister()}>
         {confirm}
