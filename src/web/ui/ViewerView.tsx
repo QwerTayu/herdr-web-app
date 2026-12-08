@@ -16,6 +16,7 @@ import { type Rect, viewerName } from "../layout.ts";
 import { useStore } from "../store.ts";
 import type { ViewedViewer } from "../view.ts";
 import type { ViewerModel } from "../viewers.ts";
+import { ChangesBody, ChangesHead, ChangesKeys, pressChangesKey } from "./ChangesView.tsx";
 import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { MarkdownBody, MarkdownHead, MarkdownKeys, pressMarkdownKey } from "./MarkdownView.tsx";
@@ -62,9 +63,11 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
           ? pressPdfKey(model, event)
           : model?.kind === "git-graph"
             ? pressGitKey(model, event)
-            : model?.kind === "markdown"
-              ? pressMarkdownKey(model, event)
-              : model?.kind === "image" && pressImageKey(model, event)
+            : model?.kind === "changes"
+              ? pressChangesKey(model, event)
+              : model?.kind === "markdown"
+                ? pressMarkdownKey(model, event)
+                : model?.kind === "image" && pressImageKey(model, event)
       }
     >
       <div class="pane">
@@ -75,6 +78,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
               <PdfHead model={model} />
             ) : model?.kind === "git-graph" ? (
               <GitGraphHead model={model} />
+            ) : model?.kind === "changes" ? (
+              <ChangesHead model={model} />
             ) : model?.kind === "markdown" ? (
               <MarkdownHead model={model} shortFolder={shortFolder} formatBytes={formatBytes} />
             ) : model ? (
@@ -102,6 +107,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
             <PdfBody model={model} machine={viewed.machine} />
           ) : model?.kind === "git-graph" ? (
             <GitGraphBody model={model} machine={viewed.machine} />
+          ) : model?.kind === "changes" ? (
+            <ChangesBody model={model} machine={viewed.machine} showSummary={!head} />
           ) : model?.kind === "markdown" ? (
             <MarkdownBody model={model} renderLoading={(props) => <Loading {...props} machine={viewed.machine} />} />
           ) : model ? (
@@ -115,7 +122,14 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
   );
 }
 
-const ICONS: Readonly<Record<Viewer["kind"], IconName>> = { image: "image", markdown: "markdown", pdf: "pdf", "git-graph": "git", other: "mod" };
+const ICONS: Readonly<Record<Viewer["kind"], IconName>> = {
+  image: "image",
+  markdown: "markdown",
+  pdf: "pdf",
+  "git-graph": "git",
+  changes: "changes",
+  other: "mod",
+};
 
 /** 端末の段とタブの段で、端末の絵の代わりに出す。 */
 export const ViewerIcon = ({ viewer }: { viewer: Viewer }) => (
@@ -131,9 +145,11 @@ function Unshown({ viewer }: { viewer: Viewer }) {
       ? "This is a Herdr app mod. It can't be shown in the browser."
       : viewer.kind === "git-graph"
         ? "Can't read the history: the space's folder is unknown."
-        : !viewer.file
-          ? "Opened from the command palette, so the layout doesn't record which file it is."
-          : "This mod can't be shown in the browser yet.";
+        : viewer.kind === "changes"
+          ? "Can't read the changes: the space's folder is unknown."
+          : !viewer.file
+            ? "Opened from the command palette, so the layout doesn't record which file it is."
+            : "This mod can't be shown in the browser yet.";
   return (
     <div class="state">
       <div class="box">
@@ -234,6 +250,8 @@ export const ViewerKeys = ({ model }: { model: ViewerModel }) =>
     <PdfKeys model={model} />
   ) : model.kind === "git-graph" ? (
     <GitGraphKeys model={model} />
+  ) : model.kind === "changes" ? (
+    <ChangesKeys model={model} />
   ) : model.kind === "markdown" ? (
     <MarkdownKeys model={model} />
   ) : (

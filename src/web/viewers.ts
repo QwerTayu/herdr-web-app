@@ -1,4 +1,5 @@
 import type { FilePlace, Viewer } from "../protocol/index.ts";
+import { Changes } from "./changes.ts";
 import { filesOn } from "./file-load.ts";
 import { GitGraph, gitOn } from "./git-graph.ts";
 import { ImageViewer } from "./image-viewer.ts";
@@ -9,7 +10,7 @@ import { PdfViewer } from "./pdf-viewer.ts";
 // 開いているタブのビューアー。ブラウザで描ける種類だけ、中身を持つ。ほかの種類は、名前だけの場所になる。
 
 /** 種類ごとのビューアー。`kind` で分ける。 */
-export type ViewerModel = ImageViewer | PdfViewer | GitGraph | MarkdownViewer;
+export type ViewerModel = ImageViewer | PdfViewer | GitGraph | Changes | MarkdownViewer;
 
 /** どのマシンの並びにある、どのビューアーか。 */
 export type ViewerTarget = { readonly machine: Machine; readonly viewer: Viewer; readonly folder: FilePlace | null };
@@ -43,6 +44,7 @@ function open({ machine, viewer, folder }: ViewerTarget): ViewerModel | null {
   if (viewer.kind === "image" && viewer.file) return new ImageViewer(filesOn(machine), viewer.file);
   if (viewer.kind === "pdf" && viewer.file) return new PdfViewer(filesOn(machine), viewer.file);
   if (viewer.kind === "git-graph" && folder) return new GitGraph(gitOn(machine), folder);
+  if (viewer.kind === "changes" && folder) return new Changes(gitOn(machine), folder);
   if (viewer.kind === "markdown" && viewer.file) return new MarkdownViewer(filesOn(machine), viewer.file);
   return null;
 }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type AbsolutePath, type FilePlace, readAbsolutePath } from "./file.ts";
-import { type CommitHash, findRepo, GitError, readCommit, readDiff, readLog, readTips, readWork, type RefName } from "./git.ts";
+import { type CommitHash, findRepo, GitError, readCommit, readDiff, readLog, readTips, readWork, readWorkHead, type RefName } from "./git.ts";
 
 // 手元の本物の git を、core と同じ答えの形で動かして確かめる。どの argv を頼んだかも見る。
 // ほかの設定に左右されないように、手元の git の設定（~/.gitconfig など）は読ませない。
@@ -153,6 +153,18 @@ describe("5 秒ごとに見るもの", () => {
     execFileSync("git", ["-C", empty.path, "init", "-q"], { env: ENV });
     expect(await readTips(core.call, empty)).toEqual({ head: null, current: null, refs: [], status: { count: 0, untracked: [] } });
     expect(await readLog(core.call, empty, null)).toEqual([]);
+  });
+
+  test("readWorkHead は ref を読まずに HEAD と作業ツリーの状態を返す", async () => {
+    const core = coreHere();
+    write("fresh.txt", "hi\n");
+    try {
+      const work = await readWorkHead(core.call, repo);
+      expect(work).toEqual({ head: merge, status: { count: 1, untracked: ["fresh.txt"] } });
+      expect(core.calls.map(({ argv }) => argv.slice(FIXED.length + 1, FIXED.length + 2))).toEqual([["rev-parse"], ["status"]]);
+    } finally {
+      rmSync(join(repo.path, "fresh.txt"));
+    }
   });
 
   test("index を書き換えない。リポジトリの設定の fsmonitor も動かさない", async () => {
@@ -376,6 +388,53 @@ describe("コミットの中身と差分", () => {
     const cut = coreCut("deadbeef\0").call;
     expect(await readLog(cut, repo, null).catch(problemOf)).toBe("failed");
     expect(await readWork(cut, repo, []).catch(problemOf)).toBe("failed");
+  });
+
+  test("名前の変更は --no-renames で削除と追加に分かれ、どちらも差分を読める", async () => {
+    const core = coreHere();
+    git("mv", "b.txt", "moved.txt");
+    try {
+      const { status } = await readWorkHead(core.call, repo);
+      const changes = await readWork(core.call, repo, status.untracked);
+      expect(changes).toEqual([
+        { status: "D", path: "b.txt", lines: { added: 0, deleted: 1 } },
+        { status: "A", path: "moved.txt", lines: { added: 1, deleted: 0 } },
+      ]);
+      const [removed, added] = changes;
+      expect(await readDiff(core.call, repo, "work", removed as never)).toEqual({ kind: "lines", lines: ["@@ -1 +0,0 @@", "-bee"], cut: false });
+      expect(await readDiff(core.call, repo, "work", added as never)).toEqual({ kind: "lines", lines: ["@@ -0,0 +1 @@", "+bee"], cut: false });
+    } finally {
+      git("mv", "moved.txt", "b.txt");
+    }
+  });
+
+  test("まだコミットのないリポジトリでも、追加したファイルと未追跡ファイルの一覧と差分を読める", async () => {
+    const fresh = place(join(base, "fresh-repo"));
+    mkdirSync(fresh.path);
+    execFileSync("git", ["-C", fresh.path, "init", "-q", "-b", "main"], { env: ENV });
+    writeFileSync(join(fresh.path, "staged.txt"), "one\n");
+    execFileSync("git", ["-C", fresh.path, "add", "staged.txt"], { env: ENV });
+    writeFileSync(join(fresh.path, "staged.txt"), "one\ntwo\n");
+    writeFileSync(join(fresh.path, "untracked.txt"), "hi\n");
+    const core = coreHere();
+    const { head, status } = await readWorkHead(core.call, fresh);
+    expect(head).toBeNull();
+    const changes = await readWork(core.call, fresh, status.untracked, false);
+    expect(changes).toEqual([
+      { status: "A", path: "staged.txt", lines: { added: 2, deleted: 0 } },
+      { status: "?", path: "untracked.txt", lines: null },
+    ]);
+    const [staged, untracked] = changes;
+    expect(await readDiff(core.call, fresh, "work", staged as never, false)).toEqual({
+      kind: "lines",
+      lines: ["@@ -0,0 +1,2 @@", "+one", "+two"],
+      cut: false,
+    });
+    expect(await readDiff(core.call, fresh, "work", untracked as never, false)).toEqual({
+      kind: "lines",
+      lines: ["@@ -0,0 +1 @@", "+hi"],
+      cut: false,
+    });
   });
 
   test("長い差分は、決まった行で切る", async () => {

@@ -10,6 +10,7 @@ export type Viewer =
   /** 開くファイル。コマンドパレットで開いたタブのように、並びに残っていなければ null。 */
   | { readonly kind: FileViewerKind; readonly file: AbsolutePath | null }
   | { readonly kind: "git-graph" }
+  | { readonly kind: "changes" }
   /** ブラウザでは見せない mod。 */
   | { readonly kind: "other"; readonly name: string };
 
@@ -24,5 +25,6 @@ export function readViewer(name: string, props: unknown): Viewer {
   const kind = FILE_VIEWERS.get(name);
   if (kind) return { kind, file: readAbsolutePath(isRecord(props) ? props.file : null) };
   if (name === "git-graph") return { kind: "git-graph" };
+  if (name === "changes") return { kind: "changes" };
   return { kind: "other", name };
 }

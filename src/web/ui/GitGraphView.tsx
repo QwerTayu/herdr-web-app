@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { Change, Diff } from "../../protocol/index.ts";
+import type { Change, Diff, FilePlace } from "../../protocol/index.ts";
 import { type Chip, type GitGraph, type GitGraphState, type GraphProblem, type GraphRow, matches, type Picked, type Reading, WORK } from "../git-graph.ts";
 import { useStore } from "../store.ts";
 import "../git-graph.css";
@@ -172,6 +172,34 @@ const PROBLEMS: Readonly<Record<GraphProblem, string>> = {
   failed: "git couldn't read it.",
 };
 
+export function GitProblemBox({
+  problem,
+  message,
+  folder,
+  machine,
+  retry,
+}: {
+  readonly problem: GraphProblem;
+  readonly message: string;
+  readonly folder: FilePlace;
+  readonly machine: string;
+  readonly retry: () => void;
+}) {
+  return (
+    <div class="state">
+      <div class="box">
+        <span class="err">{PROBLEMS[problem]}</span>
+        {message && <code>{message}</code>}
+        <code>{folder.path}</code>
+        <span>Machine: {folder.on ?? machine}</span>
+        <button type="button" class="btn" onClick={retry}>
+          Read again
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function GitGraphBody({ model, machine }: { model: GitGraph; machine: string }) {
   const state = useStore(model.state);
   useEffect(() => model.open(), [model]);
@@ -186,19 +214,7 @@ export function GitGraphBody({ model, machine }: { model: GitGraph; machine: str
     );
   }
   if (graph.kind === "failed") {
-    return (
-      <div class="state">
-        <div class="box">
-          <span class="err">{PROBLEMS[graph.problem]}</span>
-          {graph.message && <code>{graph.message}</code>}
-          <code>{folder.path}</code>
-          <span>Machine: {folder.on ?? machine}</span>
-          <button type="button" class="btn" onClick={() => void model.refresh()}>
-            Read again
-          </button>
-        </div>
-      </div>
-    );
+    return <GitProblemBox problem={graph.problem} message={graph.message} folder={folder} machine={machine} retry={() => void model.refresh()} />;
   }
   return (
     <div class="git" data-picked={picked !== null}>
@@ -394,11 +410,28 @@ function Detail({ model, picked }: { model: GitGraph; picked: Picked }) {
   );
 }
 
-function FileRow({ change: { status, path, lines }, open }: { change: Change; open: () => void }) {
+export function FileRow({
+  change: { status, path, lines },
+  open,
+  selected,
+  untracked = "U",
+}: {
+  readonly change: Change;
+  readonly open: () => void;
+  readonly selected?: boolean;
+  readonly untracked?: string;
+}) {
   const slash = path.lastIndexOf("/", path.endsWith("/") ? path.length - 2 : path.length);
   return (
-    <button type="button" class="git-file" data-status={status} onClick={open}>
-      <span class="status">{status === "?" ? "U" : status}</span>
+    <button
+      type="button"
+      class="git-file"
+      role={selected === undefined ? undefined : "option"}
+      aria-selected={selected}
+      data-status={status}
+      onClick={open}
+    >
+      <span class="status">{status === "?" ? untracked : status}</span>
       <span class="file">{path.slice(slash + 1)}</span>
       <span class="folder">{slash > 0 ? path.slice(0, slash) : ""}</span>
       {lines && (
@@ -418,6 +451,27 @@ const DIFF_NOTES: Readonly<Record<Exclude<Diff["kind"], "lines">, string>> = {
   notFile: "Not a regular file. Can't show a diff.",
 };
 
+/** 差分の本体。git-graph と changes の両方で使う。 */
+export function DiffContent({ diff }: { readonly diff: Reading<Diff> }) {
+  return (
+    <div class="git-diff">
+      {diff.kind === "reading" && <div class="git-note">Reading…</div>}
+      {diff.kind === "failed" && <div class="git-note err">{diff.message}</div>}
+      {diff.kind === "read" && diff.value.kind !== "lines" && <div class="git-note">{DIFF_NOTES[diff.value.kind]}</div>}
+      {diff.kind === "read" && diff.value.kind === "lines" && (
+        <>
+          {diff.value.lines.map((line, index) => (
+            <div key={index} class="line" data-kind={lineKind(line)}>
+              {line.replaceAll("\t", "    ") || " "}
+            </div>
+          ))}
+          {diff.value.cut && <div class="git-note">Too long; the rest is omitted.</div>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function DiffView({ model, change, diff }: { model: GitGraph; change: Change; diff: Reading<Diff> }) {
   return (
     <section class="git-detail" aria-label="Diff">
@@ -427,21 +481,7 @@ function DiffView({ model, change, diff }: { model: GitGraph; change: Change; di
         </button>
         <span class="path">{change.path}</span>
       </header>
-      <div class="git-diff">
-        {diff.kind === "reading" && <div class="git-note">Reading…</div>}
-        {diff.kind === "failed" && <div class="git-note err">{diff.message}</div>}
-        {diff.kind === "read" && diff.value.kind !== "lines" && <div class="git-note">{DIFF_NOTES[diff.value.kind]}</div>}
-        {diff.kind === "read" && diff.value.kind === "lines" && (
-          <>
-            {diff.value.lines.map((line, index) => (
-              <div key={index} class="line" data-kind={lineKind(line)}>
-                {line.replaceAll("\t", "    ") || " "}
-              </div>
-            ))}
-            {diff.value.cut && <div class="git-note">Too long; the rest is omitted.</div>}
-          </>
-        )}
-      </div>
+      <DiffContent diff={diff} />
     </section>
   );
 }
@@ -454,6 +494,6 @@ function lineKind(line: string): string {
 }
 
 /** ホームは ~ にする。 */
-function homeOf(path: string): string {
+export function homeOf(path: string): string {
   return path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~");
 }
