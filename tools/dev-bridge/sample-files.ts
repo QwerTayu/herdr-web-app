@@ -77,6 +77,49 @@ export const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntraile
 /** HEIC を名乗るだけの、開けないファイル。 */
 export const UNREADABLE_HEIC = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic\0\0\0\0mif1heic", "latin1"), Buffer.alloc(5000, 7)]);
 
+/** 色と図形だけの、ふつうの SVG。90x60。 */
+export const PLAIN_SVG = Buffer.from(
+  [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60" viewBox="0 0 90 60">',
+    '  <rect width="90" height="60" fill="#0b7a5a"/>',
+    '  <circle cx="45" cy="30" r="20" fill="#ffffff"/>',
+    "</svg>",
+    "",
+  ].join("\n"),
+  "utf8",
+);
+
+/**
+ * 無害化しないと危ない SVG。120x80 で、青い丸も描く。`<img>` の中ではスクリプトは動かないが、
+ * 画面と同じ origin の blob を人が新しいタブで開くと、文書として動く。
+ * `IN_SVG_SCRIPT`・`IN_SVG_ONLOAD`・`IN_FOREIGN_OBJECT` のどれかが残っていないかで確かめる。
+ */
+export const EVIL_SVG = Buffer.from(
+  [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="80"',
+    '     viewBox="0 0 120 80" onload="window.__pwned = \'IN_SVG_ONLOAD\'">',
+    '  <script type="text/javascript">window.__pwned = "IN_SVG_SCRIPT";</script>',
+    '  <style>@import url("https://evil.example.com/outside.css"); .dot { fill: #2d7ff9 }</style>',
+    '  <rect width="120" height="80" fill="#ffffff"/>',
+    '  <circle class="dot" cx="60" cy="40" r="30" fill="#2d7ff9"/>',
+    '  <a href="https://evil.example.com/outside"><text x="4" y="12" fill="#000000">out</text></a>',
+    '  <image xlink:href="https://evil.example.com/outside.png" x="0" y="0" width="10" height="10"/>',
+    '  <rect width="10" height="10" fill="url(https://evil.example.com/paint.svg#p)"/>',
+    '  <foreignObject width="120" height="80"><div xmlns="http://www.w3.org/1999/xhtml">IN_FOREIGN_OBJECT</div></foreignObject>',
+    "</svg>",
+    "",
+  ].join("\n"),
+  "utf8",
+);
+
+/** 画像でない中身。画像の名前を付けて置く。 */
+export const HTML_NOT_IMAGE = Buffer.from(
+  '<!DOCTYPE html>\n<html><body><script>window.__pwned = "IN_HTML_FILE";</script>hi</body></html>\n',
+  "utf8",
+);
+
 /** PDF の 1 ページ。 */
 export type PdfPage = {
   /** 大きさ（pt）。既定は A4 の縦。 */

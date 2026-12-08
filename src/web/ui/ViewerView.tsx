@@ -284,6 +284,8 @@ const PROBLEMS: Readonly<Record<LoadProblem, string>> = {
   denied: "No permission to read it.",
   tooBig: "Too big to read.",
   notText: "It isn't text.",
+  notImage: "It isn't an image.",
+  unsafeSvg: "This SVG couldn't be made safe to show.",
   changed: "The file changed while it was being read.",
   unreachable: "Can't reach the machine behind core.",
   failed: "The machine couldn't read it.",
