@@ -39,6 +39,7 @@ const LAYOUT = {
 
 let osName = "Darwin";
 let failOpenPath: string | null = null;
+let statGate: Promise<void> | null = null;
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 let terminalOutput = "";
 
@@ -74,6 +75,7 @@ const exec: FakeExec = async (params) => {
   if (program !== "sh" || !isOnDisk) {
     return { error: { code: -32602, message: "denied", data: { kind: "invalid_params", hint: "" } } };
   }
+  if (statGate && args[1]?.includes('[ -d "$1" ]')) await statGate;
   const ran = spawnSync(program, args);
   return {
     result: {
@@ -135,9 +137,9 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     writeFileSync(onWork("docs/notes.md"), "# Open Choice Test\n\nOpened in browser overlay.\n");
     writeFileSync(onHome("paper.pdf"), makePdf([{ lines: ["Overlay PDF Page 1"] }]));
     writeFileSync(onWork("main.rs"), 'fn main() { println!("hi"); }\n');
+    writeFileSync(onWork("broken.txt"), "broken\n");
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     core.layout.write(LAYOUT);
-    if (SHOTS) mkdirSync(SHOTS, { recursive: true });
   }, 60_000);
 
   afterAll(async () => {
@@ -150,6 +152,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
   beforeEach(() => {
     osName = "Darwin";
     failOpenPath = null;
+    statGate = null;
     execs.length = 0;
     sockets.length = 0;
     problems = [];
@@ -161,6 +164,8 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       `./main.rs\r\n`,
       `./broken.txt\r\n`,
       `https://example.com/ignored.png\r\n`,
+      `tail-of-a-wrapped/path-fragment\r\n`,
+      `./docs\r\n`,
       `$ `,
     ].join("");
   });
@@ -179,7 +184,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
     await page.goto(bridge.url);
     await page.locator('[data-space="demo"]').click();
-    await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("broken.txt")');
+    await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("./docs")');
   }
 
   /** 端末の指定行（0-based 表示行）の指定文字位置の中心座標（px）。 */
@@ -307,9 +312,57 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await new Promise((r) => setTimeout(r, 150));
     expect(await page.$(".dialog.open-choice")).toBeNull();
 
-    // 8. Herdr アプリの文書は一切書き換えていない（doc.set なし）
+    // 8. フォルダ（./docs）は Open と Reveal の 2 つだけ並べる
+    await modClick(8, 3);
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
+    const folderChoices = await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent));
+    expect(folderChoices).toEqual(["Open with the default app", "Reveal in Finder"]);
+    expect(await page.$eval(".dialog.open-choice .choice-path", (el) => el.textContent)).toBe(onWork("docs"));
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+
+    // 9. Herdr アプリの文書は一切書き換えていない（doc.set なし）
     expect(execs.filter(({ argv }) => argv[0] === "uname").length).toBe(1);
     expect(sockets.every((s) => !s.calls.includes("doc.set"))).toBe(true);
+  });
+
+  test("PC: マシンにないパス（改行で切れた切れ端など）では窓が出ず、machine.exec は存在確認の 1 回だけ", async () => {
+    await openPage(DEVICES.desktop);
+    execs.length = 0;
+
+    await modClick(7, 5);
+    await until(() => execs.length >= 1);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+    expect(execs.length).toBe(1);
+    expect(execs[0]?.argv[0]).toBe("sh");
+    expect(execs[0]?.argv[4]).toBe(onWork("tail-of-a-wrapped/path-fragment"));
+    // 端末にフォーカスが残ったまま打鍵も届く
+    await page.keyboard.type("pwd");
+    await until(() => sockets.some((s) => s.attaches.some((a) => s.typed(a.channel).includes("pwd"))));
+  });
+
+  test("PC: 存在を確かめている間に二重に押しても、確かめは 1 回だけで窓も 1 つしか出ない", async () => {
+    await openPage(DEVICES.desktop);
+    execs.length = 0;
+
+    let release!: () => void;
+    statGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await modClick(1, 5);
+    await until(() => execs.length === 1);
+    await modClick(1, 5);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(execs.length).toBe(1);
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+
+    release();
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(3)");
+    expect(await page.$$(".dialog.open-choice")).toHaveLength(1);
+    expect(execs.filter(({ argv }) => argv[0] === "sh").length).toBe(1);
+    await page.keyboard.press("Escape");
   });
 
   test("PC（Linux マシン）: open / open -R を出さず、画像だけ View here、その他は案内を出す", async () => {
@@ -363,5 +416,34 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
 
     await page.locator(".viewer-dialog.sheet-viewer .viewer-close").click();
     await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
+
+    // マシンにないパスの切れ端を長押ししてもシートは出ず、存在確認の 1 回だけ呼ばれる
+    const missingRow = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".xterm-rows > div")];
+      return rows.findIndex((el) => el.textContent?.includes("tail-of-a-wrapped"));
+    });
+    expect(missingRow).toBeGreaterThan(-1);
+    execs.length = 0;
+    const missingPoint = await cellPoint(missingRow, 4);
+    await page.evaluate(
+      ({ x, y }) => {
+        const target = document.querySelector(".xterm") as HTMLElement;
+        const touch = new Touch({ identifier: 2, target, clientX: x, clientY: y, pageX: x, pageY: y });
+        target.dispatchEvent(new TouchEvent("touchstart", { touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true }));
+      },
+      missingPoint,
+    );
+    await until(() => execs.length >= 1);
+    await page.evaluate(
+      ({ x, y }) => {
+        const target = document.querySelector(".xterm") as HTMLElement;
+        const touch = new Touch({ identifier: 2, target, clientX: x, clientY: y, pageX: x, pageY: y });
+        target.dispatchEvent(new TouchEvent("touchend", { touches: [], targetTouches: [], changedTouches: [touch], bubbles: true, cancelable: true }));
+      },
+      missingPoint,
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+    expect(execs.length).toBe(1);
   });
 });

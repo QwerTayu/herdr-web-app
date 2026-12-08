@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type Call, readAbsolutePath } from "../protocol/index.ts";
-import { checkIsMac, choicesFor, openArgv, readMachineHome, remoteOf, runOpenAction, viewerKindForPath } from "./open-choice.ts";
+import { checkIsMac, checkPathKind, choicesFor, openArgv, PathProbe, readMachineHome, remoteOf, runOpenAction, viewerKindForPath } from "./open-choice.ts";
 
 const path = (value: string) => {
   const parsed = readAbsolutePath(value);
@@ -53,6 +53,12 @@ describe("choicesFor", () => {
     expect(choicesFor(path("/tmp/notes.md"), false).map((o) => o.label)).toEqual(["View here"]);
     expect(choicesFor(path("/tmp/main.rs"), false)).toEqual([]);
   });
+
+  test("フォルダでは拡張子が画像や Markdown でも View here を出さず Open と Reveal だけにする", () => {
+    expect(choicesFor(path("/tmp/docs"), true, "folder").map((o) => o.label)).toEqual(["Open with the default app", "Reveal in Finder"]);
+    expect(choicesFor(path("/tmp/notes.md"), true, "folder").map((o) => o.label)).toEqual(["Open with the default app", "Reveal in Finder"]);
+    expect(choicesFor(path("/tmp/docs"), false, "folder")).toEqual([]);
+  });
 });
 
 describe("openArgv と machine.exec", () => {
@@ -101,5 +107,117 @@ describe("openArgv と machine.exec", () => {
   test("remoteOf は core の先のマシン名だけを取り出す", () => {
     expect(remoteOf("t1")).toBeNull();
     expect(remoteOf("server/t7")).toBe("server");
+  });
+});
+
+describe("checkPathKind と PathProbe", () => {
+  const execReply = (stdout: string, code = 0, stderr = "") => ({
+    code,
+    stdout: btoa(stdout),
+    stderr: btoa(stderr),
+    timed_out: false,
+    truncated: false,
+  });
+
+  test("stampOf の結果からファイル・フォルダ・不在・失敗を見分ける", async () => {
+    const seen: { method: string; params: object }[] = [];
+    const responses = new Map<string, { code: number; stdout: string }>([
+      ["/home/me/a.png", { code: 0, stdout: "123 456 789\n" }],
+      ["/home/me/docs", { code: 11, stdout: "" }],
+      ["/home/me/secret.txt", { code: 13, stdout: "" }],
+      ["/home/me/missing.txt", { code: 10, stdout: "" }],
+      ["/home/me/pipe", { code: 12, stdout: "" }],
+    ]);
+    const call: Call = async (method, params) => {
+      seen.push({ method, params });
+      const { argv } = params as { argv: string[] };
+      const target = argv[4] ?? "";
+      const answer = responses.get(target);
+      if (!answer) throw new Error("disconnected");
+      return execReply(answer.stdout, answer.code);
+    };
+
+    expect(await checkPathKind(call, { path: path("/home/me/a.png"), on: null })).toBe("file");
+    expect(await checkPathKind(call, { path: path("/home/me/docs"), on: "box2" })).toBe("folder");
+    expect(await checkPathKind(call, { path: path("/home/me/secret.txt"), on: null })).toBe("file");
+    expect(await checkPathKind(call, { path: path("/home/me/missing.txt"), on: null })).toBeNull();
+    expect(await checkPathKind(call, { path: path("/home/me/pipe"), on: null })).toBeNull();
+    expect(await checkPathKind(call, { path: path("/home/me/offline.txt"), on: null })).toBeNull();
+
+    expect(seen).toHaveLength(6);
+    expect((seen[1]?.params as { on?: string }).on).toBe("box2");
+  });
+
+  test("ないパスは null を返し machine.exec は 1 回だけ。あるファイルとフォルダは種別付きで返す", async () => {
+    const calls: string[] = [];
+    const call: Call = async (_method, params) => {
+      const target = (params as { argv: string[] }).argv[4] ?? "";
+      calls.push(target);
+      if (target === "/home/me/work/src/app.ts") return execReply("42 1 2\n");
+      if (target === "/home/me/work/docs") return execReply("", 11);
+      return execReply("", 10);
+    };
+    const probe = new PathProbe();
+    const readHome = async () => path("/home/me");
+
+    expect(await probe.probe("tail-of-a-wrapped/path-fragment", { cwd: "/home/me/work", on: null, call, readHome })).toBeNull();
+    expect(calls).toEqual(["/home/me/work/tail-of-a-wrapped/path-fragment"]);
+
+    expect(await probe.probe("src/app.ts", { cwd: "/home/me/work", on: null, call, readHome })).toEqual({
+      path: "/home/me/work/src/app.ts",
+      kind: "file",
+    });
+    expect(await probe.probe("./docs", { cwd: "/home/me/work", on: null, call, readHome })).toEqual({
+      path: "/home/me/work/docs",
+      kind: "folder",
+    });
+  });
+
+  test("確かめている間の二重押しは無視し、machine.exec を 1 回だけにして 1 回だけ結果が返る", async () => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const call: Call = async (_method, params) => {
+      const target = (params as { argv: string[] }).argv[4] ?? "";
+      calls.push(target);
+      await gate;
+      return execReply("10 1 2\n");
+    };
+    const probe = new PathProbe();
+    const options = { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") };
+
+    const first = probe.probe("./shot.png", options);
+    expect(probe.busy).toBe(true);
+    const second = probe.probe("./shot.png", options);
+    expect(await second).toBeNull();
+    expect(calls).toEqual(["/home/me/work/shot.png"]);
+
+    release();
+    expect(await first).toEqual({ path: "/home/me/work/shot.png", kind: "file" });
+    expect(probe.busy).toBe(false);
+    expect(calls).toEqual(["/home/me/work/shot.png"]);
+
+    // 終わったあとの押し直しは再び動く
+    expect(await probe.probe("./shot.png", options)).toEqual({ path: "/home/me/work/shot.png", kind: "file" });
+    expect(calls).toHaveLength(2);
+  });
+
+  test("確かめている途中で cancel されたら結果を捨てる", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const call: Call = async () => {
+      await gate;
+      return execReply("10 1 2\n");
+    };
+    const probe = new PathProbe();
+    const first = probe.probe("./shot.png", { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") });
+    probe.cancel();
+    release();
+    expect(await first).toBeNull();
+    expect(probe.busy).toBe(false);
   });
 });

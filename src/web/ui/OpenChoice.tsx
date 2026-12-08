@@ -5,12 +5,11 @@ import { callOn, filesOn } from "../file-load.ts";
 import { ImageViewer } from "../image-viewer.ts";
 import type { Machine } from "../machine.ts";
 import { MarkdownViewer } from "../markdown-viewer.ts";
-import { choicesFor, type OpenOption, remoteOf, runOpenAction } from "../open-choice.ts";
+import { choicesFor, type OpenOption, type PathKind, PathProbe, remoteOf, runOpenAction } from "../open-choice.ts";
 import type { Pane } from "../pane.ts";
 import { listed } from "../panes.ts";
 import { PdfViewer } from "../pdf-viewer.ts";
 import { useStore } from "../store.ts";
-import { resolveTerminalPath } from "../terminal-links.ts";
 import type { Workspace } from "../workspace.ts";
 import { MarkdownBody, MarkdownHead } from "./MarkdownView.tsx";
 import { PdfBody, PdfHead, pressPdfKey } from "./PdfView.tsx";
@@ -24,6 +23,7 @@ type ChoiceState = {
   readonly machine: Machine;
   readonly on: string | null;
   readonly path: AbsolutePath;
+  readonly pathKind: PathKind;
   /** macOS かどうか。調べている間は null。 */
   readonly isMac: boolean | null;
   readonly pane: Pane;
@@ -60,13 +60,26 @@ function trapTab(root: HTMLElement | null, event: KeyboardEvent): void {
 
 export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
   const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const overlayRef = useRef<Overlay | null>(null);
+  overlayRef.current = overlay;
   const wide = useStore(workspace.wide);
   /** 閉じたときにフォーカスを戻す先。 */
   const before = useRef<HTMLElement | null>(null);
+  const probe = useMemo(() => new PathProbe(), []);
   const seq = useRef(0);
+
+  useEffect(
+    () => () => {
+      seq.current++;
+      probe.cancel();
+    },
+    [probe],
+  );
 
   const close = (pane?: Pane) => {
     seq.current++;
+    probe.cancel();
+    overlayRef.current = null;
     setOverlay(null);
     const back = before.current;
     before.current = null;
@@ -76,36 +89,48 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
 
   useEffect(() => {
     return workspace.panes.onOpenPath((pane, rawPath) => {
+      if (overlayRef.current !== null || probe.busy) return;
       const id = ++seq.current;
       const { machine, address } = pane.target;
       const on = remoteOf(address);
       const terminal = listed(pane.target);
       const cwd = terminal?.foreground?.cwd || terminal?.cwd || null;
-      before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusBefore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
       void (async () => {
-        const home = rawPath.startsWith("~/") ? (workspace.hosts.peekHome(machine, on) ?? (await workspace.hosts.home(machine, on))) : null;
-        if (seq.current !== id) return;
-        const resolved = resolveTerminalPath(rawPath, { cwd, home });
-        if (!resolved) return;
+        const found = await probe.probe(rawPath, {
+          cwd,
+          on,
+          call: callOn(machine),
+          readHome: () => {
+            const cached = workspace.hosts.peekHome(machine, on);
+            return cached ? Promise.resolve(cached) : workspace.hosts.home(machine, on);
+          },
+        });
+        if (!found || seq.current !== id || overlayRef.current !== null) return;
 
+        before.current = focusBefore;
         const knownMac = workspace.hosts.peekIsMac(machine, on);
-        setOverlay({ kind: "choice", machine, on, path: resolved, isMac: knownMac, pane });
+        const next: ChoiceState = { kind: "choice", machine, on, path: found.path, pathKind: found.kind, isMac: knownMac, pane };
+        overlayRef.current = next;
+        setOverlay(next);
         if (knownMac === null) {
           const isMac = await workspace.hosts.isMac(machine, on);
           if (seq.current !== id) return;
           setOverlay((current) =>
-            current?.kind === "choice" && current.path === resolved && current.machine === machine && current.on === on
+            current?.kind === "choice" && current.path === found.path && current.machine === machine && current.on === on
               ? { ...current, isMac }
               : current,
           );
         }
       })();
     });
-  }, [workspace]);
+  }, [workspace, probe]);
 
   const openViewer = (state: ChoiceState, viewerKind: FileViewerKind) => {
-    setOverlay({ kind: "viewer", machine: state.machine, on: state.on, path: state.path, viewerKind, pane: state.pane });
+    const next: ViewerState = { kind: "viewer", machine: state.machine, on: state.on, path: state.path, viewerKind, pane: state.pane };
+    overlayRef.current = next;
+    setOverlay(next);
   };
 
   return {
@@ -132,8 +157,8 @@ type ChoiceDialogProps = {
 };
 
 function ChoiceDialog({ state, sheet, onView, onClose }: ChoiceDialogProps) {
-  const { machine, on, path, isMac } = state;
-  const options = useMemo(() => choicesFor(path, isMac === true), [path, isMac]);
+  const { machine, on, path, pathKind, isMac } = state;
+  const options = useMemo(() => choicesFor(path, isMac === true, pathKind), [path, isMac, pathKind]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
