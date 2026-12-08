@@ -281,6 +281,14 @@ SSH_KEY="$(cat ~/.ssh/herdr-web-app)" npm run dev
 
 Cloudflare のアカウントを使わずに画面だけをいじるなら、`npm run dev:web` が、このマシンの herdr-core につないで画面を出す。
 
+## ログを読む
+
+`wrangler.example.jsonc` では `observability` を入れてあるので、Worker が console に書いたものが残り、あとから読める。Cloudflare のダッシュボードを開き、**Workers & Pages** からこの Worker を選んで、**Observability** を見る。残るのは 7 日ぶん。`head_sampling_rate` は、ログに残すリクエストの割合（0 から 1）で、例では全部を残す。CPU 時間の超過のように、1 日に何度かしか起きないことを追うには、そのほうがよい。
+
+`npx wrangler tail` でも同じ行が見られるが、打っている間だけ。きのうのことを見るのが Observability。
+
+Worker が書く行の全部は、[README.ja.md](../README.ja.md) の「ログを読む」にある。SSH の秘密鍵・認証アプリの種・Cookie・Access の JWT・登録のトークンは、どの行にも出ない。ただし、SSH のエラーの中にマシンのアドレスが出ることはあるので、ログは `wrangler.jsonc` と同じに扱う。
+
 ## うまくいかないとき
 
 | 出ているもの | 見るところ |

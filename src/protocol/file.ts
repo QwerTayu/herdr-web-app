@@ -8,11 +8,18 @@ import { PieceSize } from "./pieces.ts";
 
 /** 一度に読めるファイルの大きさ。 */
 export const MAX_READ_BYTES = 64 * 1024 * 1024;
-/** `machine.exec` の標準出力で一度に受け取れる大きさ。 */
-export const MAX_REMOTE_BYTES = 8 * 1024 * 1024;
-const MAX_PATH_LENGTH = 4096;
+/**
+ * 出力の大きさを決めて頼めないコマンド（git・フォルダの一覧・ネットの画像）の、1 回の上限。
+ * core は 8 MB まで返すが、そこまで受け取らない。
+ *
+ * 答えは 1 つのフレームで届き、その間は端末の文字も届かない。ファイルは `PieceSize` が回線に合わせて
+ * かたまりを決めるので、1 つの答えが道をふさぐ時間が抑えられる。大きさを決めて頼めないコマンドには
+ * その手がないので、決め打ちで切る。端末の文字が CREDIT で区切られるのと同じ 256 KiB にそろえる。
+ */
+export const MAX_EXEC_BYTES = 256 * 1024;
 /** dd が 1 度に読む大きさ。かたまりは、この倍数にする。 */
 const BLOCK = 4096;
+const MAX_PATH_LENGTH = 4096;
 
 declare const absolute: unique symbol;
 
@@ -188,7 +195,7 @@ export async function stampOf(call: Call, file: FilePlace): Promise<string> {
 
 /** フォルダの中の、ふつうのファイルの名前。`.` で始まるものは入らない。並びは決まっていない。 */
 export async function listFolder(call: Call, folder: FilePlace): Promise<string[]> {
-  const { code, stdout } = await run(call, folder.on, ["sh", "-c", LIST, "sh", folder.path]);
+  const { code, stdout } = await run(call, folder.on, capped(["sh", "-c", LIST, "sh", folder.path]));
   if (code !== 0) throw new FileError(code === GONE ? "missing" : "failed");
   // どの名前も NUL で終わるので、最後は空。出力が多すぎて切れたものは、run が断る。
   return new TextDecoder().decode(stdout).split("\0").slice(0, -1);
@@ -238,12 +245,12 @@ export async function fetchRemoteFile(call: Call, url: HttpUrl, on: string | nul
     "--max-time",
     "8",
     "--max-filesize",
-    String(MAX_REMOTE_BYTES),
+    String(MAX_EXEC_BYTES),
     "--",
     url,
   ];
   const { code, stdout, stderr, truncated } = await run(call, on, argv, true);
-  if (truncated || code === CURL_TOO_BIG || stdout.length > MAX_REMOTE_BYTES) throw new FileError("tooBig");
+  if (truncated || code === CURL_TOO_BIG || stdout.length > MAX_EXEC_BYTES) throw new FileError("tooBig");
   if (code !== 0) throw new FileError("failed", stderr);
   const bytes = new Uint8Array(stdout.length);
   bytes.set(stdout);
@@ -264,8 +271,22 @@ async function statOf(call: Call, { path, on }: FilePlace): Promise<Stat> {
   throw new FileError(SIZE_PROBLEMS.get(code) ?? "failed", stderr);
 }
 
-/** `truncated` は、出力が多すぎて、初めの 8 MB だけを受け取った。 */
+/** `truncated` は、出力が多すぎて、初めの `MAX_EXEC_BYTES` だけを受け取った。 */
 export type Ran = Omit<ExecOutput, "timedOut">;
+
+/**
+ * 出力の大きさが決まっていないものを包む argv。標準出力を `MAX_EXEC_BYTES` で切り、切ったことがわかるように
+ * 1 バイトだけ多く通す。dd のように、頼んだ大きさで決まるものは包まない。
+ *
+ * `head` をつなぐと終了コードが `head` のものになるので、包む前の終了コードを fd 3 で取り出して、それで終わる。
+ * 切ったときは、書く側が SIGPIPE で終わって 141 になるので、終了コードは当てにならない。`truncated` で見分ける。
+ * argv は `$@` の位置引数として渡し、シェルの文には入れない。
+ */
+const CAP = `exec 4>&1; status=$({ { "$@"; echo $? >&3; } | head -c ${MAX_EXEC_BYTES + 1} >&4; } 3>&1); exit "$status"`;
+
+export function capped(argv: readonly string[]): string[] {
+  return ["sh", "-c", CAP, "sh", ...argv];
+}
 
 /**
  * core が、動かしたものを止めるまでの秒数（既定は 60 秒）。どのコマンドも、ふつうは 1 秒もかからない。
@@ -284,9 +305,11 @@ export async function run(call: Call, on: string | null, argv: readonly string[]
   });
   const { timedOut, ...done } = readExecOutput(result, "machine.exec");
   if (timedOut) throw new FileError("failed", "Didn't finish in time");
+  // core が切ったか、`capped` が切ったか。包んでいない argv（dd のかたまり）は、頼んだ大きさで決まる。
+  const cut = done.truncated || (argv[2] === CAP && done.stdout.length > MAX_EXEC_BYTES);
   // 大きさも、かたまりも、フォルダの一覧も、途中で切れたものは使えない。
-  if (done.truncated && !allowTruncated) throw new FileError("failed", "The output was too large and got cut off");
-  return done;
+  if (cut && !allowTruncated) throw new FileError("failed", "The output was too large and got cut off");
+  return cut ? { ...done, truncated: true, stdout: done.stdout.subarray(0, MAX_EXEC_BYTES) } : done;
 }
 
 function refusal({ kind, message }: HcError): FileError {

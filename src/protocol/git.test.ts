@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type AbsolutePath, type FilePlace, readAbsolutePath } from "./file.ts";
+import { type AbsolutePath, capped, type FilePlace, MAX_EXEC_BYTES, readAbsolutePath } from "./file.ts";
 import { type CommitHash, findRepo, GitError, readCommit, readDiff, readLog, readTips, readWork, readWorkHead, type RefName } from "./git.ts";
 
 // 手元の本物の git を、core と同じ答えの形で動かして確かめる。どの argv を頼んだかも見る。
@@ -23,6 +23,8 @@ type Params = { readonly argv: readonly string[]; readonly on?: string };
 
 function coreHere() {
   const calls: Params[] = [];
+  /** 答え 1 つで返した標準出力のバイト数。 */
+  const answers: number[] = [];
   const call = async (method: string, params: object) => {
     if (method !== "machine.exec") throw new Error(method);
     const { argv } = params as Params;
@@ -30,10 +32,11 @@ function coreHere() {
     const [program = "", ...args] = argv;
     // core と同じに、終わらないものは止める。止まる形を直し損ねても、テストが固まらない。
     const ran = spawnSync(program, args, { env: ENV, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 });
+    answers.push(ran.stdout.length);
     const result = { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64") };
     return { ...result, truncated: false, timed_out: (ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT", ms: 1 };
   };
-  return { call, calls };
+  return { call, calls, answers };
 }
 
 let base: string;
@@ -65,8 +68,18 @@ function coreCut(stdout: string) {
   };
 }
 
-/** git の後ろに、いつも付けるもの。 */
-const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
+/** git の前に、いつも付けるもの。`capped` の包みと、git にいつも渡す設定。 */
+const FIXED = [
+  ...capped([]),
+  "git",
+  "--no-optional-locks",
+  "--literal-pathspecs",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "log.showSignature=false",
+  "-C",
+];
 
 let first: CommitHash;
 let feature: CommitHash;
@@ -435,6 +448,23 @@ describe("コミットの中身と差分", () => {
       lines: ["@@ -0,0 +1 @@", "+hi"],
       cut: false,
     });
+  });
+
+  test("大きすぎる差分は、core が 8 MB まで返す前に、マシンの側で切る", async () => {
+    // 上限の倍を超える差分を作る。core は 8 MB まで返せるが、そこまで頼んでいないことを、答えの大きさで見る。
+    const line = `${"x".repeat(78)}\n`;
+    write("huge.txt", line.repeat(Math.ceil((MAX_EXEC_BYTES * 2) / line.length)));
+    git("add", "huge.txt");
+    try {
+      const core = coreHere();
+      const diff = await readDiff(core.call, repo, "work", { status: "A", path: "huge.txt", lines: null });
+      expect(diff.kind === "lines" && diff.cut).toBe(true);
+      // 切れたことがわかるように、上限より 1 バイトだけ多く通す。
+      expect(Math.max(...core.answers)).toBe(MAX_EXEC_BYTES + 1);
+    } finally {
+      git("rm", "-q", "--cached", "huge.txt");
+      rmSync(join(repo.path, "huge.txt"));
+    }
   });
 
   test("長い差分は、決まった行で切る", async () => {

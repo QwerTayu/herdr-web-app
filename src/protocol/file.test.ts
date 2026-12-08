@@ -25,7 +25,8 @@ import {
   type HttpUrl,
   inFolder,
   listFolder,
-  MAX_REMOTE_BYTES,
+  capped,
+  MAX_EXEC_BYTES,
   parentFolder,
   readAbsolutePath,
   readFile,
@@ -348,6 +349,45 @@ describe("回線の速さに合わせて分ける", () => {
   });
 });
 
+describe("1 回の machine.exec で頼む大きさ", () => {
+  // 答えは 1 つのフレームで届き、その間は端末の文字も届かない。ファイルは PieceSize が回線に合わせて
+  // かたまりを決めるので、ここで見るのは、大きさを決めて頼めないコマンドのほう。
+
+  test("上限は、端末の文字が CREDIT で区切られるのと同じ 256 KiB までにする", () => {
+    expect(MAX_EXEC_BYTES).toBeLessThanOrEqual(256 * 1024);
+  });
+
+  test("フォルダの一覧は、出力を上限で切る形で頼む", async () => {
+    mkdirSync(join(root, "listed"), { recursive: true });
+    const core = coreWith();
+    await listFolder(core.call, here("listed"));
+    expect(core.calls[0]?.argv.slice(0, 4)).toEqual(capped([]));
+    expect(core.calls[0]?.argv.at(2)).toContain(String(MAX_EXEC_BYTES + 1));
+  });
+
+  test("ファイルのかたまりは、頼んだ大きさで決まるので包まない", async () => {
+    writeFileSync(join(root, "blocks.bin"), pattern(600 * 1024));
+    const core = coreWith();
+    await readFile(core.call, options("blocks.bin"));
+    const pieces = core.calls.filter(({ argv }) => argv[2]?.includes("dd"));
+    expect(pieces.length).toBeGreaterThan(0);
+    for (const { argv } of pieces) expect(argv.slice(0, 4)).not.toEqual(capped([]));
+  });
+
+  test("上限より多く返す core の答えは、受け取らずに断る", async () => {
+    const flood = coreWith(() => ({
+      code: 0,
+      signal: null,
+      stdout: Buffer.alloc(MAX_EXEC_BYTES + 1, 0x61).toString("base64"),
+      stderr: "",
+      truncated: false,
+      timed_out: false,
+      ms: 1,
+    }));
+    expect(await listFolder(flood.call, here("listed")).catch(problemOf)).toBe("failed");
+  });
+});
+
 describe("フォルダの中を見る", () => {
   test("ふつうのファイルの名前を、どんな文字でもそのまま返す。. で始まるものとフォルダは入らない", async () => {
     const folder = join(root, "shots");
@@ -504,7 +544,7 @@ describe("ネットの画像", () => {
           "--max-time",
           "8",
           "--max-filesize",
-          String(MAX_REMOTE_BYTES),
+          String(MAX_EXEC_BYTES),
           "--",
           "https://img.example.com/chart.png?v=1",
         ],

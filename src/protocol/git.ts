@@ -1,4 +1,4 @@
-import { type Call, FileError, type FilePlace, type Ran, readAbsolutePath, run, stampOf } from "./file.ts";
+import { type Call, capped, FileError, type FilePlace, type Ran, readAbsolutePath, run, stampOf } from "./file.ts";
 
 // Herdr アプリの git-graph と同じ履歴を、見るためだけに読む。core の `machine.exec` で git を動かす。
 // 動かすのは、ここで作る決まった形の argv だけ。外から来る値（フォルダ・ref・コミット・ファイルのパス）は、確かめてから
@@ -210,10 +210,10 @@ export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status
         : hasHead
           ? ["diff", "HEAD", ...PLAIN_DIFF, "--", path]
           : ["diff", "--cached", ...PLAIN_DIFF, "--", path];
-  // 差分は、8 MB で切れても、切れた印を付けて出せる。履歴や一覧は、切れたら読み違えるので断る。
+  // 差分は、途中で切れても、切れた印を付けて出せる。履歴や一覧は、切れたら読み違えるので断る。
   const ran = await git(call, repo.on, inRepo(repo, ...args), true);
-  // --no-index は、差があると 1 で終わる。
-  if (!(isNew && ran.code === 1 && ran.stdout.length > 0)) succeeded(ran);
+  // --no-index は、差があると 1 で終わる。切れたときは、git が SIGPIPE で終わるので、終了コードを見ない。
+  if (!ran.truncated && !(isNew && ran.code === 1 && ran.stdout.length > 0)) succeeded(ran);
   const text = textOf(ran);
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
@@ -242,9 +242,10 @@ function inRepo(repo: FilePlace, ...args: string[]): string[] {
   return [...GIT, "-C", repo.path, ...args];
 }
 
+/** git の出す量は、履歴の長さや差分の大きさで決まるので、いつも `capped` で切ってから受け取る。 */
 async function git(call: Call, on: string | null, argv: readonly string[], allowTruncated = false): Promise<Ran> {
   try {
-    return await run(call, on, argv, allowTruncated);
+    return await run(call, on, capped(argv), allowTruncated);
   } catch (error) {
     if (!(error instanceof FileError)) throw error;
     throw new GitError(error.problem === "unreachable" ? "unreachable" : "failed", error.message);
