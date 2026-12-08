@@ -14,6 +14,8 @@ export const MAX_MARKDOWN_BYTES = 4 * 1024 * 1024;
 /** 本文の中のローカルの画像を、一度に読む枚数。残りは順に読む。 */
 const MAX_IMAGE_READS = 4;
 
+export type MarpMode = "slides" | "scroll";
+
 export type MarkdownState = {
   readonly path: AbsolutePath;
   /** 読み終えたら、UTF-8 の Markdown 全文。 */
@@ -22,6 +24,14 @@ export type MarkdownState = {
   readonly localImages: ReadonlyMap<AbsolutePath, AssetState>;
   /** ネットの画像の読み込み状態。人が押したものだけ入る。 */
   readonly remoteImages: ReadonlyMap<HttpUrl, AssetState>;
+  /** Marp のスライド枚数。ふつうの Markdown では 0。 */
+  readonly slideCount: number;
+  /** いま見ている Marp スライド（0 始まり）。 */
+  readonly slide: number;
+  /** Marp の見せ方。1 枚ずつか、縦に並べてスクロール。 */
+  readonly marpMode: MarpMode;
+  /** 縦スクロール中に、ボタンやキーで指定したスライドへ移る合図。 */
+  readonly slideJump: { readonly slide: number } | null;
 };
 
 export class MarkdownViewer {
@@ -53,6 +63,10 @@ export class MarkdownViewer {
       load: this.#load.state.get(),
       localImages: new Map(),
       remoteImages: new Map(),
+      slideCount: 0,
+      slide: 0,
+      marpMode: "slides",
+      slideJump: null,
     });
     this.#unwatchLoad = this.#load.state.subscribe((load) => {
       this.#set(load.kind === "read" ? { load, localImages: this.#dropLocalImages() } : { load });
@@ -164,6 +178,54 @@ export class MarkdownViewer {
         if (this.#disposed) return;
         this.#setRemoteImage(remoteUrl, { kind: "failed", problem: toLoadProblem(error) });
       });
+  }
+
+  /** Marp のスライド枚数を反映する。ふつうの Markdown のときは 0。 */
+  setSlides(count: number): void {
+    if (this.#disposed) return;
+    const safeCount = Math.max(0, Math.floor(count));
+    const current = this.#state.get();
+    const nextSlide = safeCount === 0 ? 0 : Math.min(current.slide, safeCount - 1);
+    if (current.slideCount === safeCount && current.slide === nextSlide) return;
+    this.#set({ slideCount: safeCount, slide: nextSlide });
+  }
+
+  /** 前後のスライドへ移る。 */
+  stepSlide(delta: number): void {
+    this.goSlide(this.#state.get().slide + delta);
+  }
+
+  /** 指定したスライド（0 始まり）へ移る。 */
+  goSlide(index: number): void {
+    if (this.#disposed) return;
+    const current = this.#state.get();
+    if (current.slideCount <= 0) return;
+    const next = Math.max(0, Math.min(current.slideCount - 1, Math.floor(index)));
+    this.#set({
+      slide: next,
+      slideJump: current.marpMode === "scroll" ? { slide: next } : current.slideJump,
+    });
+  }
+
+  /** 縦スクロールで見えているスライドを現在地にする（スクロールし直さない）。 */
+  atSlide(index: number): void {
+    if (this.#disposed) return;
+    const current = this.#state.get();
+    if (current.slideCount <= 0) return;
+    const next = Math.max(0, Math.min(current.slideCount - 1, Math.floor(index)));
+    if (next === current.slide) return;
+    this.#set({ slide: next });
+  }
+
+  /** Marp の見せ方を、1 枚ずつ（slides）と縦に並べる（scroll）で切り替える。 */
+  setMarpMode(mode: MarpMode): void {
+    if (this.#disposed) return;
+    const current = this.#state.get();
+    if (current.marpMode === mode) return;
+    this.#set({
+      marpMode: mode,
+      slideJump: mode === "scroll" ? { slide: current.slide } : null,
+    });
   }
 
   retry(): void {

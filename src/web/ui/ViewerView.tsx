@@ -18,7 +18,7 @@ import type { ViewedViewer } from "../view.ts";
 import type { ViewerModel } from "../viewers.ts";
 import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
-import { MarkdownBody, MarkdownHead, MarkdownKeys } from "./MarkdownView.tsx";
+import { MarkdownBody, MarkdownHead, MarkdownKeys, pressMarkdownKey } from "./MarkdownView.tsx";
 import { placeStyle } from "./PaneView.tsx";
 import { PdfBody, PdfHead, PdfKeys, pressPdfKey } from "./PdfView.tsx";
 
@@ -62,7 +62,9 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
           ? pressPdfKey(model, event)
           : model?.kind === "git-graph"
             ? pressGitKey(model, event)
-            : model?.kind === "image" && pressKey(model, event)
+            : model?.kind === "markdown"
+              ? pressMarkdownKey(model, event)
+              : model?.kind === "image" && pressKey(model, event)
       }
     >
       <div class="pane">
