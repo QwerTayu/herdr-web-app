@@ -7,6 +7,11 @@ import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 import { Workspace } from "./workspace.ts";
 
 const block = (address: string, rest: object = {}) => ({ id: `p-${address}`, type: "block", content: { terminal: address }, ...rest });
+/** 書かれたラベルを、読みやすい `名前=中身` にする。 */
+const pairs = (labels: Readonly<Record<string, string>>) =>
+  Object.entries(labels)
+    .map(([name, value]) => `${name}=${value}`)
+    .join(",");
 const tab = (id: string, ...addresses: string[]) => ({ id, name: id, root: { type: "row", children: addresses.map((address) => block(address)) } });
 /** タブが 1 つだけの並び。 */
 const only = (...children: object[]) => ({ spaces: [{ id: "web", tabs: [{ id: "dev", name: "dev", root: { type: "row", children } }] }] });
@@ -593,7 +598,7 @@ describe("既読の印", () => {
     socket.missed();
   };
 
-  const labelled = () => socket.labelled.map(({ terminal, labels }) => `${terminal} ${labels.join(",")}`);
+  const labelled = () => socket.labelled.map(({ terminal, labels }) => `${terminal} ${pairs(labels)}`);
 
   test("見えているタブの「完了」のエージェントに、見た回を書く", async () => {
     done();

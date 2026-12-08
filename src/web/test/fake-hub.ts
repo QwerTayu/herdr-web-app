@@ -120,6 +120,15 @@ export class FakeFiles {
 
 type Reply = (body: object) => void;
 
+/** `key=value` のオブジェクト。配列も、文字列でない中身も、本物の core は断る。 */
+function isLabels(value: unknown): value is Readonly<Record<string, string>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((each) => typeof each === "string");
+}
+
+/** 本物の core が、形の合わない params を断るときの返事。 */
+const invalidParams = (hint: string) => ({ error: { code: -32602, message: "Invalid params", data: { kind: "invalid_params", hint } } });
+
 /** core が預かっている、Herdr アプリの並びの文書。はじめは書かれていない。 */
 export class FakeLayout {
   #value: unknown = null;
@@ -243,7 +252,7 @@ export class FakeSocket extends EventTarget {
   readonly calls: string[] = [];
   readonly attaches: Attach[] = [];
   /** `terminal.label` で書かれたラベル。届いた順。 */
-  readonly labelled: { readonly terminal: string; readonly labels: readonly string[] }[] = [];
+  readonly labelled: { readonly terminal: string; readonly labels: Readonly<Record<string, string>> }[] = [];
   #nextChannel = 2;
   #seq = 1;
 
@@ -355,13 +364,18 @@ export class FakeSocket extends EventTarget {
       this.event("created", started.address, started);
     }
     // ラベルを覚えて、アプリや core が書いたときと同じ event を流す。
+    // `hc schema` の terminal.label のとおり、`labels` は名前と中身のオブジェクトで、中身が空のものは消す。
     if (request.method === "terminal.label") {
-      const { terminal: address, labels } = request.params as { terminal: string; labels: readonly string[] };
-      this.labelled.push({ terminal: address, labels: [...labels] });
+      const { terminal: address, labels } = request.params as { terminal: unknown; labels: unknown };
+      if (typeof address !== "string" || !isLabels(labels)) return reply(invalidParams("terminal.label takes terminal and labels, an object of strings"));
+      this.labelled.push({ terminal: address, labels: { ...labels } });
       const found = this.#hub.terminals.find((each) => each.address === address);
       if (!found) return reply({ error: { code: -32000, message: "terminal_unknown", data: { kind: "terminal_unknown", hint: "" } } });
-      const written = Object.fromEntries(labels.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
-      const merged = { ...found.labels, ...written };
+      const merged = { ...found.labels };
+      for (const [name, value] of Object.entries(labels)) {
+        if (value === "") delete merged[name];
+        else merged[name] = value;
+      }
       this.#hub.terminals = this.#hub.terminals.map((each) => (each.address === address ? { ...each, labels: merged } : each));
       reply({ result: {} });
       this.event("labels", address, { labels: merged });

@@ -100,7 +100,13 @@ describe.skipIf(!existsSync(CHROME))("既読の印", { timeout: 30_000 }, () => 
       rows.map((row) => `${row.getAttribute("data-address")} ${row.querySelector(".mark")?.getAttribute("aria-label")}`).sort(),
     );
 
-  const labelled = () => line.labelled.map(({ terminal: address, labels }) => `${address} ${labels.join(",")}`);
+  const labelled = () =>
+    line.labelled.map(
+      ({ terminal: address, labels }) =>
+        `${address} ${Object.entries(labels)
+          .map(([name, value]) => `${name}=${value}`)
+          .join(",")}`,
+    );
 
   test("見えている端末の「完了」は「待機」に変わり、見た回が core に届く。見えていないものは「完了」のまま", async () => {
     await openTab("dev");
