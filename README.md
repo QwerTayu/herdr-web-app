@@ -198,7 +198,7 @@ core の先にある別のマシンの端末（フォルダに、マシンの名
   - `panes.ts` は、見えている端末と打つ先。見えているものにだけつなぐ。
   - `pane.ts` は、端末 1 つ。つなぎ直し、大きさの決まり、打鍵と貼り付けを受け持つ。**`Pane` は、作ってから捨てるまで、端末を替えない。** 打ったもの・貼り付け・帯のキー（`bar-keys.ts`）・ファイル（`sending.ts`）は、その `Pane` の端末にしか届かない。打つ先を替えるのは、どの `Pane` を使うかを替えること。書きかけの文（`drafts.ts`）とファイルは、見えなくなっても残るように、端末ごとに `Panes` が持つ。
   - `machine.ts` は、マシン 1 台との接続と、端末の一覧と並び。並びは `layout-watch.ts` が読み直し、`layout.ts` が 1 つのタブ、`overview.ts` が全部のマシンを合わせた見方をする。
-  - `viewers.ts` は、開いているタブの mod の場所の中身。`image-viewer.ts` が画像、`pdf-viewer.ts` が PDF（pdf.js を包むのは `pdf.ts`）、`file-load.ts` がマシンからファイルを読むこと、`file-watch.ts` が書き換わったかを見ること。読むのは `src/protocol/file.ts` で、`machine.exec` に決まった形の `sh` と `dd` だけを頼み、パスは引数として渡す。`git-graph.ts` が git-graph で、git は `src/protocol/git.ts` が決まった形の argv だけで動かす。枝の線は `git-lanes.ts`。
+  - `viewers.ts` は、開いているタブの mod の場所の中身。`image-viewer.ts` が画像、`pdf-viewer.ts` が PDF（pdf.js を包むのは `pdf.ts`）、`file-load.ts` がマシンからファイルを読むこと、`file-watch.ts` が書き換わったかを見ること。読むのは `src/protocol/file.ts` で、`machine.exec` に決まった形の `sh`・`git`・`curl` だけを頼み、パスは引数として渡す。`git-graph.ts` が git-graph で、git は `src/protocol/git.ts` が決まった形の argv だけで動かす。枝の線は `git-lanes.ts`。
 - `ui/` は見た目。状態を読んで描き、人の操作を `App`・`Workspace`・`Pane` に渡す。つなぎ直しや大きさの決まりは持たない。
 - `sending.ts` は、選んだファイルを、端末 1 つに順に送る。`prepare.ts` が送る中身を決め、`records.ts` が、画像から撮った場所などの記録を、描き直さずに除く。
 - `hub.ts` は Hub との約束（`/api` と `/ws` の経路、断られたわけ、WebSocket を閉じる番号）。
