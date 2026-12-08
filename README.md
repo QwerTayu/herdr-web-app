@@ -17,14 +17,22 @@ The versions below are the upstream versions this repository was checked against
 
 You also need:
 
-- **A Cloudflare account with a domain in it.** The Worker is served on a custom domain under a zone you have on Cloudflare. The app uses Workers, Durable Objects with SQLite storage, Workers VPC and Cloudflare Access. See [docs/setup.md](docs/setup.md) for how to turn each one on, and "Daily connection time" below for what the free plan allows.
+- **A Cloudflare account with a domain in it.** The Worker is served on a custom domain under a zone you have on Cloudflare. The app uses Workers, Durable Objects with SQLite storage, Workers VPC and Cloudflare Access. See [docs/setup.md](docs/setup.md) for how to turn each one on, and "[Daily connection time](docs/hub.md#daily-connection-time)" in docs/hub.md for what the free plan allows.
 - **Workers VPC and Cloudflare Mesh.** The Worker reaches each machine's sshd through a Workers VPC network binding. Each machine joins Cloudflare Mesh with the Cloudflare One client. No daemon of this project runs on your machine.
 - **Node.js 24, 26 or later, or 22.18 or later in the 22 line.** The same range is in `engines` in `package.json`.
 - **On each machine: sshd and herdr-core.** The Worker logs in with SSH and runs `hc connect`. Install the Herdr app too if you want spaces, tabs and splits. Without the app you still get the terminals that are in no tab.
 
-### Set it up
+## Set it up
 
 The steps are in [docs/setup.md](docs/setup.md): joining a machine to Cloudflare Mesh, the Access application, the SSH key and its `authorized_keys` line, the host key, the authenticator secret, `wrangler.jsonc`, deploying, and checking that the gates hold.
+
+## Documents
+
+- [docs/setup.md](docs/setup.md): setting up your own deployment, step by step.
+- [docs/usage.md](docs/usage.md): installing it as an app, the screen, the keys, and sending files.
+- [docs/hub.md](docs/hub.md): the gates, what happens to terminal contents, stopping a lost device, the routes, the logs, and how it is checked.
+- [docs/development.md](docs/development.md): running it on this machine, the tests, and where things are in the folders.
+- [SECURITY.md](SECURITY.md): the security model and how to report a vulnerability.
 
 ## Security notes
 

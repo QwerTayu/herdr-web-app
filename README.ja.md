@@ -17,14 +17,22 @@
 
 ほかに要るもの:
 
-- **Cloudflare のアカウントと、そこに置いたドメイン。** Worker は、Cloudflare に置いたゾーンの下の独自ドメインで出す。使うのは Workers・SQLite の Durable Object・Workers VPC・Cloudflare Access。それぞれの有効にし方は [docs/setup.ja.md](docs/setup.ja.md)、無料プランでどこまで使えるかは下の「1 日につないでいられる時間」。
+- **Cloudflare のアカウントと、そこに置いたドメイン。** Worker は、Cloudflare に置いたゾーンの下の独自ドメインで出す。使うのは Workers・SQLite の Durable Object・Workers VPC・Cloudflare Access。それぞれの有効にし方は [docs/setup.ja.md](docs/setup.ja.md)、無料プランでどこまで使えるかは[docs/hub.ja.md](docs/hub.ja.md) の「[1 日につないでいられる時間](docs/hub.ja.md#1-日につないでいられる時間)」。
 - **Workers VPC と Cloudflare Mesh。** Worker は、Workers VPC のバインディングを通って各マシンの sshd に届く。マシンは Cloudflare One Client で Cloudflare Mesh に入る。このプロジェクトの常駐プログラムは、マシンに置かない。
 - **Node.js 24、26 以降、または 22.18 以降の 22。** 同じ範囲が `package.json` の `engines` にある。
 - **各マシンの sshd と herdr-core。** Worker は SSH でログインして `hc connect` を動かす。space・タブ・分割が要るなら、Herdr アプリも入れる。アプリがなくても、どのタブにもない端末は使える。
 
-### 設定する
+## 設定する
 
 手順は [docs/setup.ja.md](docs/setup.ja.md) にある。マシンを Cloudflare Mesh に入れる、Access のアプリケーションを作る、SSH の鍵と `authorized_keys` の行、ホスト鍵、認証アプリの種、`wrangler.jsonc`、デプロイ、門番が効いていることの確かめ。
+
+## 文書
+
+- [docs/setup.ja.md](docs/setup.ja.md): 自分の環境に入れる手順。
+- [docs/usage.ja.md](docs/usage.ja.md): アプリとして入れる、画面、キー、ファイルを送る。
+- [docs/hub.ja.md](docs/hub.ja.md): 門番、端末の中身が消えるとき、なくした端末を止める、経路、ログ、確かめ方。
+- [docs/development.ja.md](docs/development.ja.md): 手元で動かす、テスト、フォルダ（どこに何があるか）。
+- [SECURITY.md](SECURITY.md): 作りの安全の考え方と、脆弱性の知らせ方。
 
 ## 気をつけること
 
