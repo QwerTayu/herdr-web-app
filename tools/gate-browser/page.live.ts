@@ -206,7 +206,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     assert.equal(box.accepted, before);
   });
 
-  await step("番号の欄は、1Password と数字のキーボードが使え、フォーカスしても拡大されない", async () => {
+  await step("番号の欄は、認証アプリからの自動入力と数字のキーボードが使え、フォーカスしても拡大されない", async () => {
     const field = await page.$eval("#code", (node: any) => ({
       autocomplete: node.autocomplete,
       inputMode: node.inputMode,
