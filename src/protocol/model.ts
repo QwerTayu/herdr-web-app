@@ -114,11 +114,11 @@ export const readTerminal: Reader<Terminal> = (value, path) => {
 
 export const readTerminals = listOf(readTerminal);
 
-/** `machine.exec` の答え。出力は UTF-8 の文字に直してある。 */
-export type ExecResult = {
+/** `machine.exec` の答え。標準出力は、バイト列のまま。 */
+export type ExecOutput = {
   /** 終了コード。シグナルで終わったら null。 */
   readonly code: number | null;
-  readonly stdout: string;
+  readonly stdout: Uint8Array;
   readonly stderr: string;
   /** 時間切れで終わらせた。出力は、そこまでのもの。 */
   readonly timedOut: boolean;
@@ -126,19 +126,32 @@ export type ExecResult = {
   readonly truncated: boolean;
 };
 
-export const readExecResult: Reader<ExecResult> = (value, path) => {
+/** `machine.exec` の答え。出力は UTF-8 の文字に直してある。 */
+export type ExecResult = Omit<ExecOutput, "stdout"> & { readonly stdout: string };
+
+/**
+ * `machine.exec` の答えを確かめる、ただ 1 つの入口。ファイルを読む道（`file.ts`）も、
+ * 端末なしに動かす道（`connection.ts`）も、ここを通る。
+ */
+export const readExecOutput: Reader<ExecOutput> = (value, path) => {
   const result = readRecord(value, path);
   return {
     code: orNull(readInteger)(result.code, `${path}.code`),
-    stdout: decodeBase64Text(readString(result.stdout, `${path}.stdout`)),
-    stderr: decodeBase64Text(readString(result.stderr, `${path}.stderr`)),
-    timedOut: orNull(readBoolean)(result.timed_out, `${path}.timed_out`) ?? false,
-    truncated: orNull(readBoolean)(result.truncated, `${path}.truncated`) ?? false,
+    stdout: decodeBase64(readString(result.stdout, `${path}.stdout`)),
+    stderr: utf8.decode(decodeBase64(readString(result.stderr, `${path}.stderr`))),
+    timedOut: readFlag(result.timed_out, `${path}.timed_out`),
+    truncated: readFlag(result.truncated, `${path}.truncated`),
   };
+};
+
+export const readExecResult: Reader<ExecResult> = (value, path) => {
+  const output = readExecOutput(value, path);
+  return { ...output, stdout: utf8.decode(output.stdout) };
 };
 
 const utf8 = new TextDecoder();
 
-function decodeBase64Text(text: string): string {
-  return utf8.decode(decodeBase64(text));
+/** 送ってきたなら true か false。送ってこない core もあるので、ない項目は false。 */
+function readFlag(value: unknown, path: string): boolean {
+  return value === undefined ? false : readBoolean(value, path);
 }

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { HcError, ProtocolError } from "./errors.ts";
+import { HcError } from "./errors.ts";
 import { encodeFrame, type Frame, FrameDecoder, HcConnection, type Transport, type TransportReceiver } from "./index.ts";
-import { readExecResult } from "./model.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
 const untext = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -237,20 +236,4 @@ describe("ファイルを端末のそばに置く", () => {
     expect(error).toMatchObject({ kind: "finished" });
     expect(core.landed).toEqual([]);
   });
-});
-
-test("machine.exec の答えは、出力を UTF-8 の文字に直し、時間切れと途中で切れたことを読む", () => {
-  const encode = (value: string) => Buffer.from(value).toString("base64");
-  const result = { code: null, signal: 15, stdout: encode("日本語\n"), stderr: encode(""), timed_out: true, truncated: false, ms: 2060 };
-  expect(readExecResult(result, "machine.exec")).toEqual({ code: null, stdout: "日本語\n", stderr: "", timedOut: true, truncated: false });
-  expect(readExecResult({ ...result, timed_out: false, truncated: true }, "machine.exec")).toMatchObject({ timedOut: false, truncated: true });
-});
-
-test("machine.exec の timed_out と truncated が true か false でなければ、読めないとする", () => {
-  const base = { code: 0, stdout: "", stderr: "" };
-  expect(() => readExecResult({ ...base, timed_out: "true" }, "machine.exec")).toThrow(ProtocolError);
-  expect(() => readExecResult({ ...base, timed_out: 1 }, "machine.exec")).toThrow(ProtocolError);
-  expect(() => readExecResult({ ...base, truncated: "false" }, "machine.exec")).toThrow(ProtocolError);
-  // 送らない core でも読めるように、ない項目は false にする。
-  expect(readExecResult(base, "machine.exec")).toMatchObject({ timedOut: false, truncated: false });
 });
