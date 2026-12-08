@@ -249,7 +249,7 @@ Some things worth knowing before you register a second device:
 - A used code, and any code before it, will not work again. Wait for the next code, up to 30 seconds.
 - A registration lasts 30 days and using it does not extend it.
 - Five wrong codes in a row lock registration for 15 minutes, then 30 minutes, an hour, and so on up to 24 hours. The count is shared across every browser.
-- To install it on a home screen, follow "Install it as an app" in [README.md](../README.md). On an iPhone the app is a separate browser and needs its own registration.
+- To install it on a home screen, follow "[Install it as an app](usage.md#install-it-as-an-app)" in docs/usage.md. On an iPhone the app is a separate browser and needs its own registration.
 
 ## What the free plan allows
 
@@ -266,7 +266,7 @@ Daily free limits reset at 00:00 UTC, and going over one makes further operation
 
 One live connection to a machine uses 0.128 GB-seconds a second even when nothing is happening, so the duration limit works out to about 28 hours of connection a day added over every browser. One screen connected to two machines spends it in 14 hours. Once it is gone, nothing works until the reset, the registration check included.
 
-The screen is built around that: it drops its connections 5 minutes after it is hidden and reconnects when you come back. "Daily connection time" in [README.md](../README.md) has the arithmetic.
+The screen is built around that: it drops its connections 5 minutes after it is hidden and reconnects when you come back. "[Daily connection time](hub.md#daily-connection-time)" in docs/hub.md has the arithmetic.
 
 ## Run it on this machine
 
@@ -277,7 +277,7 @@ npx wrangler login                              # so the local Worker can reach 
 SSH_KEY="$(cat ~/.ssh/herdr-web-app)" npm run dev
 ```
 
-Open `http://127.0.0.1:8787` in a browser on the same machine. This uses a local-only entry, `src/hub/dev.ts`, which listens on 127.0.0.1 alone and passes only pages of the same origin, so it is not the production gatekeeper and must not be exposed.
+Open `http://127.0.0.1:8787` in a browser on the same machine. It is not the production gatekeeper and must not be exposed. What the local-only entry, `src/hub/dev.ts`, does is in "[Run it on this machine](development.md#run-it-on-this-machine)" in docs/development.md.
 
 To work on the screen without any Cloudflare account at all, `npm run dev:web` serves it against the herdr-core on this machine.
 
@@ -287,7 +287,7 @@ To work on the screen without any Cloudflare account at all, `npm run dev:web` s
 
 `npx wrangler tail` shows the same lines, but only while it is running. Observability is how you look at yesterday.
 
-"Read the logs" in [README.md](../README.md) lists every line the Worker can write. No line carries the SSH private key, the authenticator secret, a cookie, an Access token or a registration token, but a machine's address can appear inside an SSH error, so keep the logs as private as `wrangler.jsonc`.
+"[Read the logs](hub.md#read-the-logs)" in docs/hub.md lists every line the Worker can write. No line carries the SSH private key, the authenticator secret, a cookie, an Access token or a registration token, but a machine's address can appear inside an SSH error, so keep the logs as private as `wrangler.jsonc`.
 
 ## If something does not work
 
@@ -302,4 +302,4 @@ To work on the screen without any Cloudflare account at all, `npm run dev:web` s
 | WebSocket closes with 4004 | `SSH_KEY` is not readable as a private key, or `vpc_networks` has no `MESH`. `npx wrangler tail` says which |
 | Everything fails at once, including registration | A daily free limit is used up. It resets at 00:00 UTC |
 
-[README.md](../README.md) lists every close code and refusal reason, and [SECURITY.md](../SECURITY.md) has the security model and how to report a vulnerability.
+[docs/hub.md](hub.md) lists every close code and refusal reason, and [SECURITY.md](../SECURITY.md) has the security model and how to report a vulnerability.

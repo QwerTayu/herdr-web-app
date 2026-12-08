@@ -40,4 +40,4 @@ Out of scope, with where to take it instead:
 - **The Hub does not look at what it relays.** It copies bytes between the browser's WebSocket and `hc connect` over SSH. Only the gates, the host key and the relay are its job.
 - **No daemon of this project runs on your machine.** The machine runs its own sshd and `hc connect`, nothing else.
 
-[README.md](README.md) describes the gates, the registration rules and the close codes in full, and [docs/setup.md](docs/setup.md) has the setup each of them assumes.
+[docs/hub.md](docs/hub.md) describes the gates, the registration rules and the close codes in full, and [docs/setup.md](docs/setup.md) has the setup each of them assumes.

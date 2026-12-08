@@ -10,7 +10,7 @@
   // SSH_KEY を、組み立ての子プロセスに継がせないため。
   "build": { "command": "node tools/build-web.ts", "watch_dir": ["src/web", "src/protocol"] },
   // このアプリを出す独自ドメイン。Cloudflare に置いたドメインの下の、ほかで使っていない名前にする。
-  // 上げるとすぐに外から見えるので、先に同じ名前の Access のアプリを作る。手順は README の「本番に出す」。
+  // 上げるとすぐに外から見えるので、先に同じ名前の Access のアプリを作る。手順は docs/setup.ja.md の「11. 本番に出す」。
   "routes": [{ "pattern": "hub.example.com", "custom_domain": true }],
   // workers.dev とプレビューの URL は Access を通らないので、出さない。
   "workers_dev": false,
@@ -19,7 +19,7 @@
   "assets": { "directory": "./dist/web", "run_worker_first": ["/api/*", "/ws/*"] },
 
   // Worker が console に書いたものを Cloudflare に残し、ダッシュボードの Observability で読む。
-  // 残るのは 7 日ぶん。中身は README の「ログに出るもの」のとおりで、秘密の値は入らない。
+  // 残るのは 7 日ぶん。中身は docs/hub.ja.md の「ログを読む」のとおりで、秘密の値は入らない。
   // head_sampling_rate は、ログに残すリクエストの割合（0 から 1、既定は 1）。
   // 1 のままにするのは、まれにしか起きないこと（CPU 時間の超過や、切れたわけ）を取りこぼさないため。
   "observability": { "enabled": true, "head_sampling_rate": 1 },
@@ -44,7 +44,7 @@
     }
   },
   // SSH_KEY はマシンにログインする秘密鍵。TOTP_SECRET は、ブラウザの登録に使う番号の種（base32）。
-  // 値は README の手順で `wrangler secret put` に標準入力から渡す。ここには書かない。
+  // 値は docs/setup.ja.md の手順で `wrangler secret put` に標準入力から渡す。ここには書かない。
   "secrets": { "required": ["SSH_KEY", "TOTP_SECRET"] },
 
   // Cloudflare Mesh のマシンに、Worker から TCP でつなぐ

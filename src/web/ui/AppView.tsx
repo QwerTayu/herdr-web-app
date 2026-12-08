@@ -53,7 +53,7 @@ export function AppView({ app }: { app: App }) {
         <div class="message">
           <p>The Hub is misconfigured.</p>
           <p class="problem">{state.problem}</p>
-          <p>Check the setup steps in the README, then fix wrangler.jsonc or the secrets.</p>
+          <p>Check the setup steps in docs/setup.md, then fix wrangler.jsonc or the secrets.</p>
           <button type="button" onClick={() => location.reload()}>
             Try again
           </button>
