@@ -47,8 +47,8 @@ export function MarkdownHead({ model, shortFolder, formatBytes }: HeadProps) {
       <small>{facts.filter(Boolean).join("　")}</small>
       {load.kind === "read" && (
         <span class="tools">
-          <button type="button" class="hb" aria-label="全文をコピー" onClick={() => copy(load.value)}>
-            {copied ? "コピーしました" : "コピー"}
+          <button type="button" class="hb" aria-label="Copy all" onClick={() => copy(load.value)}>
+            {copied ? "Copied" : "Copy"}
           </button>
         </span>
       )}
@@ -61,14 +61,14 @@ export function MarkdownKeys({ model }: { model: MarkdownViewer }) {
   const { load } = useStore(model.state);
   const [copied, copy] = useCopyFlag();
   return (
-    <div class="keys viewer-keys" role="toolbar" aria-label="ビューアーの操作" onMouseDown={(event) => event.preventDefault()}>
+    <div class="keys viewer-keys" role="toolbar" aria-label="Viewer controls" onMouseDown={(event) => event.preventDefault()}>
       <div class="grow">
         {load.kind === "read" ? (
-          <button type="button" aria-label="全文をコピー" onClick={() => copy(load.value)}>
-            {copied ? "コピーしました" : "全文をコピー"}
+          <button type="button" aria-label="Copy all" onClick={() => copy(load.value)}>
+            {copied ? "Copied" : "Copy all"}
           </button>
         ) : (
-          <span class="num">読み終えると、ここに操作が出ます</span>
+          <span class="num">Controls appear once it's loaded</span>
         )}
       </div>
     </div>

@@ -84,7 +84,7 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
               <button
                 type="button"
                 class="zoom"
-                aria-label={head.zoomed ? "元の並びに戻す" : "拡大する"}
+                aria-label={head.zoomed ? "Restore layout" : "Maximize pane"}
                 onClick={(event) => {
                   event.stopPropagation();
                   head.toggleZoom?.();
@@ -126,12 +126,12 @@ export const ViewerIcon = ({ viewer }: { viewer: Viewer }) => (
 function Unshown({ viewer }: { viewer: Viewer }) {
   const text =
     viewer.kind === "other"
-      ? "ここは Herdr アプリの mod です。ブラウザでは表示できません。"
+      ? "This is a Herdr app mod. It can't be shown in the browser."
       : viewer.kind === "git-graph"
-        ? "space のフォルダがわからないので、履歴を読めません。"
+        ? "Can't read the history: the space's folder is unknown."
         : !viewer.file
-          ? "コマンドパレットで開いたので、どのファイルかが並びに残っていません。"
-          : "この mod は、ブラウザではまだ表示できません。";
+          ? "Opened from the command palette, so the layout doesn't record which file it is."
+          : "This mod can't be shown in the browser yet.";
   return (
     <div class="state">
       <div class="box">
@@ -141,7 +141,7 @@ function Unshown({ viewer }: { viewer: Viewer }) {
   );
 }
 
-/** ← → で前後、+ - で拡大と縮小、0 で収める、1 で 1:1。アプリと同じ。 */
+/** ← → で前後、+ - で拡大と縮小、0 でFit、1 で 1:1。アプリと同じ。 */
 function pressKey(model: ImageViewer, event: KeyboardEvent): void {
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   const act = KEYS[event.key];
@@ -177,11 +177,11 @@ function ImageHead({ model }: { model: ImageViewer }) {
         {drawn && (
           <>
             <span class="zooms">
-              <button type="button" class="hb" aria-label="縮小" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
+              <button type="button" class="hb" aria-label="Zoom out" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
                 −
               </button>
               <span class="hnum">{Math.round((scaleOf(state) ?? 1) * 100)}%</span>
-              <button type="button" class="hb" aria-label="拡大" onClick={() => model.zoomBy(ZOOM_STEP)}>
+              <button type="button" class="hb" aria-label="Zoom in" onClick={() => model.zoomBy(ZOOM_STEP)}>
                 +
               </button>
             </span>
@@ -200,13 +200,13 @@ function Steps({ model, state: { path, siblings }, className }: ToolProps) {
   if (siblings.length < 2) return null;
   return (
     <>
-      <button type="button" class={className} aria-label="前の画像" onClick={() => model.step(-1)}>
+      <button type="button" class={className} aria-label="Previous image" onClick={() => model.step(-1)}>
         ←
       </button>
       <span class={className === "hb" ? "hnum" : "num"}>
         {siblings.indexOf(path) + 1} / {siblings.length}
       </span>
-      <button type="button" class={className} aria-label="次の画像" onClick={() => model.step(1)}>
+      <button type="button" class={className} aria-label="Next image" onClick={() => model.step(1)}>
         →
       </button>
     </>
@@ -217,7 +217,7 @@ function Fits({ model, state: { zoom }, className }: ToolProps) {
   return (
     <>
       <button type="button" class={className} aria-pressed={zoom === null} onClick={() => model.zoomTo(null)}>
-        収める
+        Fit
       </button>
       <button type="button" class={className} aria-pressed={zoom === 1} onClick={() => model.zoomTo(1)}>
         1:1
@@ -246,21 +246,21 @@ function ImageKeys({ model }: { model: ImageViewer }) {
   // 読めなかった・やめた・描けない形のときは、操作が出ることはないので、何も出さない。
   const isReading = load.kind === "reading" || (load.kind === "read" && natural === null);
   return (
-    <div class="keys viewer-keys" role="toolbar" aria-label="ビューアーの操作" onMouseDown={(event) => event.preventDefault()}>
+    <div class="keys viewer-keys" role="toolbar" aria-label="Viewer controls" onMouseDown={(event) => event.preventDefault()}>
       <div class="grow">
         <Steps model={model} state={state} className="" />
         {isDrawn && (
           <>
-            <button type="button" aria-label="縮小" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
+            <button type="button" aria-label="Zoom out" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
               −
             </button>
-            <button type="button" aria-label="拡大" onClick={() => model.zoomBy(ZOOM_STEP)}>
+            <button type="button" aria-label="Zoom in" onClick={() => model.zoomBy(ZOOM_STEP)}>
               +
             </button>
             <Fits model={model} state={state} className="" />
           </>
         )}
-        {isReading && <span class="num">読み終えると、ここに操作が出ます</span>}
+        {isReading && <span class="num">Controls appear once it's loaded</span>}
       </div>
     </div>
   );
@@ -271,23 +271,23 @@ function ImageBody({ model, machine }: { model: ImageViewer; machine: string }) 
   useEffect(() => model.open(), [model]);
   const { load, natural, path } = state;
   if (load.kind === "read" && natural === "broken") {
-    return <Problem text="この形の画像は、このブラウザでは表示できません。" path={path} machine={machine} />;
+    return <Problem text="This image format can't be shown in this browser." path={path} machine={machine} />;
   }
   if (load.kind === "read") return <Picture model={model} state={state} url={load.value} />;
   return <Loading load={load} path={path} machine={machine} retry={() => model.retry()} stop={() => model.stop()} />;
 }
 
 const PROBLEMS: Readonly<Record<LoadProblem, string>> = {
-  missing: "ファイルがありません。",
-  folder: "フォルダです。",
-  notFile: "ふつうのファイルではありません。",
-  denied: "読む許しがありません。",
-  tooBig: "大きすぎるので、読みません。",
-  notText: "テキストではありません。",
-  changed: "読んでいる間に、ファイルが変わりました。",
-  unreachable: "core の先のマシンに届きません。",
-  failed: "マシンで読めませんでした。",
-  offline: "マシンにつながっていません。つながったら、読み直します。",
+  missing: "The file doesn't exist.",
+  folder: "It's a folder.",
+  notFile: "It isn't a regular file.",
+  denied: "No permission to read it.",
+  tooBig: "Too big to read.",
+  notText: "It isn't text.",
+  changed: "The file changed while it was being read.",
+  unreachable: "Can't reach the machine behind core.",
+  failed: "The machine couldn't read it.",
+  offline: "Not connected to the machine. It will reload once connected.",
 };
 
 type LoadingProps = {
@@ -303,18 +303,18 @@ type LoadingProps = {
 /** 読んでいる間と、読めなかったとき。 */
 export function Loading({ load, path, machine, retry, stop, maxBytes = MAX_READ_BYTES }: LoadingProps) {
   if (load.kind === "failed") {
-    const why = load.problem === "tooBig" ? `${formatBytes(maxBytes)} を超えるので、読みません。` : PROBLEMS[load.problem];
-    return <Problem text={`読めませんでした。${why}`} path={path} machine={machine} retry={retry} />;
+    const why = load.problem === "tooBig" ? `Over ${formatBytes(maxBytes)}, so it won't be read.` : PROBLEMS[load.problem];
+    return <Problem text={`Couldn't read it. ${why}`} path={path} machine={machine} retry={retry} />;
   }
-  if (load.kind === "stopped") return <Problem text="読むのをやめました。" path={path} machine={machine} retry={retry} />;
+  if (load.kind === "stopped") return <Problem text="Stopped reading." path={path} machine={machine} retry={retry} />;
   const { received, total } = load;
   return (
     <div class="state" role="status">
       <div class="box">
-        <span>読んでいます{total !== null && `　${formatBytes(received)} / ${formatBytes(total)}`}</span>
+        <span>Reading{total !== null && ` ${formatBytes(received)} / ${formatBytes(total)}`}…</span>
         <progress value={received} max={total ?? undefined} />
         <button type="button" class="btn" onClick={stop}>
-          やめる
+          Cancel
         </button>
       </div>
     </div>
@@ -329,10 +329,10 @@ export function Problem({ text, path, machine, retry }: ProblemProps) {
       <div class="box">
         <span class="err">{text}</span>
         <code>{path}</code>
-        <span>マシン: {machine}</span>
+        <span>Machine: {machine}</span>
         {retry && (
           <button type="button" class="btn" onClick={retry}>
-            もう一度読む
+            Read again
           </button>
         )}
       </div>

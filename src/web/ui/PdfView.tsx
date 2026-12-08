@@ -25,9 +25,9 @@ import { formatBytes, Loading, Problem, shortFolder, usePinch } from "./ViewerVi
 const DRAW_DELAY_MS = 120;
 
 const OPEN_PROBLEMS: Readonly<Record<OpenProblem, string>> = {
-  notPdf: "PDF として読めません。壊れているか、PDF ではありません。",
-  password: "パスワード付きの PDF は開けません。",
-  noEngine: "PDF を描く部品を読み込めませんでした。ページを読み込み直してください。",
+  notPdf: "Can't read it as a PDF. It's damaged or not a PDF.",
+  password: "Password-protected PDFs can't be opened.",
+  noEngine: "Couldn't load the PDF renderer. Reload the page.",
 };
 
 const isOpenProblem = (problem: PdfProblem): problem is OpenProblem => Object.hasOwn(OPEN_PROBLEMS, problem);
@@ -39,9 +39,9 @@ export function PdfHead({ model }: { model: PdfViewer }) {
   const count = pageCount(state);
   // 読み直していることは、フォルダの名前で隠れないように、先に出す。
   const facts = [
-    refresh && refresh.kind !== "failed" && `読み直しています${refresh.kind === "reading" && refresh.total ? ` ${Math.floor((refresh.received / refresh.total) * 100)}%` : ""}`,
+    refresh && refresh.kind !== "failed" && `Reloading${refresh.kind === "reading" && refresh.total ? ` ${Math.floor((refresh.received / refresh.total) * 100)}%` : ""}…`,
     shortFolder(path),
-    count > 0 && `${count} ページ`,
+    count > 0 && `${count} ${count === 1 ? "page" : "pages"}`,
     body.kind === "shown" && formatBytes(body.bytes),
   ];
   return (
@@ -55,11 +55,11 @@ export function PdfHead({ model }: { model: PdfViewer }) {
             <Modes model={model} state={state} className="hb" />
           </span>
           <span class="zooms">
-            <button type="button" class="hb" aria-label="縮小" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
+            <button type="button" class="hb" aria-label="Zoom out" onClick={() => model.zoomBy(1 / ZOOM_STEP)}>
               −
             </button>
             <span class="hnum">{Math.round(state.zoom * 100)}%</span>
-            <button type="button" class="hb" aria-label="拡大" onClick={() => model.zoomBy(ZOOM_STEP)}>
+            <button type="button" class="hb" aria-label="Zoom in" onClick={() => model.zoomBy(ZOOM_STEP)}>
               +
             </button>
           </span>
@@ -78,13 +78,13 @@ function Steps({ model, state, className }: ToolProps) {
   if (count < 2) return null;
   return (
     <>
-      <button type="button" class={className} aria-label="前のページ" onClick={() => model.step(-1)}>
+      <button type="button" class={className} aria-label="Previous page" onClick={() => model.step(-1)}>
         ←
       </button>
       <span class={className === "hb" ? "hnum" : "num"}>
         {state.page + 1} / {count}
       </span>
-      <button type="button" class={className} aria-label="次のページ" onClick={() => model.step(1)}>
+      <button type="button" class={className} aria-label="Next page" onClick={() => model.step(1)}>
         →
       </button>
     </>
@@ -94,11 +94,11 @@ function Steps({ model, state, className }: ToolProps) {
 function Modes({ model, state: { mode }, className }: ToolProps) {
   return (
     <>
-      <button type="button" class={className} aria-pressed={mode === "scroll"} title="縦に続けて見る" onClick={() => model.setMode("scroll")}>
-        連続
+      <button type="button" class={className} aria-pressed={mode === "scroll"} title="Scroll through pages" onClick={() => model.setMode("scroll")}>
+        Scroll
       </button>
-      <button type="button" class={className} aria-pressed={mode === "pages"} title="1 ページずつ見る" onClick={() => model.setMode("pages")}>
-        1 ページ
+      <button type="button" class={className} aria-pressed={mode === "pages"} title="One page at a time" onClick={() => model.setMode("pages")}>
+        Pages
       </button>
     </>
   );
@@ -111,10 +111,10 @@ function Fit({ model, state: { zoom, mode }, className }: ToolProps) {
       type="button"
       class={className}
       aria-pressed={zoom === 1}
-      title={mode === "scroll" ? "幅に合わせる" : "ページ全体を収める"}
+      title={mode === "scroll" ? "Fit to width" : "Fit whole page"}
       onClick={() => model.zoomTo(1)}
     >
-      収める
+      Fit
     </button>
   );
 }
@@ -123,7 +123,7 @@ function Fit({ model, state: { zoom, mode }, className }: ToolProps) {
 export function PdfKeys({ model }: { model: PdfViewer }) {
   const state = useStore(model.state);
   return (
-    <div class="keys viewer-keys" role="toolbar" aria-label="ビューアーの操作" onMouseDown={(event) => event.preventDefault()}>
+    <div class="keys viewer-keys" role="toolbar" aria-label="Viewer controls" onMouseDown={(event) => event.preventDefault()}>
       <div class="grow">
         {pageCount(state) > 0 ? (
           <>
@@ -132,7 +132,7 @@ export function PdfKeys({ model }: { model: PdfViewer }) {
             <Fit model={model} state={state} className="" />
           </>
         ) : (
-          <span class="num">読み終えると、ここに操作が出ます</span>
+          <span class="num">Controls appear once it's loaded</span>
         )}
       </div>
     </div>
@@ -179,7 +179,7 @@ export function PdfBody({ model, machine }: { model: PdfViewer; machine: string 
     return (
       <div class="state" role="status">
         <div class="box">
-          <span>PDF を開いています</span>
+          <span>Opening PDF…</span>
           <progress />
         </div>
       </div>
@@ -188,7 +188,7 @@ export function PdfBody({ model, machine }: { model: PdfViewer; machine: string 
   const stop = () => model.stop();
   if (body.kind === "failed") {
     const { problem } = body;
-    if (isOpenProblem(problem)) return <Problem text={`開けませんでした。${OPEN_PROBLEMS[problem]}`} path={path} machine={machine} retry={retry} />;
+    if (isOpenProblem(problem)) return <Problem text={`Couldn't open it. ${OPEN_PROBLEMS[problem]}`} path={path} machine={machine} retry={retry} />;
     return <Loading load={{ kind: "failed", problem }} path={path} machine={machine} retry={retry} stop={stop} />;
   }
   return <Loading load={body} path={path} machine={machine} retry={retry} stop={stop} />;
@@ -260,11 +260,11 @@ function Pages({ model, state, document }: PagesProps) {
       {refresh?.kind === "failed" && (
         <div class="pdf-notice" role="status">
           <span>
-            書き換わったファイルを読み直せませんでした。
-            {isOpenProblem(refresh.problem) ? OPEN_PROBLEMS[refresh.problem] : "マシンで読めませんでした。"}
+            Couldn't reload the changed file.
+            {isOpenProblem(refresh.problem) ? OPEN_PROBLEMS[refresh.problem] : "The machine couldn't read it."}
           </span>
           <button type="button" class="hb" onClick={() => model.retry()}>
-            もう一度読む
+            Read again
           </button>
         </div>
       )}
@@ -326,7 +326,7 @@ function PageView({ document, placed: { index, left, top, width, height } }: { d
 
   return (
     <div class="page" data-page={index + 1} style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
-      <span class="number">{broken ? `${index + 1} ページ目は描けませんでした` : index + 1}</span>
+      <span class="number">{broken ? `Couldn't draw page ${index + 1}` : index + 1}</span>
       <div class="drawn" ref={holder} />
     </div>
   );

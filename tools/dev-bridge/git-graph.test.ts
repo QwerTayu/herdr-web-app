@@ -193,12 +193,12 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       writeFileSync(join(REPO, "README.md"), "書き換えた\n");
       writeFileSync(join(REPO, "src/new.ts"), "export const fresh = 1;\n");
       try {
-        await page.locator('.viewer [aria-label="読み直す"]').click();
-        await page.waitForFunction(`document.querySelector(".git-row .subject")?.textContent === "まだコミットしていない変更（2）"`);
+        await page.locator('.viewer [aria-label="Reload"]').click();
+        await page.waitForFunction(`document.querySelector(".git-row .subject")?.textContent === "Uncommitted changes (2)"`);
         expect(logs()).toBe(1);
         await page.locator('.git-row[data-kind="work"]').click();
         await page.waitForSelector(".git-file");
-        expect(await textOf(".git-info .git-message")).toBe("まだコミットしていない変更");
+        expect(await textOf(".git-info .git-message")).toBe("Uncommitted changes");
         expect([await texts(".git-file .status"), await texts(".git-file .file"), await texts(".git-file .folder")]).toEqual([
           ["M", "U"],
           ["README.md", "new.ts"],
@@ -209,7 +209,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
         await page.waitForSelector('.git-diff .line[data-kind="added"]');
         expect(await texts(".git-diff .line")).toEqual(["@@ -0,0 +1 @@", "+export const fresh = 1;"]);
         await shoot("pc-diff");
-        await page.locator('[aria-label="ファイルの一覧に戻る"]').click();
+        await page.locator('[aria-label="Back to the file list"]').click();
         await page.waitForSelector(".git-files");
         await page.locator(".git-close").click();
         await until(async () => (await page.$(".git-detail")) === null);
@@ -226,7 +226,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       await page.locator(`.git-row:nth-child(${merge + 1})`).click();
       await page.waitForSelector(".git-file");
       expect(await textOf(".git-info .git-message")).toMatch(/ を入れる$/);
-      expect(await textOf(".git-info .meta")).toMatch(/^(Aoi|Ren|Mio) <\w+@example\.com>　2026-\d\d-\d\d \d\d:\d\d$/);
+      expect(await textOf(".git-info .meta")).toMatch(/^(Aoi|Ren|Mio) <\w+@example\.com> · 2026-\d\d-\d\d \d\d:\d\d$/);
       expect((await texts(".git-file .file")).length).toBeGreaterThan(0);
       expect(await page.$eval('.git-row[aria-selected="true"]', (row) => row.getAttribute("data-kind"))).toBe("merge");
       await shoot("pc-commit");
@@ -236,7 +236,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       await openPage(DEVICES.desktop);
       await untilRows();
       const options = await page.$$eval(".viewer .git-branch option", (each) => each.map((option) => option.textContent));
-      expect(options.slice(0, 3)).toEqual(["すべてのブランチ", "fix/typo", "main"]);
+      expect(options.slice(0, 3)).toEqual(["All branches", "fix/typo", "main"]);
       expect(options).toContain("origin/feature/graph");
       await page.select(".viewer .git-branch", "refs/heads/fix/typo");
       await page.waitForFunction(`document.querySelector(".git-row .subject")?.textContent === "誤字を直す"`);
@@ -252,7 +252,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       await page.locator(".viewer .git-search").click();
       await page.keyboard.type("git-graph");
       await until(async () => (await page.$$('.git-row[data-hit="true"]')).length === 2);
-      expect(await textOf(".viewer .git-hits .hnum")).toBe("2 件");
+      expect(await textOf(".viewer .git-hits .hnum")).toBe("2 found");
       await page.keyboard.press("Enter");
       await page.waitForFunction(`document.querySelector('.git-row[aria-selected="true"] .subject')?.textContent === "git-graph の線を描く"`);
       await page.keyboard.press("Enter");
@@ -277,7 +277,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       core.terminals = [terminal("t1", { title: "claude", cwd: DISK }), terminal("t2")];
       await openPage(DEVICES.desktop);
       await page.waitForSelector(".viewer .state .err");
-      expect(await textOf(".viewer .state .err")).toBe("git のリポジトリを開けませんでした。");
+      expect(await textOf(".viewer .state .err")).toBe("Couldn't open the git repository.");
       expect(await texts(".viewer .state code")).toEqual([expect.stringContaining("not a git repository"), DISK]);
       expect(gitCommands()).toEqual(["rev-parse"]);
       await shoot("pc-no-repo");
@@ -303,10 +303,10 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       await tap(".terminals .tab:nth-child(2)");
       await untilRows();
       expect(await page.$$eval(".git-keys :is(select, input, button)", (tools) => tools.map((tool) => tool.getAttribute("aria-label")))).toEqual([
-        "ブランチ",
-        "検索",
-        "上の行",
-        "下の行",
+        "Branch",
+        "Search",
+        "Row up",
+        "Row down",
       ]);
       // 帯の入力欄は 16px なので、フォーカスしてもページは拡大しない。
       expect(await page.$eval(".git-keys input", (input) => getComputedStyle(input).fontSize)).toBe("16px");
@@ -314,7 +314,7 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
       expect(await page.$eval(".git-row .author", (author) => getComputedStyle(author).display)).toBe("none");
       expect((await rectOf(".git-row")).height).toBe(34);
       await shoot("iphone-list");
-      await tap('.keys [aria-label="下の行"]');
+      await tap('.keys [aria-label="Row down"]');
       await page.waitForSelector(".git-file");
       await tap(".git-file");
       await page.waitForSelector(".git-diff .line");
@@ -395,9 +395,9 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
     await openPage(DEVICES.ipad);
     await untilRows();
     expect(await page.$$eval(".viewer .head .git-tools > *", (tools) => tools.map((tool) => tool.getAttribute("aria-label")))).toEqual([
-      "ブランチ",
-      "検索",
-      "読み直す",
+      "Branch",
+      "Search",
+      "Reload",
     ]);
     await tap(".git-row:nth-child(3)");
     await page.waitForSelector(".git-file");

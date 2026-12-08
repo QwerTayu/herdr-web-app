@@ -222,7 +222,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       const before = acts("t1");
       await page.locator(".viewer .picture").click();
       await until(async () => (await active()).join() === "a.png");
-      expect(await page.$eval(".foot", (foot) => foot.textContent)).toContain("打つ先: a.png（ビューアー）");
+      expect(await page.$eval(".foot", (foot) => foot.textContent)).toContain("Typing to: a.png (viewer)");
       await page.keyboard.type("q");
       await page.keyboard.press("ArrowRight");
       await page.waitForFunction(`document.querySelector(".viewer .head .name")?.textContent === "b.png"`);
@@ -232,7 +232,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await page.waitForSelector('.viewer .hb[aria-pressed="true"]:nth-last-child(1)');
       expect(await rectOf(".viewer img")).toMatchObject({ width: 300, height: 500 });
       await page.keyboard.press("0");
-      await page.waitForFunction(`document.querySelector(".viewer .hb[aria-pressed=true]")?.textContent === "収める"`);
+      await page.waitForFunction(`document.querySelector(".viewer .hb[aria-pressed=true]")?.textContent === "Fit"`);
       expect(await typed("t1")).toBe("");
       // 端末からフォーカスが外れたことだけを伝え、大きさは変えない。
       expect(acts("t1").slice(before.length)).toEqual(["focus"]);
@@ -247,11 +247,11 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
     test("拡大ボタンでビューアーだけになり、もう 1 度押すと戻る", async () => {
       await openSpace(DEVICES.desktop);
       await untilDrawn();
-      await page.locator('.viewer [aria-label="拡大する"]').click();
+      await page.locator('.viewer [aria-label="Maximize pane"]').click();
       await until(async () => (await page.$$(".slot")).length === 1);
       await untilDrawn();
       expect(await active()).toEqual(["a.png"]);
-      await page.locator('.viewer [aria-label="元の並びに戻す"]').click();
+      await page.locator('.viewer [aria-label="Restore layout"]').click();
       await until(async () => (await page.$$(".slot")).length === 2);
     });
 
@@ -275,7 +275,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       core.layout.write(layoutWith(image("photo", "big.png")));
       await openSpace(DEVICES.desktop);
       await page.waitForSelector(".viewer .state .err");
-      expect(await textOf(".viewer .state .err")).toBe("読めませんでした。64 MB を超えるので、読みません。");
+      expect(await textOf(".viewer .state .err")).toBe("Couldn't read it. Over 64 MB, so it won't be read.");
       expect(pieces()).toEqual([]);
       await shoot("pc-too-big");
     });
@@ -284,7 +284,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       core.layout.write(layoutWith(image("photo", "gone.png"), image("heic", "photo.heic")));
       await openSpace(DEVICES.desktop);
       await page.waitForFunction(`document.querySelectorAll(".viewer .state .err").length === 2`);
-      expect(await texts(".viewer .state .err")).toEqual(["読めませんでした。ファイルがありません。", "この形の画像は、このブラウザでは表示できません。"]);
+      expect(await texts(".viewer .state .err")).toEqual(["Couldn't read it. The file doesn't exist.", "This image format can't be shown in this browser."]);
       expect(await textOf(".viewer .state code")).toBe(onDisk("gone.png"));
       writeFileSync(onDisk("gone.png"), stripes(40, 30, 0));
       await page.locator(".viewer .state .btn").click();
@@ -298,10 +298,10 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await openSpace(DEVICES.desktop);
       await page.waitForSelector(".viewer .state progress");
       await until(() => heldExecs.length > 0);
-      expect(await textOf(".viewer .state span")).toMatch(/^読んでいます　\d+ KB \/ \d+ KB$/);
+      expect(await textOf(".viewer .state span")).toMatch(/^Reading \d+ KB \/ \d+ KB…$/);
       await shoot("pc-reading");
       await page.locator(".viewer .state .btn").click();
-      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "読むのをやめました。"`);
+      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "Stopped reading."`);
       release();
       await page.locator(".viewer .state .btn").click();
       await untilDrawn();
@@ -326,11 +326,11 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       expect(await page.$$eval(".top .tab", (tabs) => tabs.map((tab) => tab.querySelector(".viewer") !== null))).toEqual([false, true, true, false]);
       await page.locator(".top .tab:nth-child(3)").click();
       await page.waitForSelector(".viewer .state");
-      expect(await textOf(".viewer .state")).toBe("コマンドパレットで開いたので、どのファイルかが並びに残っていません。");
+      expect(await textOf(".viewer .state")).toBe("Opened from the command palette, so the layout doesn't record which file it is.");
       expect(await active()).toEqual(["Markdown"]);
       await page.locator(".top .tab:nth-child(2)").click();
       // git-graph は中身を持つ（git-graph.test.ts）。この偽の core は git を動かさないので、読めなかったと出す。
-      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "git で読めませんでした。"`);
+      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "git couldn't read it."`);
       await shoot("pc-git-graph");
     });
   });
@@ -350,7 +350,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await untilDrawn();
       await shoot("iphone-viewer");
       expect(await page.$$eval(".slot", (slots) => slots.map((slot) => slot.getAttribute("aria-label")))).toEqual(["a.png"]);
-      expect(await keysOf()).toEqual(["←", "→", "−", "+", "収める", "1:1"]);
+      expect(await keysOf()).toEqual(["←", "→", "−", "+", "Fit", "1:1"]);
       expect(await textOf(".viewer-keys .num")).toBe("1 / 2");
       // 端末の帯と同じ高さなので、画面の高さは変わらない。
       expect(await rectOf(".keys")).toEqual(terminalKeys);
@@ -358,12 +358,12 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       expect(await page.evaluate("document.activeElement.tagName")).not.toBe("TEXTAREA");
 
       const fitted = await rectOf(".viewer img");
-      await tap('.keys [aria-label="拡大"]');
+      await tap('.keys [aria-label="Zoom in"]');
       await until(async () => (await rectOf(".viewer img")).width > fitted.width * 1.2);
-      await tap('.keys [aria-label="縮小"]');
+      await tap('.keys [aria-label="Zoom out"]');
       await until(async () => Math.abs((await rectOf(".viewer img")).width - fitted.width) < 1);
 
-      await tap('.keys [aria-label="次の画像"]');
+      await tap('.keys [aria-label="Next image"]');
       await page.waitForFunction(`document.querySelector(".terminals [aria-current=true] .name")?.textContent === "a.png"`);
       await page.waitForFunction(`document.querySelector(".viewer-keys .num")?.textContent === "2 / 2"`);
       await tap(".terminals .tab:nth-child(1)");
@@ -400,7 +400,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await openSpace(DEVICES.iphone);
       await tap(".terminals .tab:nth-child(2)");
       await page.waitForSelector(".viewer .state progress");
-      expect(await textOf(".viewer-keys")).toBe("読み終えると、ここに操作が出ます");
+      expect(await textOf(".viewer-keys")).toBe("Controls appear once it's loaded");
     });
 
     test.each([
@@ -417,7 +417,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
         await tap(".viewer .state .btn");
       }
       await page.waitForSelector(".viewer .state .err");
-      expect(await textOf(".viewer-keys")).not.toContain("読み終えると");
+      expect(await textOf(".viewer-keys")).not.toContain("Controls appear");
     });
   });
 
@@ -426,7 +426,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
     await untilDrawn();
     await tap(".viewer .picture");
     await until(async () => (await active()).join() === "a.png");
-    expect(await texts(".keys button")).toEqual(["←", "→", "−", "+", "収める", "1:1"]);
+    expect(await texts(".keys button")).toEqual(["←", "→", "−", "+", "Fit", "1:1"]);
     await shoot("ipad-viewer");
     await tap(`${slotOf("claude")} .xterm-screen`);
     await until(async () => (await active()).join() === "claude");

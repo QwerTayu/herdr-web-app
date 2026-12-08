@@ -28,7 +28,7 @@ export function GitGraphHead({ model }: { model: GitGraph }) {
         <BranchPicker model={model} state={state} className="hb" />
         <SearchField model={model} state={state} className="hb" />
         {state.query.trim() && <Hits model={model} state={state} />}
-        <button type="button" class="hb" aria-label="読み直す" onClick={() => void model.refresh()}>
+        <button type="button" class="hb" aria-label="Reload" onClick={() => void model.refresh()}>
           ↻
         </button>
       </span>
@@ -44,7 +44,7 @@ export function GitGraphKeys({ model }: { model: GitGraph }) {
     <div
       class="keys viewer-keys git-keys"
       role="toolbar"
-      aria-label="ビューアーの操作"
+      aria-label="Viewer controls"
       onMouseDown={(event) => {
         // 入力欄と選ぶ欄のほかは、押してもフォーカスを動かさない。
         if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) event.preventDefault();
@@ -53,10 +53,10 @@ export function GitGraphKeys({ model }: { model: GitGraph }) {
       <div class="grow">
         <BranchPicker model={model} state={state} className="" />
         <SearchField model={model} state={state} className="" />
-        <button type="button" aria-label={searching ? "前の合う行" : "上の行"} onClick={() => model.step(-1)}>
+        <button type="button" aria-label={searching ? "Previous match" : "Row up"} onClick={() => model.step(-1)}>
           ↑
         </button>
-        <button type="button" aria-label={searching ? "次の合う行" : "下の行"} onClick={() => model.step(1)}>
+        <button type="button" aria-label={searching ? "Next match" : "Row down"} onClick={() => model.step(1)}>
           ↓
         </button>
       </div>
@@ -113,13 +113,13 @@ function BranchPicker({ model, state: { branches, branch }, className }: ToolPro
   return (
     <select
       class={`${className} git-branch`}
-      aria-label="ブランチ"
+      aria-label="Branch"
       value={branch ?? ""}
       onChange={({ currentTarget }) => model.chooseBranch(branches.find(({ ref }) => ref === currentTarget.value)?.ref ?? null)}
     >
-      <option value="">すべてのブランチ</option>
-      {group(false, "ローカル")}
-      {group(true, "リモート")}
+      <option value="">All branches</option>
+      {group(false, "Local")}
+      {group(true, "Remote")}
     </select>
   );
 }
@@ -130,9 +130,9 @@ function SearchField({ model, state: { query }, className }: ToolProps) {
     <input
       type="search"
       class={`${className} git-search`}
-      aria-label="検索"
-      placeholder="検索"
-      title="メッセージ・作った人・ハッシュ・ブランチ"
+      aria-label="Search"
+      placeholder="Search"
+      title="Message, author, hash, branch"
       enterKeyHint="search"
       autocomplete="off"
       spellcheck={false}
@@ -154,11 +154,11 @@ function Hits({ model, state }: Omit<ToolProps, "className">) {
   const count = graph.kind === "read" ? graph.rows.filter((row) => matches(row, query)).length : 0;
   return (
     <span class="git-hits">
-      <span class="hnum">{count} 件</span>
-      <button type="button" class="hb" aria-label="前の合う行" onClick={() => model.step(-1)}>
+      <span class="hnum">{count} found</span>
+      <button type="button" class="hb" aria-label="Previous match" onClick={() => model.step(-1)}>
         ↑
       </button>
-      <button type="button" class="hb" aria-label="次の合う行" onClick={() => model.step(1)}>
+      <button type="button" class="hb" aria-label="Next match" onClick={() => model.step(1)}>
         ↓
       </button>
     </span>
@@ -166,10 +166,10 @@ function Hits({ model, state }: Omit<ToolProps, "className">) {
 }
 
 const PROBLEMS: Readonly<Record<GraphProblem, string>> = {
-  noRepo: "git のリポジトリを開けませんでした。",
-  unreachable: "core の先のマシンに届きません。",
-  offline: "マシンにつながっていません。つながったら、読み直します。",
-  failed: "git で読めませんでした。",
+  noRepo: "Couldn't open the git repository.",
+  unreachable: "Can't reach the machine behind core.",
+  offline: "Not connected to the machine. It will reload once connected.",
+  failed: "git couldn't read it.",
 };
 
 export function GitGraphBody({ model, machine }: { model: GitGraph; machine: string }) {
@@ -180,7 +180,7 @@ export function GitGraphBody({ model, machine }: { model: GitGraph; machine: str
     return (
       <div class="state" role="status">
         <div class="box">
-          <span>履歴を読んでいます</span>
+          <span>Reading history…</span>
         </div>
       </div>
     );
@@ -192,9 +192,9 @@ export function GitGraphBody({ model, machine }: { model: GitGraph; machine: str
           <span class="err">{PROBLEMS[graph.problem]}</span>
           {graph.message && <code>{graph.message}</code>}
           <code>{folder.path}</code>
-          <span>マシン: {folder.on ?? machine}</span>
+          <span>Machine: {folder.on ?? machine}</span>
           <button type="button" class="btn" onClick={() => void model.refresh()}>
-            もう一度読む
+            Read again
           </button>
         </div>
       </div>
@@ -202,7 +202,7 @@ export function GitGraphBody({ model, machine }: { model: GitGraph; machine: str
   }
   return (
     <div class="git" data-picked={picked !== null}>
-      {state.offline && <div class="git-note">マシンにつながっていません。前に読んだ履歴です。</div>}
+      {state.offline && <div class="git-note">Not connected to the machine. This is the history read earlier.</div>}
       <History model={model} rows={graph.rows} width={graph.width} query={state.query} picked={picked?.id ?? null} />
       {picked && <Detail model={model} picked={picked} />}
     </div>
@@ -254,7 +254,7 @@ function History({ model, rows, width, query, picked }: HistoryProps) {
   const end = Math.min(rows.length, seen.first + seen.count + OVERSCAN);
   const graphWidth = PAD + width * LANE + 6;
   return (
-    <div class="git-list" ref={scroller} role="listbox" aria-label="コミット">
+    <div class="git-list" ref={scroller} role="listbox" aria-label="Commits">
       <div class="git-rows" style={{ height: `${rows.length * height}px` }}>
         {rows.slice(start, end).map((row, offset) => (
           <div
@@ -375,18 +375,18 @@ function Detail({ model, picked }: { model: GitGraph; picked: Picked }) {
   const info = detail.kind === "read" ? detail.value.info : null;
   const isWork = picked.id === WORK;
   return (
-    <section class="git-detail" aria-label="コミットの中身">
+    <section class="git-detail" aria-label="Commit details">
       <header class="git-info">
-        <div class="git-message">{isWork ? "まだコミットしていない変更" : (info?.message ?? "読んでいます")}</div>
-        <div class="meta">{isWork ? "作業中のファイルと HEAD の差" : info && `${info.author}　${info.date}`}</div>
+        <div class="git-message">{isWork ? "Uncommitted changes" : (info?.message ?? "Reading…")}</div>
+        <div class="meta">{isWork ? "Working tree vs HEAD" : info && `${info.author} · ${info.date}`}</div>
         {info && <div class="meta hash">{info.hash}</div>}
-        <button type="button" class="git-close" aria-label="閉じる" onClick={() => model.back()}>
+        <button type="button" class="git-close" aria-label="Close" onClick={() => model.back()}>
           ×
         </button>
       </header>
       <div class="git-files">
         {detail.kind === "failed" && <div class="git-note err">{detail.message}</div>}
-        {detail.kind === "read" && detail.value.changes.length === 0 && <div class="git-note">変わったファイルはありません。</div>}
+        {detail.kind === "read" && detail.value.changes.length === 0 && <div class="git-note">No changed files.</div>}
         {detail.kind === "read" &&
           detail.value.changes.map((change) => <FileRow key={change.path} change={change} open={() => model.openFile(change)} />)}
       </div>
@@ -412,23 +412,23 @@ function FileRow({ change: { status, path, lines }, open }: { change: Change; op
 }
 
 const DIFF_NOTES: Readonly<Record<Exclude<Diff["kind"], "lines">, string>> = {
-  binary: "バイナリのファイルです。",
-  none: "このファイルに変わったところはありません。",
-  nested: "まだ git に入れていない、入れ子のリポジトリです。差分は出せません。",
-  notFile: "ふつうのファイルではありません。差分は出せません。",
+  binary: "Binary file.",
+  none: "No changes in this file.",
+  nested: "A nested repository not added to git yet. Can't show a diff.",
+  notFile: "Not a regular file. Can't show a diff.",
 };
 
 function DiffView({ model, change, diff }: { model: GitGraph; change: Change; diff: Reading<Diff> }) {
   return (
-    <section class="git-detail" aria-label="差分">
+    <section class="git-detail" aria-label="Diff">
       <header class="git-bar">
-        <button type="button" class="hb" aria-label="ファイルの一覧に戻る" onClick={() => model.back()}>
+        <button type="button" class="hb" aria-label="Back to the file list" onClick={() => model.back()}>
           ←
         </button>
         <span class="path">{change.path}</span>
       </header>
       <div class="git-diff">
-        {diff.kind === "reading" && <div class="git-note">読んでいます</div>}
+        {diff.kind === "reading" && <div class="git-note">Reading…</div>}
         {diff.kind === "failed" && <div class="git-note err">{diff.message}</div>}
         {diff.kind === "read" && diff.value.kind !== "lines" && <div class="git-note">{DIFF_NOTES[diff.value.kind]}</div>}
         {diff.kind === "read" && diff.value.kind === "lines" && (
@@ -438,7 +438,7 @@ function DiffView({ model, change, diff }: { model: GitGraph; change: Change; di
                 {line.replaceAll("\t", "    ") || " "}
               </div>
             ))}
-            {diff.value.cut && <div class="git-note">長いので、ここから先は省きました。</div>}
+            {diff.value.cut && <div class="git-note">Too long; the rest is omitted.</div>}
           </>
         )}
       </div>

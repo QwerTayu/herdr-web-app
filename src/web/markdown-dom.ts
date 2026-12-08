@@ -225,15 +225,15 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     const copyButton = doc.createElement("button");
     copyButton.type = "button";
     copyButton.className = "md-copy-btn";
-    copyButton.setAttribute("aria-label", "コードをコピー");
-    copyButton.textContent = "コピー";
+    copyButton.setAttribute("aria-label", "Copy code");
+    copyButton.textContent = "Copy";
     copyButton.addEventListener("click", (event) => {
       event.stopPropagation();
       copyText(rawCode);
-      copyButton.textContent = "コピーしました";
+      copyButton.textContent = "Copied";
       const timer = setTimeout(() => {
         timers.delete(timer);
-        if (!disposed) copyButton.textContent = "コピー";
+        if (!disposed) copyButton.textContent = "Copy";
       }, 1_500);
       timers.add(timer);
     });
@@ -377,7 +377,7 @@ function renderLocalSlot(doc: Document, { holder, alt, label }: LocalSlot, state
   }
   const note = doc.createElement("span");
   note.className = state.kind === "failed" ? "md-image-note err" : "md-image-note";
-  note.textContent = state.kind === "failed" ? `画像を読めませんでした: ${label}` : `画像を読んでいます: ${label}`;
+  note.textContent = state.kind === "failed" ? `Couldn't load image: ${label}` : `Loading image: ${label}`;
   holder.replaceChildren(note);
 }
 
@@ -405,19 +405,19 @@ function renderRemoteSlot(doc: Document, { holder, alt, url }: RemoteSlot, state
   if (state?.kind === "reading") {
     const status = doc.createElement("span");
     status.className = "md-remote-status";
-    status.textContent = "マシンで読んでいます…";
+    status.textContent = "Reading on the machine…";
     box.append(status);
   } else {
     if (state?.kind === "failed") {
       const err = doc.createElement("span");
       err.className = "md-remote-err";
-      err.textContent = "読めませんでした";
+      err.textContent = "Couldn't read it";
       box.append(err);
     }
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "md-remote-btn";
-    button.textContent = state?.kind === "failed" ? "もう一度読む" : "マシンで画像を読む";
+    button.textContent = state?.kind === "failed" ? "Read again" : "Read image on the machine";
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       load();

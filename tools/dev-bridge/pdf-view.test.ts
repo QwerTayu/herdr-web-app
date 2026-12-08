@@ -218,7 +218,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await untilDrawn();
       await shoot("pc-pdf-japanese");
       expect(await texts(".slot .head .name")).toEqual(["claude", "ja.pdf"]);
-      expect(await textOf(".viewer .head small")).toMatch(new RegExp(`^${DISK}　1 ページ　1 KB$`));
+      expect(await textOf(".viewer .head small")).toMatch(new RegExp(`^${DISK}　1 page　1 KB$`));
       // 3 行目（日本語だけの行）の帯に、字が描かれている。行の頭は、上から 120 + 36 * 2 pt。
       expect(await inkIn(1, (120 + 72 - 26) / 842, (120 + 72 + 6) / 842)).toBeGreaterThan(300);
       const pdfjs = served.filter(([url]) => url.startsWith("/pdfjs/"));
@@ -248,7 +248,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       core.layout.write(layoutWith("hundred.pdf"));
       await openSpace(DEVICES.desktop);
       await untilDrawn();
-      expect(await textOf(".viewer .head small")).toContain("100 ページ");
+      expect(await textOf(".viewer .head small")).toContain("100 pages");
       expect(await textOf(".viewer .hnum")).toBe("1 / 100");
       await until(async () => (await drawnPages()).length >= 2);
       expect((await drawnPages()).length).toBeLessThanOrEqual(4);
@@ -272,7 +272,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await page.keyboard.press("PageDown");
       await page.keyboard.press("PageDown");
       await page.waitForFunction(`document.querySelector(".viewer .hnum")?.textContent === "3 / 100"`);
-      await page.locator('.viewer .hb[title="1 ページずつ見る"]').click();
+      await page.locator('.viewer .hb[title="One page at a time"]').click();
       await untilDrawn(3);
       expect(await page.$$eval(".viewer .page", (pages) => pages.map((each) => each.getAttribute("data-page")))).toEqual(["3"]);
       // ページ全体が、置く場所に収まる。
@@ -293,11 +293,11 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await openSpace(DEVICES.desktop);
       await page.waitForFunction(`document.querySelectorAll(".viewer .state .err").length === 2`);
       expect(await texts(".viewer .state .err")).toEqual([
-        "開けませんでした。PDF として読めません。壊れているか、PDF ではありません。",
-        "開けませんでした。パスワード付きの PDF は開けません。",
+        "Couldn't open it. Can't read it as a PDF. It's damaged or not a PDF.",
+        "Couldn't open it. Password-protected PDFs can't be opened.",
       ]);
       expect(await texts(".viewer .state code")).toEqual([onDisk("broken.pdf"), onDisk("locked.pdf")]);
-      expect(await texts(".viewer .state .btn")).toEqual(["もう一度読む", "もう一度読む"]);
+      expect(await texts(".viewer .state .btn")).toEqual(["Read again", "Read again"]);
       await shoot("pc-pdf-broken");
     });
 
@@ -307,9 +307,9 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await openSpace(DEVICES.desktop);
       await page.waitForSelector(".viewer .state progress");
       await until(() => held.length > 0);
-      expect(await textOf(".viewer .state span")).toMatch(/^読んでいます　0 B \/ \d+ KB$/);
+      expect(await textOf(".viewer .state span")).toMatch(/^Reading 0 B \/ \d+ KB…$/);
       await page.locator(".viewer .state .btn").click();
-      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "読むのをやめました。"`);
+      await page.waitForFunction(`document.querySelector(".viewer .state .err")?.textContent === "Stopped reading."`);
       release();
       await page.locator(".viewer .state .btn").click();
       await untilDrawn();
@@ -320,15 +320,15 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       core.layout.write(layoutWith("growing.pdf"));
       await openSpace(DEVICES.desktop);
       await untilDrawn();
-      expect(await textOf(".viewer .head small")).toContain("3 ページ");
+      expect(await textOf(".viewer .head small")).toContain("3 pages");
       holdingReads = true;
       writeFileSync(onDisk("growing.pdf"), makePdf(numbered(5, { width: 842, height: 595 })));
       // 5 秒ごとに見に行くので、気づくまで待つ。
-      await page.waitForFunction(`document.querySelector(".viewer .head small")?.textContent.includes("読み直しています")`, { timeout: 15_000 });
+      await page.waitForFunction(`document.querySelector(".viewer .head small")?.textContent.includes("Reloading")`, { timeout: 15_000 });
       expect(await drawnPages()).toContain(1);
       await shoot("pc-pdf-refreshing");
       release();
-      await page.waitForFunction(`document.querySelector(".viewer .head small")?.textContent.includes("5 ページ")`);
+      await page.waitForFunction(`document.querySelector(".viewer .head small")?.textContent.includes("5 pages")`);
       // 横向きのページに描き直した。
       await until(async () => {
         const { width, height } = await rectOf(".viewer .page");
@@ -345,9 +345,9 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await page.waitForSelector(".terminals .tab:nth-child(2)");
       await tap(".terminals .tab:nth-child(2)");
       await untilDrawn();
-      expect(await texts(".keys button")).toEqual(["←", "→", "連続", "1 ページ", "収める"]);
+      expect(await texts(".keys button")).toEqual(["←", "→", "Scroll", "Pages", "Fit"]);
       expect(await textOf(".viewer-keys .num")).toBe("1 / 100");
-      await tap('.keys [aria-label="次のページ"]');
+      await tap('.keys [aria-label="Next page"]');
       await page.waitForFunction(`document.querySelector(".viewer-keys .num")?.textContent === "2 / 100"`);
       await untilDrawn(2);
       await shoot("iphone-pdf");
@@ -375,7 +375,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       const pixels = await page.$$eval(".viewer .page canvas", (canvases) => canvases.map((each) => (each as HTMLCanvasElement).width * (each as HTMLCanvasElement).height));
       expect(Math.max(...pixels)).toBeLessThanOrEqual(4096 * 4096);
       await shoot("iphone-pdf-pinch");
-      await tap('.keys button[title="幅に合わせる"]');
+      await tap('.keys button[title="Fit to width"]');
       await until(async () => Math.abs((await rectOf('.viewer .page[data-page="2"]')).width - before.width) < 1);
     });
 
@@ -399,7 +399,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       await page.waitForSelector(".terminals .tab:nth-child(2)");
       await tap(".terminals .tab:nth-child(2)");
       await page.waitForSelector(".viewer .state progress");
-      expect(await textOf(".viewer-keys")).toBe("読み終えると、ここに操作が出ます");
+      expect(await textOf(".viewer-keys")).toBe("Controls appear once it's loaded");
     });
   });
 
@@ -408,8 +408,8 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
     await openSpace(DEVICES.ipad);
     await untilDrawn();
     await tap(".viewer .pdf");
-    await until(async () => (await texts(".keys button")).includes("連続"));
+    await until(async () => (await texts(".keys button")).includes("Scroll"));
     await shoot("ipad-pdf");
-    expect(await texts(".keys button")).toEqual(["←", "→", "連続", "1 ページ", "収める"]);
+    expect(await texts(".keys button")).toEqual(["←", "→", "Scroll", "Pages", "Fit"]);
   });
 });

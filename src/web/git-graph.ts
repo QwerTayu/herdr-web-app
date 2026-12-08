@@ -366,7 +366,7 @@ function graphOf(commits: readonly Commit[], work: { head: CommitHash; count: nu
   const remotes = new Set(branches.filter(({ remote }) => remote).map(({ name }) => name));
   const rows: GraphRow[] = [];
   if (work && lanes[0]) {
-    const subject = `まだコミットしていない変更（${work.count}）`;
+    const subject = `Uncommitted changes (${work.count})`;
     rows.push({ ...lanes[0], id: WORK, kind: "work", short: "", hash: "", subject, author: "", date: "", refs: [], chips: [] });
   }
   commits.forEach((commit, at) => {

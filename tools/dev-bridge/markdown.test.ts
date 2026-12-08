@@ -297,7 +297,7 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(summary.coloredSpans).toBeGreaterThan(0);
     expect(summary.mermaidText).toContain("A --> B");
 
-    await page.locator('.viewer [aria-label="全文をコピー"]').click();
+    await page.locator('.viewer [aria-label="Copy all"]').click();
     const copied = (await page.evaluate("window.__copied")) as string[];
     expect(copied).toEqual(["const count: number = 42;\n", source]);
   });
@@ -323,7 +323,7 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       imgCount: 0,
       alt: "構成図",
       url: "https://img.example.com/arch.png",
-      button: "マシンで画像を読む",
+      button: "Read image on the machine",
     });
     expect(execs.filter(({ argv }) => argv[0] === "curl")).toEqual([]);
 
@@ -549,14 +549,14 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
 
     await tap(".terminals .tab:nth-child(2)");
     await untilMarkdown();
-    await until(async () => (await keysLabel()) === "全文をコピー");
-    await tap('.viewer-keys [aria-label="全文をコピー"]');
-    await until(async () => (await keysLabel()) === "コピーしました");
+    await until(async () => (await keysLabel()) === "Copy all");
+    await tap('.viewer-keys [aria-label="Copy all"]');
+    await until(async () => (await keysLabel()) === "Copied");
 
     // 隣の Markdown に替える。帯は、その Markdown の分に作り直す。
     await tap(".terminals .tab:nth-child(3)");
     await page.waitForFunction('document.querySelector(".markdown-host")?.shadowRoot?.querySelector("h1")?.textContent === "ふたつめ"');
-    expect(await keysLabel()).toBe("全文をコピー");
+    expect(await keysLabel()).toBe("Copy all");
   });
 
   test("ファイルを書き換えると見直しで新しい本文に描き直され、iPhone では下の帯から全文をコピーできる", async () => {
@@ -590,7 +590,7 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     );
 
     const [kx, ky] = (await page.evaluate(`(() => {
-      const r = document.querySelector('.viewer-keys [aria-label="全文をコピー"]').getBoundingClientRect();
+      const r = document.querySelector('.viewer-keys [aria-label="Copy all"]').getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     })()`)) as [number, number];
     await page.touchscreen.tap(kx, ky);

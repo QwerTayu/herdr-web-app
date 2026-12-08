@@ -187,7 +187,7 @@ describe("git-graph", () => {
     await graph.refresh();
     expect(asked()).toEqual(["readTips"]);
     const [work, side, head] = rows();
-    expect(work).toMatchObject({ id: WORK, kind: "work", subject: "まだコミットしていない変更（2）", lane: 0, bottom: [{ from: 0, to: 0, color: 0 }] });
+    expect(work).toMatchObject({ id: WORK, kind: "work", subject: "Uncommitted changes (2)", lane: 0, bottom: [{ from: 0, to: 0, color: 0 }] });
     // 新しいほかの枝は、隣の列に出て、HEAD は変更の行と同じ列に続く。
     expect([side?.lane, head?.lane]).toEqual([1, 0]);
     git.setTips({ status: { count: 0, untracked: [] } });
@@ -199,7 +199,7 @@ describe("git-graph", () => {
   test("ブランチで絞ると、その ref で log を読む。今のブランチでなければ、まだコミットしていない変更の行は出さない。消えたら、すべてに戻す", async () => {
     git.setTips({ status: { count: 1, untracked: [] } });
     await open();
-    expect(subjects()[0]).toBe("まだコミットしていない変更（1）");
+    expect(subjects()[0]).toBe("Uncommitted changes (1)");
     asked();
     graph.chooseBranch(ref("refs/heads/side"));
     await settle();
@@ -211,7 +211,7 @@ describe("git-graph", () => {
     await settle();
     expect(graph.state.get().branch).toBeNull();
     expect(asked()).toEqual(["readTips", "readTips", "readLog all"]);
-    expect(subjects()[0]).toBe("まだコミットしていない変更（1）");
+    expect(subjects()[0]).toBe("Uncommitted changes (1)");
   });
 
   test("行を押すと中身を読み、ファイルを押すと差分を読む。戻ると一覧、もう一度戻ると閉じる。同じ行を押しても閉じる", async () => {
