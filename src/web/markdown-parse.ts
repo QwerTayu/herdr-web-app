@@ -142,34 +142,6 @@ export function classifyImageSrc(rawSrc: string, markdownPath: AbsolutePath): Im
   return resolved ? { kind: "local", path: resolved } : { kind: "blocked" };
 }
 
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  svg: "image/svg+xml",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  heic: "image/heic",
-  heif: "image/heif",
-};
-
-/** 拡張子か先頭の文字から画像の MIME 型を決める。SVG は型がないと `<img>` で描かれない。 */
-export function sniffImageType(pathOrUrl: string, bytes: Uint8Array): string {
-  const clean = pathOrUrl.split(/[?#]/, 1)[0] ?? "";
-  const file = clean.slice(clean.lastIndexOf("/") + 1);
-  const ext = file.includes(".") ? (file.split(".").at(-1)?.toLowerCase() ?? "") : "";
-  const known = IMAGE_TYPES[ext];
-  if (known) return known;
-  const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, 512)).trimStart();
-  if (/^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!DOCTYPE\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(head)) return "image/svg+xml";
-  return "";
-}
-
 /** コードブロックのクラスや info から、最初の言語名を取り出す。 */
 export function extractLang(raw: string): string {
   const cleaned = raw.trim().replace(/^language-/i, "");

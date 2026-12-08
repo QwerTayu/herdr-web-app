@@ -79,12 +79,13 @@ export type LoadState<T> =
 
 /**
  * ファイル 1 つを読み、`open` で使う形にする。バイト列は持ち続けない。`close` は、その形を捨てるときに呼ぶ。
+ * `open` は、読み込みを待つこともできる。使える中身でなければ FileError を投げると、読めなかったことになる。
  * マシンとの接続が切れて読めなかったら、つながったときに読み直す。
  */
 export class FileLoad<T> {
   readonly #files: Files;
   readonly #path: AbsolutePath;
-  readonly #open: (bytes: Uint8Array<ArrayBuffer>) => T;
+  readonly #open: (bytes: Uint8Array<ArrayBuffer>) => T | Promise<T>;
   readonly #close: (value: T) => void;
   readonly #maxBytes: number | undefined;
   readonly #state = new Store<LoadState<T>>({ kind: "reading", received: 0, total: null });
@@ -93,7 +94,13 @@ export class FileLoad<T> {
   #started = false;
   #stopWaiting = () => {};
 
-  constructor(files: Files, path: AbsolutePath, open: (bytes: Uint8Array<ArrayBuffer>) => T, close: (value: T) => void, maxBytes?: number) {
+  constructor(
+    files: Files,
+    path: AbsolutePath,
+    open: (bytes: Uint8Array<ArrayBuffer>) => T | Promise<T>,
+    close: (value: T) => void,
+    maxBytes?: number,
+  ) {
     this.#files = files;
     this.#path = path;
     this.#open = open;
@@ -144,7 +151,13 @@ export class FileLoad<T> {
         this.#maxBytes,
       );
       if (reading.aborted || !bytes) return;
-      this.#state.set({ kind: "read", value: this.#open(bytes), bytes: bytes.length });
+      const value = await this.#open(bytes);
+      // 待っている間にやめたか読み直した。使う形にしたものは、ここで捨てる。
+      if (reading.aborted) {
+        this.#close(value);
+        return;
+      }
+      this.#state.set({ kind: "read", value, bytes: bytes.length });
     } catch (error) {
       if (reading.aborted) return;
       const problem = error instanceof FileError ? error.problem : error instanceof DisconnectedError ? "offline" : "failed";

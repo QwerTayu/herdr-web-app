@@ -96,6 +96,10 @@ export type FileProblem =
   | "denied"
   | "tooBig"
   | "notText"
+  /** 読めたが、中身が画像ではなかった。 */
+  | "notImage"
+  /** 読めたが、SVG を描くだけのものに削れなかった。 */
+  | "unsafeSvg"
   /** 読んでいる間に、大きさか中身が変わったか、消えた。 */
   | "changed"
   /** core の先のマシンに届かない。 */

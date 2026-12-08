@@ -13,7 +13,7 @@ import { type Attach, FakeFiles, type FakeExec, FakeLayout, FakeSocket, terminal
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
-import { makePng } from "./sample-files.ts";
+import { EVIL_SVG, HTML_NOT_IMAGE, makePng, PLAIN_SVG, UNREADABLE_HEIC } from "./sample-files.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 /** ほかのテストが使う dist とは分ける。 */
@@ -118,7 +118,12 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
     writeFileSync(onDisk("large.png"), stripes(1600, 1200, 120));
     writeFileSync(onDisk("big.png"), "");
     truncateSync(onDisk("big.png"), 64 * 1024 * 1024 + 1);
-    writeFileSync(onDisk("photo.heic"), Buffer.alloc(3000, 7));
+    writeFileSync(onDisk("photo.heic"), UNREADABLE_HEIC);
+    // 前後に移る一覧を shots と分けるため、別のフォルダに置く。
+    mkdirSync(onDisk("odd"));
+    writeFileSync(onDisk("odd/bomb.svg"), EVIL_SVG);
+    writeFileSync(onDisk("odd/plain.svg"), PLAIN_SVG);
+    writeFileSync(onDisk("odd/page.png"), HTML_NOT_IMAGE);
   }, 60_000);
 
   afterAll(async () => {
@@ -152,7 +157,12 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
     page = await context.newPage();
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => problems.push(String(error)));
-    await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
+    await page.exposeFunction("reportViolation", (what: string) => {
+      // SVG を無害化する DOMPurify の中の DOMParser が、悪い SVG の on* 属性を見つけて出すもの。
+      // スクリプトは動かず、on* 属性も DOMPurify が落とすので、この種類だけは出てよい。
+      if (what.startsWith("script-src-attr")) return;
+      problems.push(`CSP: ${what}`);
+    });
     await page.evaluateOnNewDocument(
       'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI}`))',
     );
@@ -290,6 +300,47 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       await page.locator(".viewer .state .btn").click();
       await untilDrawn(`.viewer[data-viewer="photo"]`);
       rmSync(onDisk("gone.png"));
+    });
+
+    test("SVG は無害にしてから描き、画像でない中身は断る", async () => {
+      core.layout.write(layoutWith(image("bomb", "odd/bomb.svg"), image("plain", "odd/plain.svg"), image("page", "odd/page.png")));
+      await openSpace(DEVICES.desktop);
+      await untilDrawn('.viewer[data-viewer="bomb"]');
+      await untilDrawn('.viewer[data-viewer="plain"]');
+      await page.waitForSelector('.viewer[data-viewer="page"] .state .err');
+
+      // 色と図形だけの SVG は、これまでどおり描ける。画像でない中身は、blob にせず断る。
+      expect(await textOf('.viewer[data-viewer="page"] .state .err')).toBe("Couldn't read it. It isn't an image.");
+      const drawn = (await page.evaluate(`(() => {
+        const sizeOf = (id) => {
+          const img = document.querySelector(\`.viewer[data-viewer="\${id}"] .canvas img\`);
+          return { blob: img.src.startsWith("blob:"), width: img.naturalWidth, height: img.naturalHeight };
+        };
+        return { bomb: sizeOf("bomb"), plain: sizeOf("plain"), pwned: window.__pwned ?? null };
+      })()`)) as { bomb: object; plain: object; pwned: unknown };
+      expect(drawn).toEqual({
+        bomb: { blob: true, width: 120, height: 80 },
+        plain: { blob: true, width: 90, height: 60 },
+        pwned: null,
+      });
+
+      // 人が画像を新しいタブで開くと、画面と同じ origin の文書になる。そこに危ないものが残っていない。
+      const blobUrl = await page.$eval('.viewer[data-viewer="bomb"] .canvas img', (node) => (node as HTMLImageElement).src);
+      const tab = await context.newPage();
+      await tab.goto(blobUrl);
+      const asDocument = (await tab.evaluate(
+        "({ markup: document.documentElement.outerHTML, pwned: window.__pwned ?? null, root: document.documentElement.localName })",
+      )) as { markup: string; pwned: unknown; root: string };
+      await tab.close();
+
+      expect(asDocument.pwned).toBeNull();
+      expect(asDocument.root).toBe("svg");
+      for (const gone of ["<script", "IN_SVG_SCRIPT", "onload", "IN_SVG_ONLOAD", "foreignObject", "IN_FOREIGN_OBJECT", "@import", "evil.example.com"]) {
+        expect(asDocument.markup).not.toContain(gone);
+      }
+      // 絵そのものは残っている。
+      expect(asDocument.markup).toContain("circle");
+      await shoot("pc-svg");
     });
 
     test("読んでいる間は進み具合と「やめる」を出す。やめたら、もう一度読める", async () => {

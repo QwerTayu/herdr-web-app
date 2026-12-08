@@ -56,6 +56,24 @@ class FakeFiles implements Files {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const bytes = (length: number) => new Uint8Array(length).fill(7);
+const encode = (text: string) => {
+  const raw = new TextEncoder().encode(text);
+  const out = new Uint8Array(raw.length);
+  out.set(raw);
+  return out;
+};
+/** 中身の先頭で PNG と見分けられる、`length` バイトの画像（8 バイト以上）。 */
+const png = (length: number) => {
+  const out = bytes(length);
+  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return out;
+};
+/** 中身の先頭で HEIC と見分けられる画像。このブラウザでは描けない。 */
+const heic = () => {
+  const out = bytes(3000);
+  out.set(encode("\0\0\0\x18ftypheic"));
+  return out;
+};
 
 describe("ファイルを読む", () => {
   let files: FakeFiles;
@@ -153,32 +171,38 @@ describe("画像", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  async function opened(file = "/home/me/shots/b.png") {
+  async function opened(file = "/home/me/shots/b.png", content: Uint8Array<ArrayBuffer> = png(1000)) {
     const viewer = new ImageViewer(files, path(file));
     viewer.open();
-    files.last.resolve(bytes(1000));
+    files.last.resolve(content);
     await settle();
     return viewer;
   }
 
-  test("読んだ画像を、拡張子の種類の blob にする。SVG も描ける", async () => {
-    await opened("/home/me/shots/plan.SVG");
-    await opened();
+  test("読んだ画像を、中身の種類の blob にする。名前の拡張子では決めない", async () => {
+    // 名前は .bin でも、中身が PNG なら image/png。.png と名乗っても、中身が JPEG なら image/jpeg。
+    await opened("/home/me/shots/plan.bin", png(1000));
+    await opened("/home/me/shots/b.png", (() => {
+      const jpeg = bytes(1000);
+      jpeg.set([0xff, 0xd8, 0xff, 0xe0]);
+      return jpeg;
+    })());
     expect(made.map(({ type, size }) => [type, size])).toEqual([
-      ["image/svg+xml", 1000],
       ["image/png", 1000],
+      ["image/jpeg", 1000],
     ]);
   });
 
   test.each([
-    ["/home/me/shots/svg", ""],
-    ["/home/me/shots/.svg", ""],
-    ["/home/me/shots/a.constructor", ""],
-    ["/home/me/shots/__proto__", ""],
-    ["/home/me/shots/a.b.Png", "image/png"],
-  ])("%s は、%j の種類の blob にする。拡張子は、名前の先頭でない . のあとだけ", async (file, type) => {
-    await opened(file);
-    expect(made.map((blob) => blob.type)).toEqual([type]);
+    ["拡張子のない HTML", "/home/me/shots/page", encode("<!DOCTYPE html>\n<html><body>hi</body></html>\n")],
+    [".png と名乗る HTML", "/home/me/shots/page.png", encode("<html><script>window.pwned = 1</script></html>")],
+    [".svg と名乗る HTML", "/home/me/shots/page.svg", encode("<!DOCTYPE html>\n<html><body>hi</body></html>\n")],
+    ["ただの文字", "/home/me/shots/notes.png", encode("ただのメモ\n")],
+    ["空のファイル", "/home/me/shots/empty.png", bytes(0)],
+  ])("%s は、blob にせず notImage で断る", async (_, file, content) => {
+    const viewer = await opened(file, content);
+    expect(viewer.state.get().load).toEqual({ kind: "failed", problem: "notImage" });
+    expect(made).toEqual([]);
   });
 
   test("同じフォルダの画像を、数を数として名前の順に並べる。画像でないものと . で始まるものは入らない", async () => {
@@ -207,7 +231,7 @@ describe("画像", () => {
     viewer.step(1);
     expect(viewer.state.get()).toMatchObject({ path: "/home/me/shots/c.png", natural: null, zoom: null, load: { kind: "reading" } });
     expect([revoked, files.last.path]).toEqual([["blob:1"], "/home/me/shots/c.png"]);
-    files.last.resolve(bytes(5));
+    files.last.resolve(png(16));
     await settle();
     viewer.step(1);
     expect(viewer.state.get().path).toBe("/home/me/shots/a.png");
@@ -243,7 +267,7 @@ describe("画像", () => {
     await settle();
     files.names = ["a.png", "b.png", "c.png"];
     files.connect();
-    files.last.resolve(bytes(10));
+    files.last.resolve(png(10));
     await settle();
     expect(viewer.state.get().siblings).toEqual(["/home/me/shots/a.png", "/home/me/shots/b.png", "/home/me/shots/c.png"]);
   });
@@ -289,7 +313,7 @@ describe("画像", () => {
   });
 
   test("このブラウザで描けない画像は、倍率を決めない", async () => {
-    const viewer = await opened("/home/me/shots/photo.heic");
+    const viewer = await opened("/home/me/shots/photo.heic", heic());
     viewer.broken();
     viewer.measure({ width: 400, height: 300 });
     viewer.zoomBy(2);

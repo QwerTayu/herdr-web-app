@@ -7,7 +7,6 @@ import {
   highlightCodeTokens,
   renderMarkdownHtml,
   sanitizeLinkHref,
-  sniffImageType,
   splitFrontmatter,
 } from "./markdown-parse.ts";
 import { MAX_MARKDOWN_BYTES, MarkdownViewer, WATCH_MS } from "./markdown-viewer.ts";
@@ -18,6 +17,12 @@ const encode = (text: string) => {
   const raw = new TextEncoder().encode(text);
   const out = new Uint8Array(raw.length);
   out.set(raw);
+  return out;
+};
+/** 中身の先頭で PNG と見分けられる画像。画像の種類は、名前ではなく中身で決まる。 */
+const png = (fill = 7) => {
+  const out = new Uint8Array(32).fill(fill);
+  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   return out;
 };
 
@@ -119,15 +124,6 @@ describe("URL・画像・Shiki の色付け", () => {
     ]) {
       expect(classifyImageSrc(blocked, base)).toEqual({ kind: "blocked" });
     }
-  });
-
-  test("拡張子がなくても SVG の先頭から image/svg+xml を見分ける", () => {
-    expect(sniffImageType("/a/b.PNG", new Uint8Array([1, 2]))).toBe("image/png");
-    expect(sniffImageType("https://img.example.com/icon.svg?v=1", new Uint8Array([1]))).toBe("image/svg+xml");
-    expect(sniffImageType("https://img.example.com/badge", encode('<?xml version="1.0"?><svg viewBox="0 0 10 10"></svg>'))).toBe(
-      "image/svg+xml",
-    );
-    expect(sniffImageType("https://img.example.com/raw", new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe("");
   });
 
   test("Shiki が JavaScript の正規表現エンジンでコードを色付けし、文字をつなぐと元のコードと一致する", async () => {
@@ -271,7 +267,7 @@ describe("MarkdownViewer", () => {
 
   test("見えている間だけ 5 秒ごとに指紋を確かめ、変わったときだけ今の表示を保ったまま読み直す", async () => {
     files.put("/docs/a.md", "# 初め\n", "10 1 100");
-    files.put("/docs/pic.png", encode("png1"), "4 1 100");
+    files.put("/docs/pic.png", png(), "4 1 100");
     const viewer = new MarkdownViewer(files, path("/docs/a.md"));
     viewer.open();
     const stopWatch = viewer.watch();
@@ -309,7 +305,7 @@ describe("MarkdownViewer", () => {
   test("ローカルの画像は、一度に 4 枚までしか読まない。終わった分から、順に残りを読む", async () => {
     files.put("/docs/a.md", "本文");
     const shots = Array.from({ length: 6 }, (_, at) => path(`/docs/p${at}.png`));
-    for (const shot of shots) files.put(shot, encode(shot));
+    for (const [at, shot] of shots.entries()) files.put(shot, png(at));
     const viewer = new MarkdownViewer(files, path("/docs/a.md"));
     viewer.open();
     await flush();
@@ -334,7 +330,7 @@ describe("MarkdownViewer", () => {
 
   test("もう一度読み直すと、解放した blob の URL は localImages に残らない", async () => {
     files.put("/docs/a.md", "![a](pic.png)\n");
-    files.put("/docs/pic.png", encode("png1"));
+    files.put("/docs/pic.png", png());
     const viewer = new MarkdownViewer(files, path("/docs/a.md"));
     viewer.open();
     await flush();
@@ -352,7 +348,7 @@ describe("MarkdownViewer", () => {
   test("時刻だけ変わって本文が同じなら、読み込み済みのローカルの画像をそのまま出し続ける", async () => {
     const body = "![a](pic.png)\n";
     files.put("/docs/a.md", body, "14 1 100");
-    files.put("/docs/pic.png", encode("png1"), "4 1 100");
+    files.put("/docs/pic.png", png(), "4 1 100");
     const viewer = new MarkdownViewer(files, path("/docs/a.md"));
     viewer.open();
     const stopWatch = viewer.watch();
@@ -397,7 +393,8 @@ describe("MarkdownViewer", () => {
   test("ネットの画像は押すまで取らず、押したときだけマシンで取って blob にし、捨てるときに解放する", async () => {
     files.put("/docs/a.md", "本文");
     const remoteUrl = httpUrl("https://img.example.com/diagram.svg");
-    files.remote.set(remoteUrl, encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+    // 名前は .svg でも、種類は中身で決まる。
+    files.remote.set(remoteUrl, png());
     const viewer = new MarkdownViewer(files, path("/docs/a.md"));
     viewer.open();
     await flush();
@@ -406,10 +403,39 @@ describe("MarkdownViewer", () => {
     viewer.loadRemoteImage(remoteUrl);
     await flush();
     expect(files.remotes).toEqual([remoteUrl]);
-    expect(made[0]?.type).toBe("image/svg+xml");
+    expect(made[0]?.type).toBe("image/png");
     expect(viewer.state.get().remoteImages.get(remoteUrl)).toEqual({ kind: "read", url: "blob:md-1" });
 
     viewer.dispose();
     expect(revoked).toEqual(["blob:md-1"]);
+  });
+
+  test("ローカルの画像が画像でなければ、blob にせず notImage で断る", async () => {
+    files.put("/docs/a.md", "![a](pic.png)\n");
+    // .png と名乗る HTML。
+    files.put("/docs/pic.png", "<html><script>window.pwned = 1</script></html>");
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+    viewer.requestLocalImage(path("/docs/pic.png"));
+    await flush();
+    expect(viewer.state.get().localImages.get(path("/docs/pic.png"))).toEqual({ kind: "failed", problem: "notImage" });
+    expect(made).toEqual([]);
+    viewer.dispose();
+  });
+
+  test("ネットから取ったものが画像でなければ、blob にせず notImage で断る", async () => {
+    files.put("/docs/a.md", "本文");
+    const remoteUrl = httpUrl("https://img.example.com/badge.png");
+    files.remote.set(remoteUrl, encode("<!DOCTYPE html>\n<html><body>hi</body></html>\n"));
+    const viewer = new MarkdownViewer(files, path("/docs/a.md"));
+    viewer.open();
+    await flush();
+
+    viewer.loadRemoteImage(remoteUrl);
+    await flush();
+    expect(viewer.state.get().remoteImages.get(remoteUrl)).toEqual({ kind: "failed", problem: "notImage" });
+    expect(made).toEqual([]);
+    viewer.dispose();
   });
 });

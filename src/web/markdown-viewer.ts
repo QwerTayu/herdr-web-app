@@ -1,7 +1,7 @@
 import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl } from "../protocol/index.ts";
 import { FileLoad, type LoadProblem, type LoadState, type ViewerFiles } from "./file-load.ts";
+import { imageBlobOf } from "./image-bytes.ts";
 import type { AssetState } from "./markdown-dom.ts";
-import { sniffImageType } from "./markdown-parse.ts";
 import { type Readable, Store } from "./store.ts";
 
 // Herdr アプリの md-preview と同じに、Markdown のファイル 1 つを見せる。
@@ -117,10 +117,13 @@ export class MarkdownViewer {
     const signal = this.#localSignal;
     return this.#files
       .read(imagePath, signal, () => {})
-      .then((bytes) => {
+      .then(async (bytes) => {
         if (this.#disposed || signal.aborted || !bytes) return;
-        const type = sniffImageType(imagePath, bytes);
-        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const url = URL.createObjectURL(await imageBlobOf(bytes));
+        if (this.#disposed || signal.aborted) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         this.#setLocalImage(imagePath, { kind: "read", url });
       })
       .catch((error: unknown) => {
@@ -149,9 +152,8 @@ export class MarkdownViewer {
     this.#setRemoteImage(remoteUrl, { kind: "reading" });
     void this.#files
       .fetchRemote(remoteUrl)
-      .then((bytes) => {
-        const type = sniffImageType(remoteUrl, bytes);
-        const url = URL.createObjectURL(new Blob([bytes], { type }));
+      .then(async (bytes) => {
+        const url = URL.createObjectURL(await imageBlobOf(bytes));
         if (this.#disposed) {
           URL.revokeObjectURL(url);
           return;

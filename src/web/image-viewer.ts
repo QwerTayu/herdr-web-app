@@ -1,25 +1,29 @@
 import { type AbsolutePath, fileName, inFolder, parentFolder } from "../protocol/index.ts";
 import { FileLoad, type Files, type LoadState } from "./file-load.ts";
+import { imageBlobOf } from "./image-bytes.ts";
 import { type Readable, Store } from "./store.ts";
 
 // Herdr アプリの image-view と同じに見せる。収める・1:1・拡大と縮小、同じフォルダの前後の画像。
 // 倍率と前後の決め方は、アプリの mod（~/.config/herdr-app/mods/image-view/main.js）に合わせた。
 
-/** アプリが画像として開く拡張子と、そこから決める種類。SVG は、種類がないと描かれない。 */
-const TYPES: ReadonlyMap<string, string> = new Map([
-  ["svg", "image/svg+xml"],
-  ["png", "image/png"],
-  ["jpg", "image/jpeg"],
-  ["jpeg", "image/jpeg"],
-  ["gif", "image/gif"],
-  ["webp", "image/webp"],
-  ["avif", "image/avif"],
-  ["bmp", "image/bmp"],
-  ["ico", "image/x-icon"],
-  ["tif", "image/tiff"],
-  ["tiff", "image/tiff"],
-  ["heic", "image/heic"],
-  ["heif", "image/heif"],
+/**
+ * アプリが画像として開く拡張子。前後に移る一覧を作るための手がかりで、画像の種類はこれでは決めない
+ * （中身で決める。`image-bytes.ts`）。
+ */
+const IMAGE_NAMES: ReadonlySet<string> = new Set([
+  "svg",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "avif",
+  "bmp",
+  "ico",
+  "tif",
+  "tiff",
+  "heic",
+  "heif",
 ]);
 /** 画像のまわりの余白。 */
 export const PAD = 16;
@@ -129,11 +133,10 @@ export class ImageViewer {
   }
 
   #loadOf(path: AbsolutePath): FileLoad<string> {
-    const type = TYPES.get(extensionOf(fileName(path))) ?? "";
     return new FileLoad(
       this.#files,
       path,
-      (bytes) => URL.createObjectURL(new Blob([bytes], { type })),
+      async (bytes) => URL.createObjectURL(await imageBlobOf(bytes)),
       (url) => URL.revokeObjectURL(url),
     );
   }
@@ -165,7 +168,7 @@ export class ImageViewer {
     const { path } = this.#state.get();
     if (parentFolder(path) !== folder) return;
     const current = fileName(path);
-    const images = names.filter((name) => name === current || (!name.startsWith(".") && TYPES.has(extensionOf(name))));
+    const images = names.filter((name) => name === current || (!name.startsWith(".") && IMAGE_NAMES.has(extensionOf(name))));
     if (!images.includes(current)) images.push(current);
     const siblings = images.toSorted(NAMES.compare).flatMap((name) => inFolder(folder, name) ?? []);
     this.#set({ siblings });

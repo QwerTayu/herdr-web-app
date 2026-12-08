@@ -12,7 +12,7 @@ import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
-import { makePng } from "./sample-files.ts";
+import { EVIL_SVG, HTML_NOT_IMAGE, makePng } from "./sample-files.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 /** 同時に動くほかのテストの dist とは分ける。 */
@@ -48,6 +48,11 @@ const stripes = (width: number, height: number, hue: number) =>
   makePng(width, height, (x, y) => [(x * 255) / width, (y * 255) / height, hue, 255]);
 
 const REMOTE_PNG = stripes(320, 180, 180);
+/** curl が取ってくることにする、外の画像。 */
+const REMOTE: Readonly<Record<string, Buffer>> = {
+  "https://img.example.com/arch.png": REMOTE_PNG,
+  "https://img.example.com/bomb.svg": EVIL_SVG,
+};
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 
 /** 一時のフォルダを読む、決まった形の sh（sh -c <文> sh <パス> ...）は本物で動かし、curl は外のネットワークに出さずにテストの画像を返す。 */
@@ -56,12 +61,13 @@ const exec: FakeExec = async (params) => {
   const [program = "", ...args] = params.argv;
   if (program === "curl") {
     const targetUrl = args.at(-1) ?? "";
-    const ok = args.at(-2) === "--" && targetUrl === "https://img.example.com/arch.png";
+    const body = args.at(-2) === "--" ? REMOTE[targetUrl] : undefined;
+    const ok = body !== undefined;
     return {
       result: {
         code: ok ? 0 : 22,
         signal: null,
-        stdout: ok ? Buffer.from(REMOTE_PNG).toString("base64") : "",
+        stdout: body ? Buffer.from(body).toString("base64") : "",
         stderr: "",
         truncated: false,
         timed_out: false,
@@ -128,6 +134,8 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     mkdirSync(onDisk("docs/shots"), { recursive: true });
     writeFileSync(onDisk("docs/shots/local.png"), stripes(240, 120, 60));
     writeFileSync(onDisk("shared.png"), stripes(160, 100, 210));
+    writeFileSync(onDisk("docs/shots/bomb.svg"), EVIL_SVG);
+    writeFileSync(onDisk("docs/shots/page.png"), HTML_NOT_IMAGE);
   }, 60_000);
 
   afterAll(async () => {
@@ -336,6 +344,57 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(execs.filter(({ argv }) => argv[0] === "curl").map(({ argv }) => [argv[0], argv.at(-2), argv.at(-1)])).toEqual([
       ["curl", "--", "https://img.example.com/arch.png"],
     ]);
+  });
+
+  test("本文の SVG は、手元のものも curl で取ったものも無害にしてから描き、画像でない中身は断る", async () => {
+    writeFileSync(
+      onDisk("docs/svg.md"),
+      ["# 図", "", "![手元の図](./shots/bomb.svg)", "![画像でない](./shots/page.png)", "![外の図](https://img.example.com/bomb.svg)", ""].join("\n"),
+    );
+    core.layout.write(layoutWith(mdViewer("doc", "docs/svg.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    // 手元の SVG が描けて、画像でないものは断られるまで待つ。
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      const img = root?.querySelector("img");
+      const note = root?.querySelector(".md-image-note.err");
+      return Boolean(img && img.complete && img.naturalWidth === 120 && note);
+    })()`);
+    expect(await page.evaluate('document.querySelector(".markdown-host").shadowRoot.querySelector(".md-image-note.err").textContent')).toBe(
+      "Couldn't load image: 画像でない",
+    );
+
+    // 外の図は、人が押したときだけマシンが curl で取る。
+    await page.evaluate('document.querySelector(".markdown-host").shadowRoot.querySelector(".md-remote-btn").click()');
+    await page.waitForFunction(`(() => {
+      const imgs = [...(document.querySelector(".markdown-host")?.shadowRoot?.querySelectorAll("img") ?? [])];
+      return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth === 120);
+    })()`);
+
+    const audit = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      return { urls: [...root.querySelectorAll("img")].map((img) => img.src), pwned: window.__pwned ?? null };
+    })()`)) as { urls: string[]; pwned: unknown };
+    expect(audit.pwned).toBeNull();
+    expect(audit.urls.map((url) => url.startsWith("blob:"))).toEqual([true, true]);
+
+    // 手元のものと外のものの、どちらの blob を新しいタブで開いても、危ないものは残っていない。
+    for (const blobUrl of audit.urls) {
+      const tab = await context.newPage();
+      await tab.goto(blobUrl);
+      const asDocument = (await tab.evaluate(
+        "({ markup: document.documentElement.outerHTML, pwned: window.__pwned ?? null, root: document.documentElement.localName })",
+      )) as { markup: string; pwned: unknown; root: string };
+      await tab.close();
+      expect(asDocument.pwned).toBeNull();
+      expect(asDocument.root).toBe("svg");
+      for (const gone of ["<script", "IN_SVG_SCRIPT", "onload", "IN_SVG_ONLOAD", "foreignObject", "IN_FOREIGN_OBJECT", "@import", "evil.example.com"]) {
+        expect(asDocument.markup).not.toContain(gone);
+      }
+      expect(asDocument.markup).toContain("circle");
+    }
   });
 
   test("悪い HTML（script・style・iframe・object・embed・on 属性・javascript: と data: のリンクと画像・フォーム）がどれも残らず、リンクを押してもこのページの中で何も動かない", async () => {
