@@ -1,5 +1,13 @@
 import MarkdownIt from "markdown-it";
 import { type AbsolutePath, type HttpUrl, readHttpUrl, resolveRelativePath } from "../protocol/index.ts";
+export {
+  isMarpMarkdown,
+  MAX_MARP_SLIDES,
+  MAX_MERMAID_CHARS,
+  MAX_MERMAID_DIAGRAMS,
+  type ParsedFrontmatter,
+  splitFrontmatter,
+} from "./markdown-frontmatter.ts";
 
 // DOM に頼らない Markdown の変換と、URL・画像の仕分け、Shiki の色付け。
 // 危険な HTML を削る仕事は、このあとの markdown-dom.ts がブラウザの DOMPurify で行う。
@@ -15,35 +23,6 @@ const ALERT_LABELS: Readonly<Record<AlertKind, string>> = {
 };
 
 const ALERT_HEAD = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n([\s\S]*))?$/i;
-
-export type ParsedFrontmatter = {
-  readonly frontmatter: string | null;
-  readonly body: string;
-};
-
-/** 先頭に `---` で囲まれた frontmatter があれば切り出し、残りの本文と分ける。閉じがなければ本文のままにする。 */
-export function splitFrontmatter(source: string): ParsedFrontmatter {
-  const clean = source.startsWith("\uFEFF") ? source.slice(1) : source;
-  const firstBreak = clean.indexOf("\n");
-  if (firstBreak < 0) return { frontmatter: null, body: clean };
-  const firstLine = clean.slice(0, firstBreak).replace(/\r$/, "");
-  if (!/^---[ \t]*$/.test(firstLine)) return { frontmatter: null, body: clean };
-
-  let cursor = firstBreak + 1;
-  while (cursor <= clean.length) {
-    const nextBreak = clean.indexOf("\n", cursor);
-    const lineEnd = nextBreak < 0 ? clean.length : nextBreak;
-    const line = clean.slice(cursor, lineEnd).replace(/\r$/, "");
-    if (/^---[ \t]*$/.test(line)) {
-      const frontmatter = clean.slice(firstBreak + 1, cursor).replace(/\r?\n$/, "");
-      const body = nextBreak < 0 ? "" : clean.slice(nextBreak + 1);
-      return { frontmatter, body };
-    }
-    if (nextBreak < 0) break;
-    cursor = nextBreak + 1;
-  }
-  return { frontmatter: null, body: clean };
-}
 
 function createMarkdownParser() {
   const md = new MarkdownIt({ html: true, linkify: true });
