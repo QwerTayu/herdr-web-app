@@ -104,6 +104,9 @@ function splitLength(whole: Length, children: readonly LayoutNode[]): (readonly 
 
 const add = (a: Length, b: Length): Length => ({ share: a.share + b.share, px: a.px + b.px });
 
+/** 人が見た回を書くラベル（herdr-app の docs/labels.md）。 */
+export const SEEN_LABEL = "herdr.seen";
+
 /** 急いで見るものから。 */
 export const AGENT_STATUSES = ["blocked", "done", "working", "idle"] as const;
 
@@ -119,7 +122,7 @@ export function agentStatus({ state, status, turn, labels }: Terminal): AgentSta
   if (state !== "live" || !status) return null;
   if (status.state === "blocked" || status.state === "error") return "blocked";
   if (status.state === "working") return "working";
-  const seen = labels["herdr.seen"] ?? "";
+  const seen = labels[SEEN_LABEL] ?? "";
   const isNew = /^\d+$/.test(seen) ? turn > Number(seen) : status.state === "done";
   return isNew ? "done" : "idle";
 }

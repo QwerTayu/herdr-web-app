@@ -101,7 +101,7 @@ export class Machine {
   }
 
   /** そのマシンの端末に、ラベルを書く。つながっていなければ断る。 */
-  label(terminal: string, labels: readonly string[]): Promise<void> {
+  label(terminal: string, labels: Readonly<Record<string, string>>): Promise<void> {
     const state = this.#state.get();
     if (state.kind !== "online") return Promise.reject(new OfflineError(this.name));
     return state.connection.label(terminal, labels);

@@ -2,8 +2,10 @@
 // Herdr アプリは、人が見た回を `herdr.seen` に書いて「完了」と「待機」を分ける（herdr-app の docs/labels.md）。
 // ブラウザで見たことも、同じラベルに書く。書かないと、アプリでもブラウザでも「完了」のまま残る。
 
+import { SEEN_LABEL } from "./layout.ts";
+
 /** ラベルを書ける先。つながっていなければ断る。 */
-type Labeller = { readonly label: (terminal: string, labels: readonly string[]) => Promise<void> };
+type Labeller = { readonly label: (terminal: string, labels: Readonly<Record<string, string>>) => Promise<void> };
 
 export type SeenTarget = {
   /** 端末の `Pane.key`。つなぎ直しても変わらない。 */
@@ -35,7 +37,7 @@ export class SeenMarks {
       if (this.#written.get(key) === turn) continue;
       this.#written.set(key, turn);
       // 書けなくても、画面はそのまま。次に見直したときに書き直す。
-      machine.label(address, [`herdr.seen=${turn}`]).catch(() => {
+      machine.label(address, { [SEEN_LABEL]: String(turn) }).catch(() => {
         if (this.#written.get(key) === turn) this.#written.delete(key);
       });
     }

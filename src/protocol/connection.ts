@@ -204,10 +204,10 @@ export class HcConnection {
   }
 
   /**
-   * 端末にラベルを書く。`labels` は `名前=中身` の形で、同じ名前があれば書き換える。
+   * 端末にラベルを書く。`labels` は名前と中身で、同じ名前があれば書き換える。中身が空の名前は消す。
    * 書けたかどうかだけを見るので、答えは読まない。返事が読めなくても、接続は閉じない。
    */
-  label(terminal: string, labels: readonly string[]): Promise<void> {
+  label(terminal: string, labels: Readonly<Record<string, string>>): Promise<void> {
     return this.call("terminal.label", { terminal, labels }).then(() => undefined);
   }
 
