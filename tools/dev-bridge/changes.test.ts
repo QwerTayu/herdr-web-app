@@ -8,7 +8,7 @@ import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Terminal } from "../../src/protocol/index.ts";
+import { capped, type Terminal } from "../../src/protocol/index.ts";
 import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
@@ -42,18 +42,28 @@ const LAYOUT = {
 };
 
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
+/** 出力を上限で切る包み。中の argv を見るときは、これを外す。 */
+const WRAPPER = capped([]);
+const inside = (argv: readonly string[]): readonly string[] =>
+  WRAPPER.every((word, at) => argv[at] === word) ? argv.slice(WRAPPER.length) : argv;
 /** 動かした git の、`-C <フォルダ>` のあとの最初の言葉（status・diff など）。 */
-const gitCommands = () => execs.filter(({ argv }) => argv[0] === "git").map(({ argv }) => argv[argv.indexOf("-C") + 2] ?? "");
+const gitCommands = () =>
+  execs
+    .map(({ argv }) => inside(argv))
+    .filter((argv) => argv[0] === "git")
+    .map((argv) => argv[argv.indexOf("-C") + 2] ?? "");
 
 /** 一時のフォルダの中のリポジトリで、git と、ふつうのファイルかを見る決まった形の sh だけを本物で動かす。 */
 const exec: FakeExec = async (params) => {
   execs.push(params);
-  const [program = "", ...args] = params.argv;
+  const [program = "", ...args] = inside(params.argv);
   const target = program === "git" ? (args[args.indexOf("-C") + 1] ?? "") : program === "sh" ? (args[3] ?? "") : "";
   if (!(target === DISK || target.startsWith(`${DISK}/`))) {
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
-  const ran = spawnSync(program, args, { env: GIT_ENV, maxBuffer: 16 * 1024 * 1024 });
+  // 包みも本物の sh で動かして、切り方と終了コードの受け渡しごと確かめる。
+  const [outer = "", ...outerArgs] = params.argv;
+  const ran = spawnSync(outer, outerArgs, { env: GIT_ENV, maxBuffer: 16 * 1024 * 1024 });
   const result = { code: ran.status, signal: null, stdout: ran.stdout.toString("base64"), stderr: ran.stderr.toString("base64"), truncated: false, timed_out: false, ms: 1 };
   return { result };
 };
@@ -189,8 +199,8 @@ describe.skipIf(!existsSync(CHROME))("changes", { timeout: 40_000 }, () => {
       expect(await textOf(".changes .state")).toBe("No uncommitted changes");
       await shoot("pc-empty");
 
-      const FIXED = ["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
-      for (const { argv } of execs.filter(({ argv }) => argv[0] === "git")) {
+      const FIXED = [...WRAPPER, "git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C"];
+      for (const { argv } of execs.filter(({ argv }) => inside(argv)[0] === "git")) {
         expect(argv.slice(0, FIXED.length + 1)).toEqual([...FIXED, argv[FIXED.length]]);
       }
       expect(gitCommands()).toEqual(["rev-parse", "rev-parse", "status"]);
@@ -269,7 +279,7 @@ describe.skipIf(!existsSync(CHROME))("changes", { timeout: 40_000 }, () => {
       expect(line.typed(line.attaches.find(({ terminal }) => terminal === "t1")?.channel ?? -1)).toBe("");
 
       // どの git diff にも --no-ext-diff と --no-textconv が付いている。
-      for (const { argv } of execs.filter(({ argv }) => argv[0] === "git" && argv.includes("diff"))) {
+      for (const { argv } of execs.filter(({ argv }) => inside(argv)[0] === "git" && argv.includes("diff"))) {
         expect(argv).toContain("--no-ext-diff");
         expect(argv).toContain("--no-textconv");
       }
