@@ -44,13 +44,16 @@ export {
   GitError,
   type GitProblem,
   MAX_COMMITS,
+  MAX_WORK_CHANGES,
   readCommit,
   readDiff,
   readLog,
   readTips,
   readWork,
+  readWorkHead,
   type RefName,
   type Tips,
+  type WorkHead,
   type WorkStatus,
 } from "./git.ts";
 export {

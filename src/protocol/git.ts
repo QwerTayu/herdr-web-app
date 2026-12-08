@@ -8,6 +8,8 @@ import { type Call, FileError, type FilePlace, type Ran, readAbsolutePath, run, 
 
 /** 読むコミットの数。アプリと同じ。 */
 export const MAX_COMMITS = 400;
+/** 変更ファイルの一覧に見せる上限。アプリと同じ。 */
+export const MAX_WORK_CHANGES = 1_000;
 /** 差分を見せる行の数。超えたら、残りは省く。 */
 export const MAX_DIFF_LINES = 5000;
 
@@ -58,6 +60,13 @@ export type WorkStatus = {
   readonly count: number;
   /** まだ git に入れていないファイル。入れ子のリポジトリは `/` で終わる。 */
   readonly untracked: readonly string[];
+};
+
+/** changes が 5 秒ごとに見る、HEAD の有無と作業ツリーの状態。 */
+export type WorkHead = {
+  /** HEAD のコミット。まだ 1 つもコミットしていなければ null。 */
+  readonly head: CommitHash | null;
+  readonly status: WorkStatus;
 };
 
 export type CommitInfo = { readonly hash: CommitHash; readonly author: string; readonly date: string; readonly message: string };
@@ -115,8 +124,6 @@ export async function readTips(call: Call, repo: FilePlace): Promise<Tips> {
     git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")),
   ]);
   for (const ran of [refs, status]) succeeded(ran);
-  // まだ 1 つもコミットしていなければ、1 で終わる。
-  if (head.code !== 0 && head.code !== 1) succeeded(head);
   const listed = textOf(refs)
     .split("\n")
     .flatMap((line) => {
@@ -124,13 +131,29 @@ export async function readTips(call: Call, repo: FilePlace): Promise<Tips> {
       const [target = "", name = ""] = line.slice(2).split(" ");
       return isRefName(name) ? [{ isHead: line.startsWith("*"), name, target }] : [];
     });
-  const hash = textOf(head).trim();
   return {
-    head: head.code === 0 && isHash(hash) ? hash : null,
+    head: readHead(head),
     current: listed.find(({ isHead }) => isHead)?.name ?? null,
     refs: listed.map(({ name, target }) => ({ name, target })),
     status: readStatus(textOf(status)),
   };
+}
+
+/** HEAD の有無と、作業ツリーの変わったファイル。ref の一覧が要らない changes で使う。 */
+export async function readWorkHead(call: Call, repo: FilePlace): Promise<WorkHead> {
+  const [head, status] = await Promise.all([
+    git(call, repo.on, inRepo(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")),
+    git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")),
+  ]);
+  succeeded(status);
+  return { head: readHead(head), status: readStatus(textOf(status)) };
+}
+
+function readHead(ran: Ran): CommitHash | null {
+  // まだ 1 つもコミットしていなければ、1 で終わる。
+  if (ran.code !== 0 && ran.code !== 1) succeeded(ran);
+  const hash = textOf(ran).trim();
+  return ran.code === 0 && isHash(hash) ? hash : null;
 }
 
 /** `branch` が null なら、stash のほかのすべての ref から。 */
@@ -157,16 +180,23 @@ export async function readCommit(call: Call, repo: FilePlace, hash: CommitHash):
   return { info: { hash, author, date, message: message.join("\n").trim() }, changes: readChanges(textOf(succeeded(changes))) };
 }
 
-/** まだコミットしていない変更。`untracked` は、`readTips` で読んだもの。 */
-export async function readWork(call: Call, repo: FilePlace, untracked: readonly string[]): Promise<Change[]> {
-  const ran = await git(call, repo.on, inRepo(repo, "diff", "HEAD", "--raw", "--numstat", "-z", ...PLAIN_DIFF));
+/** まだコミットしていない変更。`untracked` は、`readTips` か `readWorkHead` で読んだもの。 */
+export async function readWork(call: Call, repo: FilePlace, untracked: readonly string[], hasHead = true): Promise<Change[]> {
   const added = untracked.map((path): Change => ({ status: "?", path, lines: null }));
+  if (!hasHead) {
+    const [cached, unstaged] = await Promise.all([
+      git(call, repo.on, inRepo(repo, "diff", "--cached", "--raw", "--numstat", "-z", ...PLAIN_DIFF)),
+      git(call, repo.on, inRepo(repo, "diff", "--raw", "--numstat", "-z", ...PLAIN_DIFF)),
+    ]);
+    return [...mergeChanges(readChanges(textOf(succeeded(cached))), readChanges(textOf(succeeded(unstaged)))), ...added];
+  }
+  const ran = await git(call, repo.on, inRepo(repo, "diff", "HEAD", "--raw", "--numstat", "-z", ...PLAIN_DIFF));
   return [...readChanges(textOf(succeeded(ran))), ...added];
 }
 
 /** 1 つのファイルの差分。 */
-export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status, path }: Change): Promise<Diff> {
-  const isNew = at === "work" && status === "?";
+export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status, path }: Change, hasHead = true): Promise<Diff> {
+  const isNew = at === "work" && (status === "?" || (!hasHead && status === "A"));
   if (isNew && path.endsWith("/")) return { kind: "nested" };
   // まだ git に入れていないファイルは、`diff --no-index` がそのファイルを自分で開く。名前付きパイプや装置だと
   // 書く側が来るまで止まるので、先にふつうのファイルかを確かめる。追跡しているファイルは、git が index と比べる。
@@ -177,7 +207,9 @@ export async function readDiff(call: Call, repo: FilePlace, at: DiffAt, { status
       : isNew
         ? // `-` だけの名前を標準入力と取り違えないように、`./` を付ける。
           ["diff", "--no-index", ...PLAIN_DIFF, "--", "/dev/null", `./${path}`]
-        : ["diff", "HEAD", ...PLAIN_DIFF, "--", path];
+        : hasHead
+          ? ["diff", "HEAD", ...PLAIN_DIFF, "--", path]
+          : ["diff", "--cached", ...PLAIN_DIFF, "--", path];
   // 差分は、8 MB で切れても、切れた印を付けて出せる。履歴や一覧は、切れたら読み違えるので断る。
   const ran = await git(call, repo.on, inRepo(repo, ...args), true);
   // --no-index は、差があると 1 で終わる。
@@ -259,4 +291,21 @@ function readChanges(text: string): Change[] {
     counts.set(path.join("\t"), added === "-" ? null : { added: Number(added), deleted: Number(deleted) });
   }
   return raw.map(({ status, path }) => ({ status, path, lines: counts.get(path) ?? null }));
+}
+
+/** HEAD がないリポジトリで、index の変更と作業ツリーの変更を 1 つにまとめる。 */
+function mergeChanges(cached: readonly Change[], unstaged: readonly Change[]): Change[] {
+  const merged = new Map<string, Change>();
+  for (const change of cached) merged.set(change.path, change);
+  for (const change of unstaged) {
+    const before = merged.get(change.path);
+    if (!before) {
+      merged.set(change.path, change);
+      continue;
+    }
+    const status = change.status === "D" ? "D" : before.status;
+    const lines = before.lines && change.lines ? { added: before.lines.added + change.lines.added, deleted: before.lines.deleted + change.lines.deleted } : null;
+    merged.set(change.path, { status, path: change.path, lines });
+  }
+  return [...merged.values()];
 }
