@@ -203,6 +203,14 @@ export class HcConnection {
     return this.call("machine.exec", { argv, cwd, timeout, env }).then((result) => readExecResult(result, "machine.exec"));
   }
 
+  /**
+   * 端末にラベルを書く。`labels` は `名前=中身` の形で、同じ名前があれば書き換える。
+   * 書けたかどうかだけを見るので、答えは読まない。返事が読めなくても、接続は閉じない。
+   */
+  label(terminal: string, labels: readonly string[]): Promise<void> {
+    return this.call("terminal.label", { terminal, labels }).then(() => undefined);
+  }
+
   /** つないだ core のマシンで、端末を始める。始めた端末を返す。返事が読めなくても、接続は閉じない。 */
   run(options: RunOptions): Promise<Terminal> {
     return this.call("terminal.run", options).then((result) => readTerminal(result, "terminal.run"));

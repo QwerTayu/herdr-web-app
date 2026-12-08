@@ -583,3 +583,66 @@ describe("「+」のメニューで足したもの", () => {
     expect(attaches()).toEqual(["t9 chosen"]);
   });
 });
+
+describe("既読の印", () => {
+  /** t1 を、作業を終えて誰もまだ見ていないエージェントにする。 */
+  const done = (turn = 3, labels: Record<string, string> = {}) => {
+    hub.terminals = hub.terminals.map((each) =>
+      each.address === "t1" ? { ...each, status: { state: "done", msg: "", app: "claude" }, turn, labels } : each,
+    );
+    socket.missed();
+  };
+
+  const labelled = () => socket.labelled.map(({ terminal, labels }) => `${terminal} ${labels.join(",")}`);
+
+  test("見えているタブの「完了」のエージェントに、見た回を書く", async () => {
+    done();
+    openTab("dev");
+    await mount();
+    await settle();
+    expect(labelled()).toEqual(["t1 herdr.seen=3"]);
+    // core がラベルを返してくるので、「完了」から「待機」になる。
+    await settle();
+    expect(findTerminal(workspace.state.get().sources, { machine: "box", address: "t1" })?.status).toBe("idle");
+  });
+
+  test("見えている間に作業が終わったときも書く。同じ回は 1 度だけ", async () => {
+    openTab("dev");
+    await mount();
+    expect(labelled()).toEqual([]);
+    done(5);
+    await settle();
+    socket.missed();
+    await settle();
+    expect(labelled()).toEqual(["t1 herdr.seen=5"]);
+  });
+
+  test("見えていない端末には書かない", async () => {
+    done();
+    openTab("logs");
+    await mount();
+    await settle();
+    expect(labelled()).toEqual([]);
+  });
+
+  test("アプリがもう見た回なら、書かない", async () => {
+    done(3, { "herdr.seen": "3" });
+    openTab("dev");
+    await mount();
+    await settle();
+    expect(labelled()).toEqual([]);
+  });
+
+  test("ページが隠れている間は書かず、見えたら書く", async () => {
+    vi.stubGlobal("document", { visibilityState: "hidden", hidden: true });
+    done();
+    openTab("dev");
+    await mount();
+    await settle();
+    expect(labelled()).toEqual([]);
+    vi.stubGlobal("document", { visibilityState: "visible", hidden: false });
+    workspace.markSeen();
+    await settle();
+    expect(labelled()).toEqual(["t1 herdr.seen=3"]);
+  });
+});

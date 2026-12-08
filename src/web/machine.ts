@@ -100,6 +100,13 @@ export class Machine {
     return state.connection.exec(argv, options);
   }
 
+  /** そのマシンの端末に、ラベルを書く。つながっていなければ断る。 */
+  label(terminal: string, labels: readonly string[]): Promise<void> {
+    const state = this.#state.get();
+    if (state.kind !== "online") return Promise.reject(new OfflineError(this.name));
+    return state.connection.label(terminal, labels);
+  }
+
   /** そのマシンで、端末を始める。つながっていなければ断る。 */
   run(options: RunOptions): Promise<Terminal> {
     const state = this.#state.get();

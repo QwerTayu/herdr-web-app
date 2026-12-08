@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { readLayout, type Space, type Tab } from "../protocol/index.ts";
-import { agentStatus, type Length, panesOf, placePanes, spaceFolder, spaceName, tabName, tabStatus, terminalsOf } from "./layout.ts";
+import { agentStatus, type Length, panesOf, placePanes, seenTurn, spaceFolder, spaceName, tabName, tabStatus, terminalsOf } from "./layout.ts";
 import { terminal } from "./test/fake-hub.ts";
 
 const shell = (address: string, rest: object = {}) => ({ id: address, type: "block", content: { terminal: address }, ...rest });
@@ -144,6 +144,20 @@ describe("状態", () => {
     ["作業中のまま終わったもの", { ...status("working"), state: "finished" }, null],
   ])("%s", (_, fields, expected) => {
     expect(agentStatus(terminal("t1", fields))).toBe(expected);
+  });
+
+  test.each([
+    ["終えてから、まだ誰も見ていなければ、その回を書く", status("idle", { turn: 2, seen: "1" }), 2],
+    ["見た回がわからなければ、今の回を書く", { ...status("done"), turn: 4 }, 4],
+    ["見た回が読めなくても、今の回を書く", status("done", { turn: 2, seen: "x" }), 2],
+    ["初めの回でも書く", status("done"), 0],
+    ["アプリで見たあとは、書かない", status("done", { turn: 2, seen: "2" }), null],
+    ["作業中は、書かない", status("working", { turn: 5, seen: "0" }), null],
+    ["入力待ちは、書かない", status("blocked"), null],
+    ["状態を伝えない端末には、書かない", { status: null, turn: 3 }, null],
+    ["終わった端末には、書かない", { ...status("done"), state: "finished" }, null],
+  ])("%s", (_, fields, expected) => {
+    expect(seenTurn(terminal("t1", fields))).toBe(expected);
   });
 
   const all = [

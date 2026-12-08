@@ -157,7 +157,11 @@ export class App {
       this.#rest();
       void this.#confirm();
     }, CHECK_MS);
-    if (document.visibilityState === "visible") this.wake();
+    if (document.visibilityState !== "visible") return;
+    this.wake();
+    // 隠れている間は、見ていないので既読にしない。戻ってきたら、見えているものを既読にする。
+    const state = this.#state.get();
+    if (state.kind === "ready") state.workspace.markSeen();
   }
 
   /** 5 分より長く隠れていれば、使っていない接続を切る。 */

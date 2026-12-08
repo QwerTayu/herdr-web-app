@@ -242,6 +242,8 @@ export class FakeSocket extends EventTarget {
   readonly frames: Frame[] = [];
   readonly calls: string[] = [];
   readonly attaches: Attach[] = [];
+  /** `terminal.label` で書かれたラベル。届いた順。 */
+  readonly labelled: { readonly terminal: string; readonly labels: readonly string[] }[] = [];
   #nextChannel = 2;
   #seq = 1;
 
@@ -351,6 +353,18 @@ export class FakeSocket extends EventTarget {
       this.#hub.terminals = [...this.#hub.terminals, started];
       reply({ result: started });
       this.event("created", started.address, started);
+    }
+    // ラベルを覚えて、アプリや core が書いたときと同じ event を流す。
+    if (request.method === "terminal.label") {
+      const { terminal: address, labels } = request.params as { terminal: string; labels: readonly string[] };
+      this.labelled.push({ terminal: address, labels: [...labels] });
+      const found = this.#hub.terminals.find((each) => each.address === address);
+      if (!found) return reply({ error: { code: -32000, message: "terminal_unknown", data: { kind: "terminal_unknown", hint: "" } } });
+      const written = Object.fromEntries(labels.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+      const merged = { ...found.labels, ...written };
+      this.#hub.terminals = this.#hub.terminals.map((each) => (each.address === address ? { ...each, labels: merged } : each));
+      reply({ result: {} });
+      this.event("labels", address, { labels: merged });
     }
     if (request.method === "events.subscribe") {
       reply({ result: { channel: 1, seq: this.#seq, terminals: this.#hub.terminals } });

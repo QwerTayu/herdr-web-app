@@ -1,6 +1,6 @@
 import type { Space } from "../protocol/index.ts";
 import { AgentChecks } from "./agents.ts";
-import { placePanes, terminalsOf, visibleTerminalsOf } from "./layout.ts";
+import { placePanes, seenTurn, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Machine } from "./machine.ts";
 import { type Made, Maker } from "./maker.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
@@ -8,6 +8,7 @@ import { type ListedTerminal, type Source, sourceOf, type TabPlace, terminalKey 
 import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
+import { SeenMarks, type SeenTarget } from "./seen.ts";
 import { type Readable, Store } from "./store.ts";
 import { type View, viewOf, type Zoomed } from "./view.ts";
 import { type ViewerModel, type ViewerTarget, Viewers } from "./viewers.ts";
@@ -46,6 +47,10 @@ export class Workspace {
   readonly maker: Maker;
   /** マシンごとの、入っているエージェント。 */
   readonly agents = new AgentChecks();
+  /** 見えている「完了」のエージェントに書く、既読の印。 */
+  readonly #seen = new SeenMarks();
+  /** いま見えていて、まだ既読の印を書いていない端末。 */
+  #seenTargets: readonly SeenTarget[] = [];
   readonly #state: Store<WorkspaceState>;
   readonly #stops: readonly (() => void)[];
   #selection: Selection | null = null;
@@ -200,9 +205,13 @@ export class Workspace {
   #update(): void {
     const sources = this.machines.map(sourceOf);
     this.#state.set({ sources, opened: this.#open(sources) });
+    // 書くと core から知らせが届き、ここへ戻ってくる。見せるものを決め終えてから書く。
+    this.markSeen();
   }
 
   #open(sources: readonly Source[]): Opened | null {
+    // 見えるものが決まるまでは、既読にするものもない。
+    this.#seenTargets = [];
     const selection = this.#selection;
     const machine = this.machines.find(({ name }) => name === selection?.machine);
     if (!selection || !machine) {
@@ -239,12 +248,18 @@ export class Workspace {
     }
     this.#remember(view);
     const wanted = new Map<string, Target>();
+    const seen: SeenTarget[] = [];
     for (const { content } of view.slots) {
       if (content.kind !== "terminal") continue;
-      const { key, route } = content.terminal;
-      wanted.set(key, { machine: this.machines.find(({ name }) => name === route.machine) ?? machine, address: route.address });
+      const { key, route, terminal } = content.terminal;
+      const on = this.machines.find(({ name }) => name === route.machine) ?? machine;
+      wanted.set(key, { machine: on, address: route.address });
+      // 人がこの画面で見た回を、アプリと同じラベルに書く。
+      const turn = terminal ? seenTurn(terminal) : null;
+      if (turn !== null) seen.push({ key, machine: on, address: route.address, turn });
     }
     this.panes.show(wanted, active?.key ?? null);
+    this.#seenTargets = seen;
     // 狭い画面で端末を見ている間も、タブのビューアーは、読んだものを持っておく。
     const viewers = new Map<string, ViewerTarget>();
     for (const { key, machine: name, viewer, folder } of view.viewers) {
@@ -252,6 +267,11 @@ export class Workspace {
     }
     this.viewers.show(viewers);
     return { kind: "view", view, panes: this.panes.shown, active: this.panes.active, viewers: this.viewers.shown };
+  }
+
+  /** 見えている「完了」のエージェントを、既読にする。ページが見えるようになったときにも呼ぶ。 */
+  markSeen(): void {
+    this.#seen.mark(this.#seenTargets);
   }
 
   #remember({ place, active }: View): void {

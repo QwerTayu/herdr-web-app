@@ -124,6 +124,14 @@ export function agentStatus({ state, status, turn, labels }: Terminal): AgentSta
   return isNew ? "done" : "idle";
 }
 
+/**
+ * 見ている人に代わって、ラベル `herdr.seen` に書く回。書かなくてよければ null。
+ * 「完了」は、終えた回をまだ誰も見ていないということなので、見えていれば、その回が既読になる。
+ */
+export function seenTurn(terminal: Terminal): number | null {
+  return agentStatus(terminal) === "done" ? terminal.turn : null;
+}
+
 /** いちばん急いで見るもの。 */
 export function worstStatus(statuses: readonly (AgentStatus | null)[]): AgentStatus | null {
   return AGENT_STATUSES.find((status) => statuses.includes(status)) ?? null;
