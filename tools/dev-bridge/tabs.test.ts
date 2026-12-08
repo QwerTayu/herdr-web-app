@@ -140,12 +140,15 @@ describe.skipIf(!existsSync(CHROME))("タブの段", { timeout: 30_000 }, () => 
   describe("タブを閉じる ×", () => {
     /** アプリが、頼まれたとおりタブを閉じて、並びを書き直した。 */
     const appCloses = () => {
-      box.exec.answer = (call) => {
+      const core = box;
+      core.exec.answer = (call) => {
         if (isStatus(call)) return { code: 0, stdout: "{}" };
         if (!isDo(call)) return { refuse: "spawn_failed" };
         setTimeout(() => {
+          // そのテストがもう終わっていれば、次のテストの core には書かない。
+          if (box !== core) return;
           // アプリは、タブを閉じるときに、その端末も終わらせる。
-          box.layout.write(layoutOf(tab("tblogs", "logs", "t2")));
+          core.layout.write(layoutOf(tab("tblogs", "logs", "t2")));
           line().documentChanged();
           line().event("finished", "t1", {});
         }, 50);
@@ -154,6 +157,14 @@ describe.skipIf(!existsSync(CHROME))("タブの段", { timeout: 30_000 }, () => 
     };
     const closers = () => page.$$eval(".tabs .close", (buttons) => buttons.map((button) => button.getAttribute("aria-label")));
     const problem = () => page.$eval(".made .notice.problem", (line) => line.textContent).catch(() => null);
+    /** 確かめの小窓の、見出しと本文。出ていなければ null。 */
+    const asking = () =>
+      page
+        .$eval('.dialog[data-action="confirm"]', (box) => [box.querySelector("h2")?.textContent, box.querySelector("p")?.textContent])
+        .catch(() => null);
+    const press = (label: string) => page.locator(`.dialog .actions ::-p-text(${label})`).click();
+    /** space がタブ 1 つだけの並び。閉じると space も終わる。 */
+    const onlyTab = () => box.layout.write(layoutOf(tab("tbdev", "dev", "t1")));
 
     test("見ているタブにだけ出て、押すとアプリに閉じてもらう", async () => {
       appCloses();
@@ -167,8 +178,74 @@ describe.skipIf(!existsSync(CHROME))("タブの段", { timeout: 30_000 }, () => 
       const [command] = box.exec.calls.filter(isDo).map(({ argv }) => argv);
       expect(command?.slice(0, 3)).toEqual(["herdr-app", "do", "tab.close"]);
       expect(JSON.parse(command?.[3] ?? "")).toEqual({ id: "tbdev", confirmed: true });
+      // ほかにもタブが残る space なので、アプリと同じく確かめない。
+      expect(await asking()).toBeNull();
       // アプリが書き直した並びに従って、タブが消える。
       await until(async () => (await tabNames()).join() === "logs");
+    });
+
+    test("space の最後のタブは、閉じると space も終わるので、先に確かめる。Cancel では何も送らない", async () => {
+      appCloses();
+      onlyTab();
+      await openWeb(DEVICES.desktop);
+      await page.locator(".tabs .close").click();
+      await until(async () => (await asking()) !== null);
+      expect(await asking()).toEqual(["Close the space?", "This closes web and its terminals."]);
+      // 押し間違いで消さないように、初めのフォーカスは Cancel。
+      expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Cancel");
+      await shot("pc-tab-close-confirm");
+
+      await press("Cancel");
+      await until(async () => (await asking()) === null);
+      expect(box.exec.calls.filter(isDo)).toEqual([]);
+      expect(await tabNames()).toEqual(["dev"]);
+    });
+
+    test("Esc と Enter でも閉じて、何も送らない", async () => {
+      appCloses();
+      onlyTab();
+      await openWeb(DEVICES.desktop);
+      for (const key of ["Escape", "Enter"] as const) {
+        await page.locator(".tabs .close").click();
+        await until(async () => (await asking()) !== null);
+        await page.keyboard.press(key);
+        await until(async () => (await asking()) === null);
+      }
+      expect(box.exec.calls.filter(isDo)).toEqual([]);
+    });
+
+    test("Close を押したときだけ、今までと同じ形で届く", async () => {
+      appCloses();
+      onlyTab();
+      await openWeb(DEVICES.desktop);
+      await page.locator(".tabs .close").click();
+      await until(async () => (await asking()) !== null);
+      await press("Close");
+      await until(() => box.exec.calls.filter(isDo).at(0));
+      const [command] = box.exec.calls.filter(isDo).map(({ argv }) => argv);
+      expect(command?.slice(0, 3)).toEqual(["herdr-app", "do", "tab.close"]);
+      expect(JSON.parse(command?.[3] ?? "")).toEqual({ id: "tbdev", confirmed: true });
+    });
+
+    test("指で使う画面でも、同じ小窓で確かめる", async () => {
+      appCloses();
+      onlyTab();
+      await openWeb(DEVICES.ipad);
+      await page.locator(".tabs .close").click();
+      await until(async () => (await asking()) !== null);
+      // ボタンは、指で押せる高さ。
+      const heights = await page.$$eval(".dialog .actions button", (buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+      expect(heights).toEqual([44, 44]);
+      await shot("ipad-tab-close-confirm");
+    });
+
+    test("iPhone の幅では、タブ 1 つの space にタブの段が出ないので、× も確かめも出ない", async () => {
+      onlyTab();
+      await openWeb(DEVICES.iphone);
+      // 狭い画面は、選ぶものが 1 つだけならタブの段を出さない（前からの決まり）。
+      expect(await page.$('nav.tabs[aria-label="Tabs"]')).toBeNull();
+      expect(await closers()).toEqual([]);
+      await shot("iphone-one-tab");
     });
 
     test("指で使う画面でも、タブの段の同じところに出る", async () => {

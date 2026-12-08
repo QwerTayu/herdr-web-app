@@ -9,6 +9,7 @@ import { filesIn } from "../prepare.ts";
 import { useStore } from "../store.ts";
 import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
+import { useCloseTab } from "./CloseTab.tsx";
 import { LeftNotices, sendFiles, useNoticeKey } from "./Files.tsx";
 import { goIn } from "./go.ts";
 import { KeyBar } from "./KeyBar.tsx";
@@ -78,6 +79,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const focusedViewer = view?.viewer ? (shown?.viewers.get(view.viewer.key) ?? null) : null;
   const go = goIn(workspace.panes);
   const menu = useNewMenu(workspace);
+  const closing = useCloseTab(workspace);
   /** 「+」で足す先の space。 */
   const target = view?.place ? { machine: view.place.machine, space: view.place.space } : null;
   useNoticeKey(active);
@@ -146,6 +148,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
               workspace={workspace}
               go={go}
               plus={wide && <NewButton control={menu} target={target} />}
+              closing={closing}
             />
           )}
           {view && !wide && <TerminalRow view={view} workspace={workspace} go={go} />}
@@ -201,6 +204,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         <KeyBar pane={active} viewer={focusedViewer} viewerKey={view?.viewer?.key ?? null} />
       </main>
       {menu.overlay}
+      {closing.overlay}
     </div>
   );
 }

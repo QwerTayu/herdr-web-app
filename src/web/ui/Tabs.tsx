@@ -6,6 +6,7 @@ import type { TabPlace } from "../overview.ts";
 import { shortNameOf } from "../terminals.ts";
 import { choicesOf, type View, type ViewedTerminal } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
+import type { CloseTabControl } from "./CloseTab.tsx";
 import { keepFocus } from "./focus.ts";
 import type { Go } from "./go.ts";
 import { Icon } from "./Icon.tsx";
@@ -66,6 +67,8 @@ type TabRowProps = {
   readonly go: Go;
   /** 右端に置く「+」。広い画面だけ。 */
   readonly plus: ComponentChildren;
+  /** × を押したときに閉じる道（`useCloseTab`）。 */
+  readonly closing: CloseTabControl;
 };
 
 /**
@@ -74,7 +77,7 @@ type TabRowProps = {
  * × は、アプリと同じに、見ているタブにだけ出す（アプリの `defaults/mods/tabs/main.js`）。アプリがまだ拾って
  * いない仮のタブには出さない。アプリに閉じてもらう道しかなく、アプリはそのタブをまだ知らないため。
  */
-export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go, plus }: TabRowProps) {
+export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go, plus, closing }: TabRowProps) {
   if (!plus && space.tabs.length < 2) return null;
   return (
     <nav class="tabs" aria-label="Tabs">
@@ -91,7 +94,7 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
             isCurrent={isCurrent}
             press={() => go(() => workspace.openTab({ machine, space, tab }))}
             provisional={tab.provisional === true}
-            close={isCurrent && tab.provisional !== true ? () => void workspace.maker.closeTab(machine, tab.id) : null}
+            close={isCurrent && tab.provisional !== true ? () => closing.ask({ machine, space, tab }, terminals) : null}
           />
         );
       })}

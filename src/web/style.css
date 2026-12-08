@@ -1869,6 +1869,12 @@ small {
   height: min(480px, calc(var(--view-height, 100dvh) - 32px));
 }
 
+/* 確かめるだけの小窓は、見出しと 1 文とボタンの高さ。 */
+.dialog[data-action="confirm"] {
+  width: min(380px, calc(100% - 32px));
+  height: auto;
+}
+
 .dialog header {
   display: flex;
   align-items: baseline;
