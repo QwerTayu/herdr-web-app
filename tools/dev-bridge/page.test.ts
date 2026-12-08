@@ -7,7 +7,7 @@ import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { type Attach, FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
+import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD, keyboardView } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 import { makePng, noise, PDF, UNREADABLE_HEIC, withExif } from "./sample-files.ts";
 
@@ -1298,6 +1298,29 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         expect(await until(() => line.typed(channel))).toBe("\x03");
         expect(await isShown(FIELD)).toBe(false);
       });
+    });
+
+    // page.live.ts の同じ名前の確かめと対になる。
+    test.each([
+      { how: "縦", viewport: DEVICES.iphone },
+      { how: "横", viewport: DEVICES.iphoneLandscape },
+    ])("ソフトキーボードが出ると、帯がその上に付き、端末が低くなる。閉じると戻る（$how）", async ({ viewport }) => {
+      await openPage(viewport);
+      const channel = await choose("t1");
+      const sizes = () => line.frames.flatMap((frame) => (frame.channel === channel && frame.kind === "resize" ? [frame] : []));
+      const before = line.attaches.findLast((attach) => attach.terminal === "t1");
+      if (!before) throw new Error("端末につないでいない");
+
+      const view = keyboardView(viewport);
+      await page.evaluate(`showKeyboard(${view.height}, ${view.top})`);
+      const lower = await until(() => sizes().findLast((frame) => frame.rows < before.rows));
+      const bar = await rectOf(".keys");
+      expect(bar.y + bar.height).toBe(view.top + view.height);
+
+      // core は、変えた大きさを知らせで返す。返るまでは、画面はもう 1 度伝えない。
+      line.event("size", "t1", { cols: lower.cols, rows: lower.rows });
+      await page.evaluate("showKeyboard(null, 0)");
+      await until(() => sizes().at(-1)?.rows === before.rows);
     });
 
     test("指で触れない PC では、帯も入力欄も出さない", async () => {

@@ -28,6 +28,17 @@ export const FAKE_KEYBOARD = `(() => {
   };
 })()`;
 
+/** ソフトキーボードが隠す高さ。横向きの iPhone の Safari で測ると、393 のうち 114 しか残らなかった。 */
+const KEYBOARD_PX = 279;
+
+/**
+ * その窓でソフトキーボードが出たときの、`showKeyboard` に渡す高さとずれ。窓より高い値を渡すと、
+ * 見えている範囲が窓より高いことになり、端末は低くならずに高くなるので、窓の高さから出す。
+ */
+export function keyboardView({ height }: Viewport): { readonly height: number; readonly top: number } {
+  return { height: height - KEYBOARD_PX, top: 60 };
+}
+
 /** Finder などから引いてきたファイルを、`selector` の真ん中に落とす。 */
 export async function dropFiles(page: Page, selector: string, ...files: string[]): Promise<void> {
   const { x, y, width, height } = await page.$eval(selector, (node) => node.getBoundingClientRect().toJSON());

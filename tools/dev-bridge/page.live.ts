@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
 import { builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
+import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD, keyboardView } from "./chrome.ts";
 import { asleep, type Connect, coreIsRunning } from "./machines.ts";
 import { makePng, noise, PDF } from "./sample-files.ts";
 import { guarded, listTerminals, TestTerminal } from "./test-terminal.ts";
@@ -348,10 +348,11 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
   if (touch) {
     await step("ソフトキーボードが出ると、帯がその上に付き、端末が低くなる。閉じると戻る", async () => {
       const before = terminal.size();
-      await page.evaluate("showKeyboard(500, 60)");
+      const view = keyboardView(viewport);
+      await page.evaluate(`showKeyboard(${view.height}, ${view.top})`);
       const during = await until("低くなる", () => terminal.size(), ({ rows }) => rows < before.rows);
       const bar = await page.$eval(".keys", (node) => node.getBoundingClientRect().toJSON());
-      assert.equal(bar.bottom, 560, "帯の下端が、見えている範囲の下端にない");
+      assert.equal(bar.bottom, view.top + view.height, "帯の下端が、見えている範囲の下端にない");
       await shoot(`${name}-6-keyboard`);
       await page.evaluate("showKeyboard(null, 0)");
       await until("元に戻る", () => terminal.size(), ({ rows }) => rows === before.rows);
