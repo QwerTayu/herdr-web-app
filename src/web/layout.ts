@@ -171,7 +171,7 @@ export function spaceName(space: Space, terminals: readonly Terminal[]): string 
 }
 
 /**
- * git-graph が履歴を読むフォルダ。space の名前と同じに、最初の端末が今いるフォルダ。端末がなければ、space のフォルダ。
+ * git-graph・changes が読むフォルダ。space の名前と同じに、最初の端末が今いるフォルダ。端末がなければ、space のフォルダ。
  * 最初の端末が core の先のマシン（`server/t7`）にあれば、そのマシンで読む。絶対パスでなければ null。
  */
 export function spaceFolder(space: Space, terminals: readonly Terminal[]): FilePlace | null {
@@ -196,11 +196,12 @@ const VIEWER_NAMES: Readonly<Record<Exclude<Viewer["kind"], "other">, string>> =
   image: "Image",
   pdf: "PDF",
   "git-graph": "Git Graph",
+  changes: "Changes",
 };
 
 /** 開いているファイルの名前。ファイルが決まっていなければ、mod の名前。 */
 export function viewerName(viewer: Viewer): string {
   if (viewer.kind === "other") return viewer.name;
-  if (viewer.kind !== "git-graph" && viewer.file) return fileName(viewer.file);
+  if ("file" in viewer && viewer.file) return fileName(viewer.file);
   return VIEWER_NAMES[viewer.kind];
 }

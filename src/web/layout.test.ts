@@ -202,6 +202,7 @@ describe("名前", () => {
     ["開いているファイルの名前", [{ id: "v", type: "block", content: { mod: "image-view", props: { file: "/home/me/shots/a.png" } } }], "a.png"],
     ["ファイルが決まっていなければ、mod の名前", [mod("md-preview")], "Markdown"],
     ["props のない mod は、mod の名前", [mod("git-graph"), mod("pdf-view")], "Git Graph"],
+    ["changes のタブは、Changes", [mod("changes")], "Changes"],
     ["ブラウザで見せない mod は、そのまま", [mod("files")], "files"],
     ["端末があれば、端末の名前", [mod("git-graph"), shell("t1")], "README を直す"],
   ])("mod のあるタブ: %s", (_, children, expected) => {

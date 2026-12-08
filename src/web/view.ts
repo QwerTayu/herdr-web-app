@@ -26,7 +26,7 @@ export type ViewedViewer = {
   /** 並びを預かっているマシン。ファイルは、このマシンから読む。 */
   readonly machine: string;
   readonly viewer: Viewer;
-  /** git-graph が履歴を読むフォルダ（`spaceFolder`）。ほかの種類と、決まらないときは null。 */
+  /** git-graph・changes が読むフォルダ（`spaceFolder`）。ほかの種類と、決まらないときは null。 */
   readonly folder: FilePlace | null;
 };
 
@@ -138,12 +138,12 @@ export function choicesOf({ place, terminals, viewers }: View): readonly Choice[
   });
 }
 
-/** git-graph は、読むフォルダが変われば、別のものとして開き直す。 */
+/** git-graph と changes は、読むフォルダが変われば、別のものとして開き直す。 */
 function viewersOf(machine: string, tab: Tab, spaceAt: FilePlace | null): ViewedViewer[] {
   return panesOf(tab).flatMap(({ id, content }) => {
     if (content.kind !== "mod") return [];
     const { viewer } = content;
-    const folder = viewer.kind === "git-graph" ? spaceAt : null;
+    const folder = viewer.kind === "git-graph" || viewer.kind === "changes" ? spaceAt : null;
     return [{ key: JSON.stringify([machine, id, viewer, folder]), id, machine, viewer, folder }];
   });
 }

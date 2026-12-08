@@ -366,6 +366,10 @@
   background: var(--hover);
 }
 
+.git-file[aria-selected="true"] {
+  background: var(--selected);
+}
+
 .git-file .status {
   flex: none;
   width: 12px;
@@ -376,7 +380,7 @@
   color: #23d18b;
 }
 
-.git-file[data-status="D"] .status {
+.git-file:is([data-status="D"], [data-status="U"]) .status {
   color: #f14c4c;
 }
 
@@ -481,6 +485,78 @@
 }
 
 .git-keys button {
+  flex: none;
+  width: 48px;
+}
+
+/* changes のビューアー。上にファイル一覧、下に差分。 */
+.changes {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+.changes-totals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.changes-totals .added {
+  color: #23d18b;
+}
+
+.changes-totals .deleted {
+  color: #f14c4c;
+}
+
+.changes-tools .changes-totals {
+  padding: 0 2px;
+}
+
+@container viewer (max-width: 360px) {
+  .viewer .head .changes-totals {
+    display: none;
+  }
+}
+
+.changes-summary {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.changes-list {
+  flex: 0 1 auto;
+  max-height: 45%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.changes-diff {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.changes-keys .reload {
   flex: none;
   width: 48px;
 }
