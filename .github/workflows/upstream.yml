@@ -1,0 +1,107 @@
+name: Upstream versions
+
+# README.md の「必要なもの」の表に書いた版より新しいタグが上流にあれば、issue を 1 つ立てる。
+# 同じ版の issue がすでに開いていれば、何もしない。
+on:
+  schedule:
+    # 毎週月曜の 06:00 UTC（日本の 15:00）。
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the table with the upstream tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # README.md の表から、その上流に書いた版を読む。表の行は
+          # 「| [名前](https://github.com/herdrdev/<repo>) | `vX.Y.Z` | … |」。
+          pinned() {
+            grep -E "herdrdev/$1\)" README.md \
+              | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' \
+              | head -n 1
+          }
+
+          # 上流のタグのうち、semver で最も大きいもの。リリースは作られていないのでタグを見る。
+          latest() {
+            gh api --paginate "repos/herdrdev/$1/tags" --jq '.[].name' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V \
+              | tail -n 1
+          }
+
+          # $2 が $1 より新しければ 0 を返す。
+          newer() {
+            [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$2" ]
+          }
+
+          behind=0
+          rows=""
+          title_parts=""
+          for repo in herdr-core herdr-app; do
+            have="$(pinned "$repo")"
+            if [ -z "$have" ]; then
+              echo "README.md の表に $repo の版が見つからない。表の形を変えたなら、この workflow も直す。" >&2
+              exit 1
+            fi
+            want="$(latest "$repo")"
+            if [ -z "$want" ]; then
+              echo "herdrdev/$repo のタグを読めなかった。" >&2
+              exit 1
+            fi
+            compare="https://github.com/herdrdev/$repo/compare/$have...$want"
+            if newer "$have" "$want"; then
+              behind=$((behind + 1))
+              rows="${rows}| [\`$repo\`](https://github.com/herdrdev/$repo) | \`$have\` | \`$want\` | **behind** | [compare]($compare) |"$'\n'
+            else
+              rows="${rows}| [\`$repo\`](https://github.com/herdrdev/$repo) | \`$have\` | \`$want\` | up to date | [compare]($compare) |"$'\n'
+            fi
+            title_parts="${title_parts}${title_parts:+, }$repo $want"
+          done
+
+          if [ "$behind" -eq 0 ]; then
+            echo "Both pins match the newest tags. Nothing to do."
+            exit 0
+          fi
+
+          title="Upstream: $title_parts"
+          if gh issue list --state open --limit 200 --json title --jq '.[].title' | grep -Fxq "$title"; then
+            echo "An open issue already says: $title"
+            exit 0
+          fi
+
+          {
+            echo "The versions in README.md's requirements table are behind the newest upstream tags."
+            echo
+            echo "| Upstream | In the table | Newest tag | | |"
+            echo "|---|---|---|---|---|"
+            printf '%s' "$rows"
+            echo
+            echo "## What to look at"
+            echo
+            echo "- The \`CHANGELOG\` and the release notes, for anything that changes the wire protocol or a default."
+            echo "- \`schema/README.md\` in herdr-core, for framed mode: the frame kinds, the credit window, and the payload limit."
+            echo "- \`hc schema\`, for added, removed or renamed methods and fields. \`machine.exec\`, \`terminal.attach\`, \`terminal.list\` and \`doc.get\` are the ones this app calls."
+            echo "- The label conventions the Herdr app reads and writes (\`herdr.space\`, \`herdr.tab\`, \`herdr.seen\`, and pinning)."
+            echo "- The mods the app ships, and which of them the browser draws: image-view, md-preview, pdf-view and git-graph."
+            echo "- The Herdr app's built-in program table and its icons, which \`src/web/programs.json\` and \`src/web/ui/programs/\` copy."
+            echo "- \`herdr-app do\` and \`herdr-app status\`, which \`src/web/maker.ts\` calls."
+            echo
+            echo "## When it is taken in"
+            echo
+            echo "Raise the version in README.md's requirements table, and the matching line in README.ja.md. That table is the record of how far this repository has followed upstream."
+            echo
+            echo "Opened by \`.github/workflows/upstream.yml\`."
+          } > issue-body.md
+
+          gh issue create --title "$title" --body-file issue-body.md
