@@ -1,452 +1,386 @@
 # herdr-web-app
 
-ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。Herdr アプリで作った space・タブ・分割を、iPhone・iPad・PC で同じ形に開く。Cloudflare の Worker が、Access と登録を確かめたブラウザだけを、自分のマシンの端末につなぐ。計画は `PLAN.md`、決まりと技術の注意は `AGENTS.md`。
+[日本語版 README](README.ja.md)
 
-## 動かす
+A web app that uses [herdr-core](https://github.com/herdrdev/herdr-core) terminals from a browser. The spaces, tabs and splits you made in the [Herdr app](https://github.com/herdrdev/herdr-app) open in the same shape on an iPhone, an iPad or a computer. A Cloudflare Worker connects only the browsers that passed Cloudflare Access and browser registration to the terminals on your own machines.
 
-Node.js 24、26 以降、または 22.18 以降の 22 を使う。
+The plan is in `PLAN.md`. The rules and the technical notes for contributors are in `AGENTS.md`. To set this up on your own Cloudflare account and your own machines, follow [docs/setup.md](docs/setup.md).
+
+## Requirements
+
+The versions below are the upstream versions this repository was checked against. **When you take in a newer upstream version, raise this table.** It is the record of how far this repository has followed upstream.
+
+| Upstream | Verified version | What it is |
+|---|---|---|
+| [herdr-core](https://github.com/herdrdev/herdr-core) | `v0.1.23` | The terminal server on each machine. The Hub runs `hc connect` over SSH |
+| [Herdr app](https://github.com/herdrdev/herdr-app) | `v0.1.18` | The desktop app that owns the spaces, tabs and splits, and the program icon table that `src/web/programs.json` copies |
+
+You also need:
+
+- **A Cloudflare account with a domain in it.** The Worker is served on a custom domain under a zone you have on Cloudflare. The app uses Workers, Durable Objects with SQLite storage, Workers VPC and Cloudflare Access. See [docs/setup.md](docs/setup.md) for how to turn each one on, and "Daily connection time" below for what the free plan allows.
+- **Workers VPC and Cloudflare Mesh.** The Worker reaches each machine's sshd through a Workers VPC network binding. Each machine joins Cloudflare Mesh with the Cloudflare One client. No daemon of this project runs on your machine.
+- **Node.js 24, 26 or later, or 22.18 or later in the 22 line.** The same range is in `engines` in `package.json`.
+- **On each machine: sshd and herdr-core.** The Worker logs in with SSH and runs `hc connect`. Install the Herdr app too if you want spaces, tabs and splits. Without the app you still get the terminals that are in no tab.
+
+## Run it
 
 ```sh
 npm ci
-npm run check                                # 型・テスト・ビルドを確かめる
+npm run check                                # types, tests and build
 
-npm run dev:web                              # 画面を、このマシンの herdr-core につないで動かす
+npm run dev:web                              # the screen, against the herdr-core on this machine
 
-cp wrangler.example.jsonc wrangler.jsonc     # 自分の環境の値を書く。git に入らない
-npm run dev                                  # 画面と Worker を手元で動かす
+cp wrangler.example.jsonc wrangler.jsonc     # fill in your own values. Not in git
+npm run dev                                  # the screen and the Worker, on this machine
 ```
 
-`npm run dev:web` は、Hub の代わりの小さなサーバー（`tools/dev-bridge`）を `http://127.0.0.1:5180/` で動かす。マシンは、このマシンの `local` と、いつも届かない `asleep` の 2 台。つながるのは本物の端末で、画面で選ぶと大きさがブラウザに合わせて変わる。herdr-core が動いていなければ、起動せずに止まる。
+`npm run dev:web` serves a small stand-in for the Hub (`tools/dev-bridge`) on `http://127.0.0.1:5180/`. It offers two machines: `local`, this machine, and `asleep`, which never answers. The terminals are real, and the one you pick is resized to fit the browser. It stops instead of starting herdr-core if herdr-core is not running.
 
-`npm run check` に `wrangler.jsonc` は要らない。`npm run build` は `wrangler.example.jsonc` で組み立てるだけで、公開しない。
+`npm run check` does not need `wrangler.jsonc`. `npm run build` only builds with `wrangler.example.jsonc`, and publishes nothing.
 
-`npm test` は、公開するものと同じ画面を headless の Google Chrome でも開き、偽の core につないで操作する（1 つの端末は `tools/dev-bridge/page.test.ts`、space・タブ・分割は `splits.test.ts`）。Chrome がほかの場所にあれば、環境変数 `CHROME` に書く。見つからなければ、この確かめを飛ばす。
+`npm test` also opens the same screen that gets published in headless Google Chrome, against a fake core (one terminal in `tools/dev-bridge/page.test.ts`, spaces, tabs and splits in `splits.test.ts`). Put the path in the `CHROME` environment variable if your Chrome is somewhere else. If it is not found, those checks are skipped.
 
-`npm run test:live` は、手元で動いている herdr-core に `hc connect` でつなぎ、版と端末の数を出す。続けて、Herdr アプリの space・タブ・分割の並びを読み、種類ごとの数を出す。呼ぶのは読むだけの `hello`・`terminal.list`・`events.subscribe`・`doc.get` だけで、名前や住所は出さない。
+`npm run test:live` connects to the herdr-core on this machine with `hc connect` and prints the version and the number of terminals. Then it reads the Herdr app's spaces, tabs and splits and prints a count per kind. It calls only `hello`, `terminal.list`, `events.subscribe` and `doc.get`, which read and do not write, and it prints no names or addresses.
 
-`npm run test:browser` は、公開するものと同じ画面を組み立て、headless の Google Chrome で開いて、iPhone・iPad・PC の大きさで操作する。`hc run` で使い捨ての端末を 1 つ始めて、最後に消す。ほかの端末につなぐ呼び出しは、core に届く前に止める。`npm run test:browser -- <フォルダ>` で画面の写しを残せるが、ほかの端末の題が写るので git に入れない。
+`npm run test:browser` builds the same screen that gets published, opens it in headless Google Chrome and drives it at iPhone, iPad and computer sizes. It starts one throwaway terminal with `hc run` and removes it at the end. Calls that would reach any other terminal are stopped before they get to the core. `npm run test:browser -- <folder>` saves screenshots, but they show other terminals' titles, so do not put them in git.
 
-`npm run test:gate` は、ログインからブラウザの登録と、登録を外すまでを、headless の Google Chrome で iPhone・PC の大きさで操作する。本番の Worker を workerd で動かし、Access・1Password・端末は偽物を使うので、herdr-core は要らない。アプリとして入れられることと、ブラウザの帯のない窓での動きも見る。この Mac にアプリは入れない。
+`npm run test:gate` drives login, browser registration and removing the registration in headless Google Chrome at iPhone and computer sizes. It runs the production Worker in workerd with a fake Access, a fake authenticator and fake terminals, so it does not need herdr-core. It also checks that the app can be installed, and how it behaves in a window with no browser bar. It installs nothing on your machine.
 
-`npm run icons` は、`src/web/icon.svg` から、ホーム画面などに出す PNG を描き直す。絵を変えたときに動かし、PNG も一緒にコミットする。
+`npm run icons` redraws the PNGs for the home screen and the app list from `src/web/icon.svg`. Run it when you change the drawing, and commit the PNGs with it.
 
-## アプリとして入れる
+## Install it as an app
 
-ホーム画面やアプリの一覧から開くと、ブラウザの帯がなくなり、その分も端末に使える。中身はいつものページと同じで、ネットワークがなければ開けない。
+Opened from the home screen or the app list, the browser bar is gone and the terminal gets that space too. The contents are the same as the ordinary page, and it does not open without a network.
 
-- **iPhone と iPad**: Safari で開いてログインし、登録の画面か端末の一覧が出てから、「共有」の「ホーム画面に追加」を押す。「ウェブアプリとして開く」は有効のままにする。
-- **PC の Chrome**: ログインしてから、アドレス欄の右端に出る印か、メニューの「キャスト、保存、共有」の「このページをアプリとしてインストール」を押す。
-- **共用の PC には入れない。** 登録を外しても、アプリとアイコンは残り、次の人にも見える。ブラウザのタブで使い、終わったら登録を外す。
+- **iPhone and iPad.** Open it in Safari and log in. Once the registration screen or the terminal list is up, use Share, then Add to Home Screen. Leave "Open as web app" on.
+- **Chrome on a computer.** Log in, then use the icon at the right end of the address bar, or Cast, save and share, then Install page as app.
+- **Do not install it on a shared computer.** The app and its icon stay after you remove the registration, and the next person sees them. Use a browser tab instead, and remove the registration when you finish.
 
-ログインと登録は、入れた先で違う。
+Login and registration differ in the installed app.
 
-- iPhone と iPad では、Safari とアプリは別のブラウザになる。アプリの中でもログインし、1Password の番号で登録する。登録は 1 つずつ、30 日で切れる。
-- ただし、Apple の文書では、iOS 17.2 から、ホーム画面に足すときに Safari の Cookie をアプリに写す。写ると、アプリは Safari と同じ登録で始まり、どちらかで「このブラウザの登録を外す」を押すと、両方が使えなくなる。iOS 27.2 のシミュレーターでは写らず、アプリはログインから始まった。
-- PC の Chrome では、同じプロファイルのタブと、ログインも登録も同じになる。
+- On iPhone and iPad, Safari and the app are separate browsers. Log in inside the app too and register it with a code from your authenticator app. Registrations are one browser at a time and expire after 30 days.
+- Apple's documentation says that since iOS 17.2, adding to the home screen copies Safari's cookies into the app. When they are copied, the app starts with the same registration as Safari, and removing the registration in either one stops both. On the iOS 27.2 simulator they were not copied, and the app started at login.
+- In Chrome on a computer, the tabs in the same profile share both the login and the registration.
 
-アプリの中だけで違うこと:
+Only in the installed app:
 
-- 「読み直す」が、端末の一覧の終わり、登録の画面、「Hub に届きません」に出る。ブラウザの帯がないと、ほかに読み直す方法がないため。
-- 登録を外すか「ログアウトする」を押すと、Access からログアウトして、ログインの画面に戻る。タブでは、Cloudflare のログアウトの画面で終わる。
+- "Reload" appears at the end of the terminal list, on the registration screen, and on "Can't reach the Hub". With no browser bar there is no other way to reload.
+- Removing the registration or pressing "Log out" logs you out of Access and returns to the login screen. In a tab you end on Cloudflare's logout page instead.
 
-**登録を外しても、アイコンは消えない。** 使うのをやめるときは、先にアプリの中で登録を外し、それからアイコンを消す。先にアイコンを消すと、登録だけが Hub に 30 日まで残る。残った登録は、ほかのブラウザの「すべてのブラウザの登録を外す」で消せる。
+**Removing the registration does not remove the icon.** When you stop using it, remove the registration inside the app first, then delete the icon. Delete the icon first and the registration alone stays in the Hub for up to 30 days. Another browser can clear it with "Remove all browsers' registrations".
 
-## 画面
+## The screen
 
-Herdr アプリの並びは、マシンごとの herdr-core に入っている。全部のマシンの分を読んで、1 つに並べる。アプリで並びを変えると、ブラウザもすぐに変わる。ブラウザは、並びの文書を書き換えない。足すときは、アプリに頼むか、アプリが拾う印を付けて端末を始める（下の「「+」で足す」）。
+Each machine's herdr-core holds the Herdr app's layout. The browser reads every machine's layout and lays them out as one. Change the layout in the app and the browser follows at once. The browser never writes the layout document. To add something, ask the app, or start a terminal with a label the app picks up (see "Adding with +" below).
 
-- **一覧** は、上が space、下が Agents。iPhone では、2 つを段で替える。
-  - Agents に出るのは、タブにある動いている端末のうち、プログラムが状態を伝えているもの。アプリでピン留めしたもの、入力待ち（エラーを含む）、完了、作業中、待機の順に並ぶ。「完了」は、終えたことを、まだアプリで見ていないもの。ブラウザで見ても消えない。
-  - 一覧の終わりに、マシンごとに、つながっているかどうかと、どのタブにもない端末（`hc run` で始めたものなど）が出る。アプリを動かしたことのないマシンと、並びを読めないマシンの端末も、ここから開ける。
-- **PC と iPad** では、アプリと同じ割合に分けて並べる。枠に青い色の付いた端末が、打つ先。端末か、その見出しを押すと移る。帯のキーも、貼り付けも、そこに入る。
-  - 見出しの右の矢印で、1 つだけを全面にする。もう 1 度押すと戻る。そのブラウザの中だけで、アプリの見た目は変わらない。
-  - space を開くと、上にタブの段が出る。タブが 1 つでも出し、右端に「+」を置く。
-  - 重ねた裏と、隠した場所の端末は、Agents から選ぶと、それだけを全面にする。使っている端末がアプリで裏に回ったときも、全面で見せ続ける。見ているだけなら、アプリと同じに表が替わり、押して選ぶまで打つ先はない。
-  - 打っていた端末がアプリで閉じられたら、打つ先はなくなる。隣の端末に打ってしまわないように、押して選ぶまで、どこにも入らない。
-- **iPhone** では、端末を 1 つずつ見せる。上から、見出し、space のタブの段、タブの中の端末の段。ほかに選ぶものがない段は出さない。打っている途中で替えると、替えた先に続けて打てる。横向きでは、3 つを 1 行に並べる。「+」は、見出しと一覧の見出しの右端にある。
-- **mod の場所**（Herdr アプリの image-view・md-preview・pdf-view・git-graph など）は、端末と同じ枠に、mod の絵と名前で出す。いまブラウザで中身を描けるのは image-view・pdf-view・git-graph で、ほかは「まだ表示できません」と出す。ブラウザが読めない場所は、その場所だけが「表示できない場所」になる。
-  - mod の場所を押すと、アプリと同じに、打つ先がそこに移る。押したあとの文字は、どの端末にも入らない。端末に打つには、端末を押し直す。
-  - image-view は、アプリで開いた画像を、並びを預かっているマシンから読む。64 MB まで。読む間も端末の文字が止まらないように小さく分けて読み、進み具合と「やめる」を出す。読めなければ、わけと「もう一度読む」を出す。切れて読めなかったものは、つながったら読み直す。読んだ画像は、このページのメモリにだけ置く。
-  - 収める（等倍より大きくはしない）・1:1・拡大と縮小、同じフォルダの前後の画像。打つ先なら、アプリと同じに ← → か h l で前後、+ と - で拡大と縮小、0 で収める、1 で 1:1。Ctrl か Cmd を押しながらホイールを回しても、2 本の指でも、拡大と縮小する。前後に移っても、アプリの並びは変えない。
-  - pdf-view は、image-view と同じに読み、同梱した pdf.js で描く。縦に続けて見る形（連続）と 1 ページずつの形があり、倍率 100% は、連続では幅に（広い画面では 1100px まで）、1 ページずつではページ全体に合わせる。見えているページと、その上下の半画面にあるページだけを描く。打つ先なら、アプリと同じに → か Space か PageDown で次、← か PageUp で前、Home と End で最初と最後、+ と - で拡大と縮小、0 で収める。1 ページずつなら ↓ ↑ でもめくる。ファイルが書き換わったら（LaTeX のビルドなど）、5 秒以内に気づいて読み直す。読み直す間も、読み直せなかったときも、前のページを出したままにする。パスワード付きの PDF は開けない。日本語の PDF に要る CMap と、PDF に入っていない標準のフォントも同梱している。PDF に入っていない日本語のフォントは、ブラウザのゴシックなどで描く。
-  - git-graph は、space の最初の端末が今いるフォルダのリポジトリの履歴を、アプリと同じに、新しい順の 400 件まで、枝の線と ref の印を付けて出す。いちばん上に、まだコミットしていない変更の行。行を押すとメッセージと変わったファイル、ファイルを押すと差分（マージは 1 つ目の親との差）。ブランチで絞る、検索（メッセージ・作った人・ハッシュ・ブランチ）、読み直す。打つ先なら、↓ ↑ か j k で次と前の行（検索しているときは合う行）、Esc で戻る、/ で検索。
-  - git-graph は、見えている間だけ、5 秒ごとに HEAD・ref・変わったファイルを見て、HEAD か ref が変わったときだけ履歴を読み直す。git は読むだけで、index も書き換えない。端末が別のフォルダに移ったら、そのフォルダのリポジトリを開き直す。
-  - iPhone では、端末の段に mod の場所も並ぶ。打つ先が mod の場所なら、下の帯がその操作（画像は前後・収める・1:1、PDF は前後・連続・1 ページ・収める、git-graph はブランチ・検索・上と下）に替わる。iPad も同じ。
-  - mod だけのタブは、ファイルの名前か、mod の名前（「Git Graph」など）で出す。コマンドパレットで開いた mod は、どのファイルかが並びに残らないので、ブラウザでは開けない。
-- 一覧・タブの段・端末の見出しの絵は、Herdr アプリと同じに、プログラムごとに描き分ける。エージェントが名乗った名前が先で、名乗っていなければ、いま前で動いているもの。インタプリタで動かすもの（`node .../vite` など）は、その中身を見る。絵を入れていないプログラムと、アプリの表にないプログラムは、端末の絵になる。絵に指を載せると、プログラムの名前が出る。
-- 新しく開いたページは、前に見ていた端末から始まる。「戻る」か「‹ 一覧」で一覧に戻る。覚えておくのは、マシンの名前と、タブと端末か mod の場所の番号だけで、このブラウザの中に置く。登録を外すか、登録がなくなっていると消える。
+- **The list** has spaces at the top and Agents at the bottom. On an iPhone, a segmented control switches between them.
+  - Agents shows the running terminals in a tab whose program reports a status. The order is: pinned in the app, waiting for input (errors included), done, working, idle. "Done" means it finished and you have not seen it in the app yet. Looking at it in the browser does not clear it.
+  - At the end of the list, each machine shows whether it is connected and which of its terminals are in no tab, such as the ones started with `hc run`. Terminals on a machine that never ran the app, and on a machine whose layout cannot be read, open from here too.
+- **On a computer and an iPad**, panes are laid out in the same proportions as the app. The pane with the blue border is the one you type into. Press a pane, or its heading, to move there. The key bar and paste go there too.
+  - The arrow at the right of a heading makes one pane fill the view. Press it again to go back. It is only in that browser, and the app's own look does not change.
+  - Opening a space puts a tab row at the top. It appears even with one tab, with a "+" at its right end.
+  - For a terminal behind a stack, or in a hidden place, pick it in Agents and it fills the view alone. A terminal you are using stays in full view even when the app moves it behind. If you are only watching, the front changes with the app, and nothing is typed anywhere until you press to pick.
+  - When the app closes the terminal you were typing into, there is no typing target. Nothing goes anywhere until you press to pick, so you do not type into the pane next to it.
+- **On an iPhone**, one pane at a time. From the top: the heading, the space's tab row, and the row of panes in the tab. A row with nothing to choose is not shown. Switch while you are typing and you keep typing in the pane you switched to. In landscape, three fit in one row. "+" is at the right end of the heading and of the list heading.
+- **Mod panes** (the Herdr app's image-view, md-preview, pdf-view and git-graph) sit in the same frame as a terminal, with the mod's icon and name. The browser can draw image-view, md-preview, pdf-view and git-graph. For other mods it says "This mod can't be shown in the browser yet." A place the browser cannot read becomes a place that cannot be shown, on its own.
+  - Press a mod pane and, as in the app, the typing target moves there. Letters you type after that go into no terminal. Press a terminal again to type into it.
+  - **image-view** reads the image the app opened, from the machine that holds the layout. Up to 64 MB. It reads in small pieces so the terminals keep printing, and it shows progress and a Stop button. If it cannot read, it shows why and a Read again button. What was cut off is read again once you reconnect. The image it read stays only in this page's memory.
+  - Fit (never above 1:1), 1:1, zoom in and out, and the images before and after in the same folder. When it is the typing target, the keys are the app's: left and right arrows or `h` and `l` for previous and next, `+` and `-` to zoom, `0` to fit, `1` for 1:1. Ctrl or Cmd with the wheel zooms, and so do two fingers. Moving to another image does not change the app's layout.
+  - **pdf-view** reads a file the same way as image-view and draws it with the bundled pdf.js. There is a continuous vertical view and a one-page view. At 100%, continuous fits the width, up to 1100px on a wide screen, and one-page fits the whole page. It draws the pages you see plus the ones within half a screen above and below. When it is the typing target, the keys are the app's: right arrow, Space or PageDown for next, left arrow or PageUp for previous, Home and End for first and last, `+` and `-` to zoom, `0` to fit. In one-page view, down and up arrows turn the page too. When the file changes, from a LaTeX build for instance, it notices within 5 seconds and reads it again. It keeps the page you were on both while it reads again and if reading again fails. It cannot open a password-protected PDF. The CMaps that Japanese PDFs need, and the standard fonts that PDFs do not carry, are bundled. A Japanese font a PDF does not carry is drawn with the browser's gothic or similar.
+  - **md-preview** reads the Markdown file, up to 4 MB, and draws the body with GitHub's five alert kinds (`[!NOTE]` and the rest), `<details>`, and code colored by Shiki. There is Copy all in the heading and in the bottom bar, and a copy button on each code block. Images with a relative path are read from the same machine, four at a time. An image on the internet is a frame with its URL and a button, and only when you press it does the machine fetch it with `curl`. The browser itself sends nothing to any other host. While the pane is visible it checks the file every 5 seconds and reads it again when it changed, keeping what is on screen. Mermaid diagrams and Marp slides are not drawn yet: they appear as a code block and a frontmatter frame.
+  - **git-graph** shows the history of the repository that the space's first terminal is in, as the app does: the newest 400 commits with branch lines and ref chips. The top row is the uncommitted changes. Press a row for the message and the changed files, press a file for the diff, which for a merge is against the first parent. You can filter by branch, search by message, author, hash or branch, and reload. When it is the typing target, down and up arrows or `j` and `k` move a row, matching rows only while you search, Esc goes back, and `/` searches.
+  - git-graph looks at HEAD, the refs and the changed files every 5 seconds while it is visible, and reads the history again only when HEAD or a ref changed. It only reads from git, and does not write the index either. When the terminal moves to another folder, it opens that folder's repository instead. Read "Security notes" below before you open a repository you do not trust.
+  - On an iPhone, mod panes are in the row of panes with the terminals. When a mod pane is the typing target, the bottom bar becomes its controls: previous, next, fit and 1:1 for an image, previous, next, continuous, one page and fit for a PDF, Copy all for Markdown, and branch, search, up and down for git-graph. The iPad is the same.
+  - A tab with only a mod shows the file name, or the mod's name such as "Git Graph". A mod opened from the command palette leaves no record of which file it is, so the browser cannot open it.
+- The icons in the list, the tab row and the pane headings are drawn per program, as in the Herdr app. The name an agent reported comes first. With no such name, it is whatever runs in the foreground. For something run through an interpreter, such as `node .../vite`, it looks inside. A program with no icon here, and a program that is not in the app's table, gets the terminal icon. Hold a finger on an icon and the program's name appears.
+- A page you just opened starts at the pane you were looking at. "Back" or "‹ List" returns to the list. It remembers only the machine's name and the numbers of the tab and the pane, and keeps them inside this browser. They go away when you remove the registration, or when the registration is gone.
 
-つなぐのは、見えている端末だけ。タブを替えるか、1 つを全面にすると、見えなくなった端末からは離れ、戻るとつなぎ直す。マシンとの接続は、端末をいくつ並べても 1 本。
+Only the panes you can see are connected. Switch tabs, or make one pane fill the view, and the panes you no longer see are let go and reconnected when you come back. However many panes you lay out, there is one connection per machine.
 
-### 端末の大きさ
+### Terminal size
 
-端末の大きさは 1 つだけで、どの画面で見ても同じ。herdr-core は、最後に人が操作した画面に合わせる。アプリで使っている端末の大きさを、見るだけで変えないように、次のようにしている。
+A terminal has one size, the same in every screen that looks at it. herdr-core fits it to the screen of the last person who used it. To keep a size you are using in the app from changing because someone looked, the rules are these.
 
-- **人が選んだ端末だけが、この画面の大きさになる。** 選ぶとは、端末か見出しを押す、打つ、一覧や段から端末を選ぶ、端末が 1 つだけのタブを開くこと。端末がいくつもあるタブを開いただけでは、どれの大きさも変えない。
-- **ほかに操作した画面がなければ、並べて見せているだけでも、この画面の大きさになる。** 誰も使っていない端末なので、アプリで開けば、アプリの大きさに戻る。
-- ほかの画面の大きさで写っていて入りきらなければ、文字を縮めて全体を見せる。触ると、この画面の大きさと、いつもの文字になる。触った場所は、プログラムには伝えない。
-- 切れてからつなぎ直したときと、ページを開き直したときは、人が操作するまで大きさを変えない。
+- **Only a terminal a person picked takes this screen's size.** Picking means pressing a pane or its heading, typing, choosing a terminal from the list or a row, or opening a tab that has one terminal. Opening a tab with several terminals changes nobody's size.
+- **With no other screen in use, a terminal takes this screen's size even while it is only laid out.** Nobody is using it, so opening it in the app returns it to the app's size.
+- When it is shown at another screen's size and does not fit, the font shrinks so you see all of it. Touch it and you get this screen's size and the usual font. Where you touched is not passed to the program.
+- After a reconnect, and after you reopen the page, the size does not change until a person uses it.
 
-2 つの道で見える端末（あるマシンの herdr-core が、別のマシンも足しているとき）は、1 つにまとめる。ふだんは直接つなぎ、開くときに直接の道が切れていれば、もう 1 台を通して開く。開いたあとは、つなぎ替えない。
+A terminal visible by two routes, where one machine's herdr-core also added another machine, is folded into one. It normally connects directly, and goes through the other machine if the direct route is down when you open it. After it opens, the route does not change.
 
-### 「+」で足す
+### Adding with "+"
 
-Herdr アプリのタブの段の「+」と同じメニュー。文字もアプリと同じ英語。
+The same menu as "+" in the Herdr app's tab row. The wording is the app's English too.
 
-| 項目 | すること |
+| Item | What it does |
 |---|---|
-| Terminal | 開いている space に、シェルのタブを足す |
-| Start an agent | エージェントのタブを足す。表は Claude Code・Antigravity・Codex・Pi。入っているものに 1 から数が付き、メニューを開いたまま数のキーを押しても始まる（指だけの画面では数を出さない）。入っていないものは 2 つまで薄く出る |
-| New space | space を足す。一覧から開いてマシンが 2 台以上なら、どのマシンに作るかを選ぶ |
-| New worktree… | ブランチの名前を入れると、`~/.herdr/worktrees/<リポジトリ>/<ブランチ>` に worktree を作り、そこを space にする。あるブランチなら出し、なければ今のチェックアウトの HEAD から分ける |
-| Open worktree… | リポジトリの worktree から選ぶ。そこを見せている space があれば開き、なければ作る |
+| Terminal | Adds a shell tab to the open space |
+| Start an agent | Adds an agent tab. The list is Claude Code, Antigravity, Codex and Pi. The installed ones are numbered from 1, and a number key starts one with the menu still open (touch-only screens show no numbers). Up to two that are not installed are shown dimmed |
+| New space | Adds a space. Opened from the list with two or more machines, you choose which machine to create it on |
+| New worktree… | Enter a branch name and it creates a worktree at `~/.herdr/worktrees/<repository>/<branch>` and makes a space there. An existing branch is offered; a new one is split from the HEAD of the current checkout |
+| Open worktree… | Choose among the repository's worktrees. If a space already shows it, that space opens; otherwise one is created |
 
-- 足すときは、まず、Herdr アプリが答えるかを確かめる（`herdr-app status`、2 秒まで）。答えれば、アプリのコマンド（`herdr-app do tab.new`・`space.new`）で頼む。アプリが作ったのと同じになり、エージェントのタブにはその名前が付く。Mac の画面は替えない。
-- 頼めるアプリは、足す先のマシンで動いているものか、そのマシンを足したマシンで動いているもの。どのマシンかは、設定に書かず、そのたびに確かめる。
-- どのアプリも答えなければ、そのマシンで、アプリが拾う印（ラベル `herdr.space`・`herdr.tab`）を付けて端末を始める。アプリが起きると、同じ space とタブに入る。それまでは、ブラウザが仮のタブに見せる（名前が薄く、指を載せると「アプリにはまだ出ていません」）。
-- アプリに頼んだあとで答えがなかったときは、作られたかどうかわからないと出す。2 つ作らないように、自分では始めない。
-- エージェントが入っているかは、足す先のマシンのログインシェルで `command -v` で調べる。前の答えをすぐ出し、1 分ごとに調べ直す。答えはこのブラウザの中に置き、登録がなくなると消える。
-- Cmd+T（Terminal）と Cmd+N（New space）は、Mac の、Chrome でアプリとして入れた窓でだけ受ける。普通のタブでは、ブラウザが新しいタブと窓に使う。受ける窓でだけ、メニューにキーを出す。
-- worktree を置く場所は、アプリの既定（`~/.herdr/worktrees`）に決めてある。アプリの設定 `worktrees.directory` は読まない。
+- To add, it first checks whether the Herdr app answers (`herdr-app status`, up to 2 seconds). If it answers, it asks the app (`herdr-app do tab.new`, `space.new`). The result is the same as the app's own, and an agent tab gets the app's name for it. The Mac's own screen does not change.
+- The app it can ask is the one running on the machine it adds to, or on the machine that added that machine. Which one it is is not written in the config; it is checked each time.
+- If no app answers, it starts a terminal on that machine with the labels the app picks up (`herdr.space`, `herdr.tab`). When the app wakes it joins the same space and tab. Until then, the browser shows it in a provisional tab, with the name dimmed and "Not in the app yet" under your finger.
+- If it asked the app and got no answer, it says it cannot tell whether it was created. It does not start one itself, so you do not get two.
+- Whether an agent is installed is checked with `command -v` in the login shell of the machine it adds to. The previous answer appears at once and is checked again every minute. The answer stays inside this browser and goes away with the registration.
+- Cmd+T (Terminal) and Cmd+N (New space) are taken only in a window installed as an app with Chrome on a Mac. In an ordinary tab the browser uses them for a new tab and a new window. The keys appear in the menu only in a window that takes them.
+- Worktrees go in the app's default place, `~/.herdr/worktrees`. The app's `worktrees.directory` setting is not read.
 
-## PC のキー
+## Keys on a computer
 
-| したいこと | Mac | Windows・Linux |
+| What you want | Mac | Windows and Linux |
 |---|---|---|
-| 選んだ文字を写す | Cmd+C | Ctrl+C。写すと選択が消える |
-| 貼り付ける | Cmd+V | Ctrl+V |
-| `^C` を送る | Ctrl+C | 文字を選ばずに Ctrl+C |
-| `^V` を送る | Ctrl+V | Ctrl+Shift+V |
-| 送らずに改行する（Claude Code など） | Shift+Enter か Option+Enter | Shift+Enter か Alt+Enter |
-| ファイルを送っているときに出る、知らせのボタンに移る | Fn+F6 | F6 |
-| 開いている space にシェルのタブを足す（「+」の Terminal） | Cmd+T（Chrome でアプリとして入れた窓だけ） | なし |
-| space を足す（「+」の New space） | Cmd+N（同じ） | なし |
-| 「+」のメニューを開いたまま、エージェントを始める | 1〜9 | 1〜9 |
+| Copy the selection | Cmd+C | Ctrl+C. Copying clears the selection |
+| Paste | Cmd+V | Ctrl+V |
+| Send `^C` | Ctrl+C | Ctrl+C with nothing selected |
+| Send `^V` | Ctrl+V | Ctrl+Shift+V |
+| New line without sending, for Claude Code and the like | Shift+Enter or Option+Enter | Shift+Enter or Alt+Enter |
+| Move to the notice button that appears while files are being sent | Fn+F6 | F6 |
+| Add a shell tab to the open space ("+", Terminal) | Cmd+T, only in a window installed as an app with Chrome | None |
+| Add a space ("+", New space) | Cmd+N, same | None |
+| Start an agent with the "+" menu still open | 1 to 9 | 1 to 9 |
 
-F6 は、知らせが出ていなければ、そのまま端末に届く。もう一度押すか、ボタンを押すと、打つ先の端末に戻る。
+With no notice up, F6 goes to the terminal. Press it again, or press the button, to go back to the pane you type into.
 
-iPad と iPhone につないだキーボードは、Mac と同じ。
+A keyboard attached to an iPad or an iPhone works like the Mac.
 
-## 指で使うときの帯
+## The key bar for touch
 
-指で触れる画面では、端末の下に、ソフトキーボードにないキーの帯が出る。左は横になぞってめくる 2 ページ、右の Enter・キーボード・ファイル（クリップの絵）はいつも見える。
+On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Keyboard and Files, the paperclip, on the right are always there.
 
-- **Ctrl と Alt** は、押しておくと、次に押すキーか、次に打つ 1 文字に付く。合わせてもよい。日本語と Shift+Tab には付かず、付かないまま外れる。Alt は前に ESC を足して送るので、付けると Esc を押したと読むプログラムがあるため。
-- 帯のキーは、枠に色の付いた端末に入る。別の端末に移ると、押してあった Ctrl と Alt は外れる。
-- **矢印** は、十字のボタンで開く。もう 1 度押すか、端末か入力欄を触るか、別の端末に移るまで開いている。押したままにすると繰り返す。
-- **PgUp と PgDn** は、全画面のプログラムとマウスを使うプログラムには、そのまま届く。シェルなどの普通の画面では、指でなぞったときと同じく、前の行を見せる。シェルは、この 2 つを使わないため。Ctrl か Alt を付けると、いつもプログラムに届く。
-- **キーボード** は、ソフトキーボードを出し、もう 1 度押すとしまう。ほかのボタンは、ソフトキーボードを出しも、しまいもしない。ファイルを選ぶ間は、Safari がしまい、選び終えると戻す。
-- **入力欄**（2 ページめの鉛筆の絵）は、長い文を、変換や書き直しをしながら書くところ。押すまでは出ない。「キーボード」を押すか、端末を触ると、閉じて、端末に打つほうに戻る。鉛筆をもう 1 度押すと、欄を出したまま、ソフトキーボードだけをしまう。
-  - 丸いボタンは、書いた文を端末に入れるだけで、Enter は打たない。欄が空なら Enter になるので、2 度押すと、入れて動かせる。入力欄を出している間、帯の Enter はここに移る。
-  - 入れた文が届いたとわかる前に接続が切れると、そう出して、欄が空いていれば文を戻す。次の文を書き始めていれば、知らせの中に出す。2 度入らないように、自分では送り直さない。端末を見て、なければもう一度入れる。知らせは、文を入れた端末の所にだけ出て、ほかの端末やタブに移っても、戻ると残っている。
-  - つないだキーボードでは、Cmd+Enter が丸いボタンと同じで、Esc で端末に打つほうに戻る。Enter は改行。
-  - 欄の中の貼り付けは、端末ではなく、欄のカーソルのところに入れる。ファイルと画像は、欄ではなく端末に送る。長く書くと、端末に重ねて上に伸びる。
-  - 書きかけの文は、書いた端末だけのもので、ほかの端末に移って戻っても残る。ページを開き直すか、登録を外すか、ログインが切れると消える。
-  - 貼り付けの印（bracketed paste）を頼まない古いシェルでは、途中の改行が Enter になり、最後の行のほかは動く。「貼り付け」や、ほかの端末アプリの貼り付けと同じ。
-- **貼付** は、クリップボードの文字を端末に貼り付ける。文字がなく画像だけなら、次の「ファイルを送る」と同じに、その画像を送る。
-  - 文字も、ブラウザが読める画像もなければ、そう出る。画像は、右のクリップの絵から送る。
-  - クリップボードを読む間に接続が切れたら、貼り付けずに、そう出す。つながってから、もう一度押す。
-  - クリップボードを読めなかったときは、入力欄が開くので、そこに貼り付ける。画像を貼り付けると、欄には入れずに端末に送る。
-- `^C` と `^D` のほかの Ctrl は、Ctrl を押してから文字を打つ。`^R` なら、Ctrl のあとに R。
+- **Ctrl and Alt** stay down and apply to the next key you press, or the next single letter you type. You can combine them. They do not apply to Japanese input or to Shift+Tab, and they come off unapplied. Alt sends an ESC first, so some programs read it as a press of Esc.
+- The bar's keys go to the pane with the blue border. Move to another pane and a held Ctrl or Alt comes off.
+- **The arrows** open from the cross button. They stay open until you press it again, touch a terminal or an input, or move to another pane. Hold one down and it repeats.
+- **PgUp and PgDn** go straight to a full-screen program and to a program that uses the mouse. In an ordinary screen, a shell for instance, they show the previous lines, the same as a swipe, because a shell does not use these two. With Ctrl or Alt they always reach the program.
+- **Keyboard** brings up the soft keyboard, and hides it when you press it again. No other button either brings it up or hides it. While you pick files Safari hides it, and brings it back when you finish.
+- **The input field**, the pencil on the second page, is where you write a long passage, converting and rewriting as you go. It is not there until you press the pencil. Press Keyboard, or touch a terminal, and it closes and you are typing into the terminal again. Press the pencil again to keep the field and hide only the soft keyboard.
+  - The round button puts what you wrote into the terminal and presses no Enter. With an empty field it is an Enter, so press it twice to put the text in and run it. While the field is up, the bar's Enter moves into it.
+  - If the connection drops before it can tell that the text arrived, it says so and puts the text back if the field is empty. If you have started the next passage, it is in the notice instead. It does not resend by itself, so you do not get it twice. Look at the terminal, and put it in again if it is not there. The notice is only on the pane you put the text into, and it is still there when you leave for another pane or tab and come back.
+  - With an attached keyboard, Cmd+Enter is the round button and Esc goes back to typing into the terminal. Enter is a new line.
+  - A paste inside the field goes to the field's cursor, not to the terminal. Files and images go to the terminal, not the field. Write a lot and the field grows upward over the terminal.
+  - A passage you started belongs to the pane you wrote it in, and it is still there after you go to another pane and back. It goes away when you reopen the page, remove the registration, or your login expires.
+  - In an old shell that does not ask for bracketed paste, a newline in the middle is an Enter, so every line but the last runs. The same happens with "Paste" and with other terminal apps' paste.
+- **Paste** pastes the clipboard's text into the terminal. With no text and only an image, it sends that image, the same as "Sending files" below.
+  - With neither text nor an image the browser can read, it says so. Send images with the paperclip on the right.
+  - If the connection drops while it reads the clipboard, it says so and pastes nothing. Press it again once you are connected.
+  - If it cannot read the clipboard, the input field opens so you can paste there. An image you paste goes to the terminal, not the field.
+- For a Ctrl other than `^C` and `^D`, press Ctrl and then the letter. For `^R`, Ctrl and then R.
 
-## ファイルを送る
+## Sending files
 
-指で使う画面では、帯の右にあるクリップの絵（ファイル）を押して選ぶ。PC では、端末に貼り付けるか（Ctrl+V・Cmd+V）、落とす。PC にボタンはない。どれも、端末のあるマシンにファイルを置き、その場所（パス）を端末に貼り付ける。Enter は付けないので、続けて打てる。クリップボードに文字もあれば、文字を貼り付ける。
+On a touch screen, press the paperclip, Files, at the right of the bar and pick. On a computer, paste into the terminal with Ctrl+V or Cmd+V, or drop onto it. There is no button on a computer. Either way the file is put on the machine the terminal is on, and its path is pasted into the terminal. No Enter is added, so you can keep typing. If the clipboard also has text, the text is pasted.
 
-- **貼り付けるとき、コピーしたファイルの名前やパスは、文字に数えない。** Finder などが、ファイルと一緒に入れるため。表計算や文書のアプリが、文字と一緒に入れる絵は、送らずに文字を貼り付ける。
-- **1 つ 8 MB まで。** 画像は、縮めたあとの大きさで数える。種類は問わず、いくつか一度に選べる。1 つずつ、選んだ順に送る。フォルダと空のファイルは送れない。
-- **置いたファイルは、端末と一緒に消える。** プログラムが終わって 1 日ほどで消え、`hc rm` で端末の記録を消すとすぐに消える。残すものは、端末で別の場所に写す。
-  - ほかの端末が `hc run` で始めた端末（エージェントが手伝いに始めたものなど）では、始めた端末が結果を見てから 1 日ほどになる。見ないうちは、始めた端末が終わるまで、何日でも残る。
-  - ブラウザの登録を外しても、送ったファイルはマシンから消えない。すぐに消すには、貼り付いたパスを端末で `rm` する。
-- **画像（PNG・JPEG・GIF・WebP・HEIC）は、送る前に直す。** 中身で見分けるので、拡張子は関係ない。
-  - 1 MB までの PNG と GIF は、画質を落とさず、撮った場所や日時などの記録だけを除く。回して見る印の付いた PNG は、ほかと同じに描き直す。
-  - ほかは描き直す。写真の向きが直り、撮った場所などの記録は残らない。長い辺が 2000 ピクセルを超えれば縮める。動く画像は、初めの 1 枚になる。
-  - 大きすぎるなどで描き直せない PNG・JPEG・GIF も、記録だけを除く。大きさは変わらない。
-  - ブラウザで開けず、記録も除けないもの（Chrome での HEIC など）は、ほかを送り終えてから、そのまま送るかを聞く。「そのまま送る」を選ぶと、**撮った場所や日時の記録も届く。** 中身と名前は、ほかのファイルと同じに扱う。聞いている間も、次に選んだものは送れる。その端末が見えなくなると、送らずにやめる。
-  - 名前は `image-20261204-134501.png` のように付け直す。
-  - 元のまま送りたい画像は、zip に入れる。draw.io や Excalidraw が PNG に埋め込む編集用のデータも、記録と一緒に消えるため。
-- **ほかのファイルは、中身を変えない。** 動画、PDF、上にない形式の画像などに残る、撮った場所や作った人の記録も、そのまま届く。名前は、シェルに貼り付けても安全なように、英数字と `.`・`_`・`-` だけを残し、100 文字までにする。日本語は、herdr-core が `_` に変えるので残せない（`議事録 v2.txt` は `v2.txt`、`議事録.txt` は `file-20261204-134501.txt`）。
-- ファイルは、選ぶか落とした端末に送る。並んで見えている間は、打つ先を別の端末に替えても送り続け、場所もその端末に貼り付ける。
-- 送っている途中で、その端末が見えなくなるか（別のタブに移る、別の端末を全面にするなど）、接続が切れると、残りをやめて、送っていないものを画面に出す。自分では送り直さない。同じ端末を開いていれば、「もう一度送る」で、送っていないものだけを送れる。
-  - 選ぶ画面を開いている間に切れたときなど、まだ何も届いていなければ、つながってから自分で送る。
-  - 送り終えて、置いた場所の答えを待つ間に切れたものは、届いたかどうかわからない。2 つ届かないように、「もう一度送る」では送らない。
+- **When you paste, the name and path of a copied file do not count as text.** Finder and the like put them in with the file. The picture that a spreadsheet or a word processor puts in with text is not sent; the text is pasted.
+- **Up to 8 MB each.** An image counts at its size after shrinking. Any kind, and you can pick several at once. They go one at a time, in the order you picked.  Folders and empty files cannot be sent.
+- **A file you put there goes away with the terminal.** It goes about a day after the program ends, and at once when you remove the terminal's record with `hc rm`. Copy anything you want to keep somewhere else from the terminal.
+  - In a terminal another terminal started with `hc run`, such as a helper an agent started, it is about a day after the terminal that started it has seen the result. Until it looks, the file stays as long as the starting terminal runs, however many days that is.
+  - Removing the browser's registration does not remove the files you sent from the machine. To remove one at once, `rm` the pasted path in the terminal.
+- **Images, meaning PNG, JPEG, GIF, WebP and HEIC, are changed before they are sent.** The kind is read from the contents, so the extension does not matter.
+  - A PNG or GIF up to 1 MB keeps its quality, and only the record of where and when it was taken is removed. A PNG with an orientation flag is redrawn like the rest.
+  - Everything else is redrawn. The photo comes out the right way up and carries no record of where it was taken. A long side over 2000 pixels is shrunk. An animation becomes its first frame.
+  - A PNG, JPEG or GIF that cannot be redrawn, because it is too large for instance, still has the record removed. Its size does not change.
+  - For one the browser cannot open and cannot strip, such as HEIC in Chrome, it asks whether to send it as it is once the rest are done. Choose "Send as is" and **the record of where and when it was taken arrives too.** Its contents and name are treated like any other file. While it asks, you can still send the next thing you pick. If that pane goes out of view, it is not sent.
+  - Names are rewritten, as in `image-20261204-134501.png`.
+  - Put an image in a zip to send it untouched. The editing data that draw.io and Excalidraw embed in a PNG goes with the record.
+- **Other files are not changed.** The record of where a video, a PDF or an image in a format not listed above was taken, and of who made it, arrives as it is. The name keeps only letters, digits, `.`, `_` and `-`, up to 100 characters, so it is safe to paste into a shell. Japanese cannot be kept, because herdr-core turns it into `_`: `議事録 v2.txt` becomes `v2.txt`, and `議事録.txt` becomes `file-20261204-134501.txt`.
+- A file goes to the pane you picked or dropped it on. While that pane is still in view, it keeps sending and pastes the path there even if you move the typing target to another pane.
+- If that pane goes out of view while it sends, by moving to another tab or making another pane fill the view, or if the connection drops, the rest is dropped and the screen shows what was not sent. It does not resend by itself. With the same pane open, "Send again" sends only what was not sent.
+  - When nothing has arrived yet, such as a drop while the file picker was open, send them yourself once you are connected.
+  - For a file that finished sending while it waited for the path in return, there is no telling whether it arrived. "Send again" does not send it, so you do not get two.
 
-送る間も打てるように、小さく分けて、届いたと答えが来てから次を送る。1 Mbps の回線では、打った文字が届くまでに長くて 0.4 秒ほど余計にかかり、1 MB に 15 秒かかる。遅い回線でも、3 分間に 64 KB が届いていれば、Hub は切れたとみなさない。送る間に打った文字には、パスが続いて付かないように、空白を 1 つ挟む。
+It sends in small pieces and waits for each to be acknowledged, so you can keep typing. On a 1 Mbps line, a keystroke takes up to about 0.4 seconds longer to arrive, and 1 MB takes 15 seconds. Even on a slow line, the Hub does not count you as gone as long as 64 KB arrives within 3 minutes. A space is put between a path and what you typed while it sent, so they do not run together.
 
-送っている途中で画面が隠れても（ほかのタブやアプリに移ったときなど）、PC のブラウザなら送り続ける。長くても、隠れてから 30 分でやめる。iPhone と iPad は、隠れたページを止めるので、送り終わるまで画面を開いておく。自動ロックで画面が消えても止まる。戻ったときに接続が切れていれば、残りをやめて、送っていないものを出す。
+If the screen is hidden while it sends, by moving to another tab or another app, a computer's browser keeps sending. It stops 30 minutes after the screen was hidden at the latest. An iPhone and an iPad stop a hidden page, so leave the screen up until it finishes. It also stops when auto-lock turns the screen off. If the connection dropped by the time you come back, the rest is dropped and the screen shows what was not sent.
 
-core の先にある別のマシンの端末（フォルダに、マシンの名前が付いているもの）には、分けて送れない。送り終わるまで打った文字が届かず、「やめる」で止まるのも貼り付けだけになる。やめてから選び直したものは、前のものを送り終えてから送る。1 Mbps では 1 MB に 11 秒ほどかかる。そのマシンに Hub から直接つないでいれば、自分で直接の道を選ぶ。
+A terminal on a machine beyond the core, one whose folder carries a machine name, cannot be sent to in pieces. A keystroke does not arrive until it finishes, and "Stop" stops only the paste. What you pick after stopping is sent once the previous one finishes. On 1 Mbps, 1 MB takes about 11 seconds. When the Hub connects to that machine directly, it picks the direct route itself.
 
-## フォルダ
+## Folders
 
-| フォルダ | 中身 | 使える API |
+| Folder | What is in it | What it may use |
 |---|---|---|
-| `src/protocol` | framed mode の読み書き。画面とテストが使う | ES の標準と `TextEncoder`・`TextDecoder` だけ |
-| `src/hub` | Cloudflare の Worker | Workers と、`nodejs_compat` で使える Node.js の API |
-| `src/web` | Preact の画面 | ブラウザ |
-| `tools/dev-bridge` | 手元で画面を動かす、Hub の代わりのサーバーと確かめ。公開するものには入らない | Node.js |
-| `tools/icons` | アイコンを描く道具と、マニフェスト・アイコン・ヘッダーのテスト。公開するものには入らない | Node.js |
-| `tools/gate-browser` | 登録の画面を、偽の Access と偽の端末で動かす確かめ。公開するものには入らない | Node.js |
+| `src/protocol` | Reading and writing framed mode. Used by the screen and the tests | The ES standard, plus `TextEncoder` and `TextDecoder` |
+| `src/hub` | The Cloudflare Worker | Workers, and the Node.js APIs that `nodejs_compat` allows |
+| `src/web` | The Preact screen | The browser |
+| `tools/dev-bridge` | The stand-in Hub for running the screen on this machine, and its checks. Not published | Node.js |
+| `tools/icons` | The icon drawing tool, and tests for the manifest, the icons and the headers. Not published | Node.js |
+| `tools/gate-browser` | The check that drives the registration screen with a fake Access and fake terminals. Not published | Node.js |
 
-`src` のフォルダごとに `tsconfig.json` があり、ほかの環境の API を使うと `npm run typecheck` で落ちる。
+Each folder under `src` has its own `tsconfig.json`, and `npm run typecheck` fails if you use another environment's API.
 
-`src/web` は、動きと見た目を分けている。
+`src/web` keeps behavior and looks apart.
 
-- 動きは、次の順に分けてある。状態は `Readable` で伝える。
-  - `app.ts` は、Hub に入れてもらえるかと、画面が隠れたときに休むこと。入れてもらえなくなったら、中身をすべて捨てる。
-  - `workspace.ts` は、入れてもらっている間の画面。人が選んだものと並びから、見せる端末と打つ先を決める。決め方は `view.ts`、履歴と、前に見ていたものは `navigation.ts`。
-  - `panes.ts` は、見えている端末と打つ先。見えているものにだけつなぐ。
-  - `pane.ts` は、端末 1 つ。つなぎ直し、大きさの決まり、打鍵と貼り付けを受け持つ。**`Pane` は、作ってから捨てるまで、端末を替えない。** 打ったもの・貼り付け・帯のキー（`bar-keys.ts`）・ファイル（`sending.ts`）は、その `Pane` の端末にしか届かない。打つ先を替えるのは、どの `Pane` を使うかを替えること。書きかけの文（`drafts.ts`）とファイルは、見えなくなっても残るように、端末ごとに `Panes` が持つ。
-  - `machine.ts` は、マシン 1 台との接続と、端末の一覧と並び。並びは `layout-watch.ts` が読み直し、`layout.ts` が 1 つのタブ、`overview.ts` が全部のマシンを合わせた見方をする。
-  - `viewers.ts` は、開いているタブの mod の場所の中身。`image-viewer.ts` が画像、`pdf-viewer.ts` が PDF（pdf.js を包むのは `pdf.ts`）、`file-load.ts` がマシンからファイルを読むこと、`file-watch.ts` が書き換わったかを見ること。読むのは `src/protocol/file.ts` で、`machine.exec` に決まった形の `sh`・`git`・`curl` だけを頼み、パスは引数として渡す。`git-graph.ts` が git-graph で、git は `src/protocol/git.ts` が決まった形の argv だけで動かす。枝の線は `git-lanes.ts`。
-- `ui/` は見た目。状態を読んで描き、人の操作を `App`・`Workspace`・`Pane` に渡す。つなぎ直しや大きさの決まりは持たない。
-- `sending.ts` は、選んだファイルを、端末 1 つに順に送る。`prepare.ts` が送る中身を決め、`records.ts` が、画像から撮った場所などの記録を、描き直さずに除く。
-- `hub.ts` は Hub との約束（`/api` と `/ws` の経路、断られたわけ、WebSocket を閉じる番号）。
-- `programs.ts` は、どの端末がどのプログラムかを決める。表の `programs.json` は、Herdr アプリ（herdr-app 0.1.18）に組み込みの表を、そのまま写したもの。アプリの `~/.config/herdr-app/programs.json` での書き換えは読まない。
-- `ui/programs/` は、プログラムの絵。Herdr アプリが `~/.config/herdr-app/icons/` に配っているファイルを、名前を変えずに写した。各社のロゴなので、よく使う次の 12 個だけを入れている。出どころと許諾は `ui/programs/LICENSES.md`。
-  - エージェント: `claude`・`antigravity`・`codex`・`cursor`・`copilot`・`gemini` と、何のエージェントかわからないときの `agent`
-  - 端末: `shell`・`node`・`python`・`vim`
-  - ほかの絵も、アプリと同じ名前でここに置けば使う。組み立ては、置いたものを 1 つずつ別のファイルにする。`public/_headers` が data: の画像を許さないため。
-- `maker.ts` は、「+」で選んだものを足す。アプリに頼むか、ラベルを付けて端末を始める。`provisional.ts` は、アプリがまだ拾っていない端末を仮のタブにまとめる見方。`agents.ts` は、エージェントの表と、入っているかを調べること。`worktrees.ts` は、worktree のための git の argv と、答えの読み方。`new-menu.ts` は、メニューに並ぶ行。
-- `screen.ts` は xterm。`typed-text.ts` は、IME などで xterm の入力欄に入った文字を、決まったときに 1 度だけ送る。ほかのファイルは xterm に触らない。
-- `composition.ts` と `ui/edge-touch.ts` は、iPhone の Safari に合わせるためのもの。変換中にフォーカスが動いたときと、画面の左端から指を動かしたときを受け持つ。
-- `public/_headers` は、画面のファイルに Cloudflare が付けるヘッダー。枠に入れることと、外のホストとのやり取りを禁じる。画面が使うものを増やして動かなければ、ここの `Content-Security-Policy` を見る。
-- `public/manifest.webmanifest` は、アプリとして入れるときの名前・色・アイコン。`touch-icon.ts` は、iOS にだけ、アイコンの中身をページの中で渡す。iOS は、ホーム画面に足すときに Cookie を付けずにアイコンを取りに行くので、Access の内側からは取れない。
+- Behavior is split in this order. State travels as a `Readable`.
+  - `app.ts` is whether the Hub lets you in, and resting while the screen is hidden. When you are no longer let in, it drops everything.
+  - `workspace.ts` is the screen while you are let in. From what the person picked and the layout, it decides which panes to show and which one you type into. The deciding is in `view.ts`, the history and the pane you were looking at in `navigation.ts`.
+  - `panes.ts` is the panes in view and the one you type into. Only the ones in view are connected.
+  - `pane.ts` is one pane. It handles reconnecting, the size rules, keystrokes and paste. **A `Pane` never changes its terminal between being made and being dropped.** What you typed, a paste, the bar's keys (`bar-keys.ts`) and files (`sending.ts`) reach only that `Pane`'s terminal. Changing the typing target means changing which `Pane` you use. A passage you started (`drafts.ts`) and files are held per terminal by `Panes`, so they survive going out of view.
+  - `machine.ts` is one machine's connection, its terminal list and its layout. `layout-watch.ts` reads the layout again, `layout.ts` views one tab, and `overview.ts` views all the machines together.
+  - `viewers.ts` is the contents of the mod panes in the open tab. `image-viewer.ts` is images, `pdf-viewer.ts` is PDFs, with `pdf.ts` wrapping pdf.js, `markdown-viewer.ts` is Markdown, with `markdown-parse.ts` and `markdown-dom.ts` parsing and sanitizing it, `file-load.ts` reads a file from a machine, and `file-watch.ts` watches for a change. The reading is in `src/protocol/file.ts`, which asks `machine.exec` for `sh`, `git` and `curl` in fixed shapes only, and passes paths as arguments. `git-graph.ts` is git-graph, and git runs only through the fixed argv in `src/protocol/git.ts`. The branch lines are in `git-lanes.ts`.
+- `ui/` is the looks. It reads state and draws it, and hands what the person did to `App`, `Workspace` and `Pane`. It holds no reconnecting and no size rules.
+- `sending.ts` sends the files you picked to one pane, in order. `prepare.ts` decides what gets sent, and `records.ts` removes the record of where an image was taken without redrawing it.
+- `hub.ts` is the agreement with the Hub: the `/api` and `/ws` routes, the reasons for a refusal, and the WebSocket close codes.
+- `programs.ts` decides which program a terminal is running. Its table, `programs.json`, is a straight copy of the table built into the Herdr app (herdr-app 0.1.18). An override in the app's `~/.config/herdr-app/programs.json` is not read.
+- `ui/programs/` holds the program icons, copied under the same names from the files the Herdr app hands out in `~/.config/herdr-app/icons/`. They are companies' logos, so only these 12 common ones are here. The sources and licences are in `ui/programs/LICENSES.md`.
+  - Agents: `claude`, `antigravity`, `codex`, `cursor`, `copilot`, `gemini`, and `agent` for an agent it cannot name.
+  - Terminals: `shell`, `node`, `python`, `vim`.
+  - Other drawings are used too if you put them here under the app's names. The build makes each one its own file, because `public/_headers` does not allow `data:` images.
+- `maker.ts` adds what you picked in "+". It asks the app, or starts a terminal with the labels. `provisional.ts` views the terminals the app has not picked up as provisional tabs. `agents.ts` is the agent table and checking whether one is installed. `worktrees.ts` is the git argv for worktrees and how to read the answers. `new-menu.ts` is the rows in the menu.
+- `screen.ts` is xterm. `typed-text.ts` sends the letters that an IME and the like put in xterm's input, once each, at the right moment. No other file touches xterm.
+- `composition.ts` and `ui/edge-touch.ts` are for Safari on an iPhone. They handle focus moving during conversion, and a finger moving in from the left edge of the screen.
+- `public/_headers` holds the headers Cloudflare puts on the screen's files. They forbid being framed and talking to any other host. If something you add to the screen does not work, look at the `Content-Security-Policy` here.
+- `public/manifest.webmanifest` is the name, the colors and the icons for installing as an app. `touch-icon.ts` hands iOS the icon's contents inside the page, because iOS fetches the icon without cookies when you add to the home screen, and so cannot get it from behind Access.
 
 ## Hub
 
-`src/hub` の Worker は、ブラウザの WebSocket とマシンの `hc connect` の間で、バイト列を中身を見ずに中継する。マシンには Workers VPC で届き、SSH でログインする。
+The Worker in `src/hub` relays bytes between the browser's WebSocket and the machine's `hc connect` without looking at them. It reaches the machine over Workers VPC and logs in with SSH.
 
-### 門番
+### The three gates
 
-本番の入口（`src/hub/index.ts`）は、次の 3 つが揃ったリクエストだけを通す。1 つでも欠けるか、確かめられなければ、マシンにつなぐ前に断る。
+The production entry, `src/hub/index.ts`, passes only a request that has all three of these. If one is missing, or cannot be checked, it refuses before it connects to the machine.
 
-1. **この画面から送られたこと。** https でなければ断る。WebSocket と POST は、`Origin` がこのアプリと同じでなければ断る。GET は、違う `Origin` か、ほかのサイトからだと示す `Sec-Fetch-Site` が付いていれば断る。
-2. **Cloudflare Access にログインしていること。** `Cf-Access-Jwt-Assertion` の JWT を、設定した team の公開鍵で確かめる。RS256 だけを認め、発行元・AUD・期限・利用者を見る。
-3. **登録したブラウザであること。** ログインしたあとで、1Password に出る 6 桁の番号を 1 度入れると、そのブラウザに Cookie が入る。
+1. **It came from this screen.** Anything but https is refused. A WebSocket and a POST are refused unless `Origin` is this app. A GET is refused if it carries a different `Origin`, or a `Sec-Fetch-Site` that says it came from another site.
+2. **You are logged in to Cloudflare Access.** The JWT in `Cf-Access-Jwt-Assertion` is checked against the configured team's public keys. Only RS256 is accepted, and the issuer, the AUD, the expiry and the user are checked.
+3. **This browser is registered.** After you log in, you enter the 6-digit code from your authenticator app once, and a cookie goes into that browser.
 
-登録の決まり:
+The registration rules:
 
-- 登録は 30 日で切れる。使っていても延びない。ほかの利用者のログインでは使えない。
-- 1 度使った番号と、それより前の番号は使えない。2 台を続けて登録するときは、次の番号を待つ。
-- 続けて 5 回間違えると、正しい番号も 15 分断る。そのあとは、1 回間違えるごとに 30 分、1 時間と倍になり、24 時間で止まる。断っている間に届いた番号は、調べず、数えもしない。正しい番号が入ると、初めに戻る。数は、すべてのブラウザで合わせて数える。
-- 番号をでたらめに当てる見込みは、1 回につき 100 万分の 3（前後 1 回の番号も通すため）。1 年じゅう休まず試されても、調べるのは 375 回（初めの 32 時間で 12 回、あとは 1 日 1 回）なので、1 − (1 − 0.000003)^375 = 0.11%。自分が登録するたびに初めに戻るので、1 回の登録ごとに 10 回ほど増える。試すには、先に Access にログインしなければならない。
-- 登録を外すには、端末の一覧の終わりにある「このブラウザの登録を外す」を押す。Access からもログアウトするので、共用の PC の次の人は、登録の画面にも着けない。ただし、Access のログインに使うアカウント（Google など）にその PC でログインしたままなら、そのアカウントでまた Access に入れるので、そちらもログアウトする。Access は、この利用者に出したほかの JWT もまとめて無効にするので、ほかの端末でもログインし直しになることがある。同じブラウザのほかのタブも、端末の中身・名前・フォルダをすぐに捨てて、登録の画面に移る。知らせが届かなかったタブと、30 日たったときは、15 秒ほどで接続が切れ、下の「端末の中身が消えるとき」に同じになる。Hub の側で登録を確かめられないときは、1 度だけなら続け、2 度続いたら、最後に確かめてから 35 秒までに切る。
-- 「すべてのブラウザの登録を外す」は、押したブラウザも含めて、同じ利用者の登録をすべて外す。押したブラウザは、上と同じに終わる。ほかのブラウザは、15 秒ほどで接続が切れ、下の「端末の中身が消えるとき」に中身を捨てる。登録したブラウザからだけ使える。Access にログインしただけで使えると、共用の PC に残ったログインで、ほかのブラウザを締め出せるため。
-- 登録を外すように頼んだ答えが届かないと、Hub では外れていることも、外れていないこともある。画面は、頼んだことを覚えておき、登録がまだあるかを Hub に聞く。
-  - 登録がなくなっていれば、「このブラウザ」なら、頼まれたとおり Access からログアウトする。「すべてのブラウザ」なら、ほかのブラウザの登録を外せたかどうかわからないと、登録の画面で伝える。
-  - 登録がまだあるか、「やめる」を押したら、頼んだことを忘れる。あとで登録が切れても、勝手にログアウトしない。
-  - ページを開き直しても忘れる。登録がなくなっていれば、ふつうの登録の画面が出て、Access のログインは残る。
-- 登録を外して消えるのは、ブラウザに残ったものだけ。端末に送ったファイルは、上の「ファイルを送る」に書いたとおり、端末が終わって消えるまで、マシンに残る。
-- 登録の画面から、登録し直さずに離れるときは、「ログアウトする」を押す。Access のログインが残らない。
-- Access のログインの期限が切れると、つながっている接続も 15 秒ほどで切れ、画面は端末の中身を捨ててログインを頼む。共用の PC でタブを開いたままにしても、Access のセッションの長さ（既定は 24 時間）で止まる。
+- A registration expires after 30 days. Using it does not extend it. It does not work for another user's login.
+- A code that was used, and any code before it, does not work. To register two devices in a row, wait for the next code.
+- Five wrong codes in a row and even the right code is refused for 15 minutes. After that each wrong code doubles the wait, to 30 minutes, then an hour, and stops at 24 hours. A code that arrives while it refuses is neither checked nor counted. The right code puts it back to the start. The count is shared across all browsers.
+- The chance of hitting the code at random is 3 in a million per try, because the codes either side are accepted too. Tried without a pause all year, only 375 tries get checked, 12 in the first 32 hours and one a day after that, so 1 − (1 − 0.000003)^375 = 0.11%. Every registration of your own puts it back to the start, which adds about 10 tries per registration. To try at all, you must log in to Access first.
+- To remove a registration, press "Remove this browser's registration" at the end of the terminal list. It logs you out of Access too, so the next person at a shared computer cannot even reach the registration screen. If the account you log in to Access with, a Google account for instance, is still logged in on that computer, that account can get into Access again, so log out of it too. Access invalidates the other JWTs it issued to this user as well, so other devices may have to log in again. Other tabs in the same browser drop the terminals' contents, names and folders at once and move to the registration screen. A tab the notice did not reach, and a registration 30 days old, lose the connection in about 15 seconds and go the way "When terminal contents are dropped" below describes. When the Hub cannot check the registration, it carries on once, and after a second time it cuts the connection within 35 seconds of the last successful check.
+- "Remove all browsers' registrations" removes every registration of the same user, including the browser you pressed it in. That browser ends as above. The others lose the connection in about 15 seconds and drop their contents as "When terminal contents are dropped" describes. Only a registered browser can press it. If logging in to Access were enough, a login left on a shared computer could lock the other browsers out.
+- If the answer to a removal does not arrive, it may or may not have been removed in the Hub. The screen remembers what you asked for and asks the Hub whether the registration is still there.
+  - If the registration is gone, "this browser" logs you out of Access as you asked. "All browsers" says on the registration screen that there is no telling whether the other browsers' registrations were removed.
+  - If the registration is still there, or you press Cancel, it forgets what you asked. It does not log you out later when the registration expires.
+  - Reopening the page forgets it too. If the registration is gone, the ordinary registration screen appears and the Access login stays.
+- Removing a registration removes only what was in the browser. A file you sent to a terminal stays on the machine until the terminal ends, as "Sending files" above says.
+- To leave the registration screen without registering again, press "Log out". No Access login is left behind.
+- When the Access login expires, a live connection is cut within about 15 seconds and the screen drops the terminals' contents and asks you to log in. Leave a tab open on a shared computer and it still stops after the Access session's length, 24 hours by default.
 
-登録の Cookie は `SameSite=Strict` で、ほかのサイトが始めたリクエストには付かない。Access のログインの画面は別のサイトなので、そこから戻った直後のページのリクエストにも付かない。ページのファイルを読むだけなので、困らない。ページが送る `/api` と `/ws` には付く。iOS 27.2 のシミュレーターでは、Safari でも、ホーム画面から開いたアプリでも、ログインから戻ったページの `/api` と `/ws` に付いた。アプリを終了して開き直したときは、ページのリクエストにも付いた。
+The registration cookie is `SameSite=Strict`, so it is not sent with a request another site started. Access's login screen is another site, so it is not sent with the page's own requests right after you come back from it either. That only reads the page's files, so it does no harm. It is sent with the `/api` and `/ws` requests the page makes. On the iOS 27.2 simulator it was sent with `/api` and `/ws` from a page that came back from login, both in Safari and in the app opened from the home screen. After the app was quit and opened again, it was sent with the page's requests too.
 
-登録したブラウザの一覧と間違えた回数は、Durable Object の `Gate` が 1 つだけ持つ。Cookie の中身は残さず、SHA-256 だけを残す。
+The list of registered browsers and the count of wrong codes live in one Durable Object, `Gate`. It keeps no cookie contents, only their SHA-256.
 
-### 端末の中身が消えるとき
+### When terminal contents are dropped
 
-登録がなくなるか、Access のログインが切れても、Hub から画面の中身は消せない。画面が、Hub に断られたときに、端末の中身・名前・フォルダを自分で捨てる。同じブラウザのタブは、1 つが断られると、動いているものがすべて捨てる。
+The Hub cannot clear the screen's contents when a registration goes or an Access login expires. The screen drops the terminals' contents, names and folders itself when the Hub refuses it. When one tab in a browser is refused, every running tab in that browser drops them.
 
-| 画面の様子 | 捨てるとき |
+| What the screen was doing | When it drops them |
 |---|---|
-| マシンとつながっている | 15 秒ほどで接続が切れ、つなぎ直しを断られたとき |
-| 切れたマシンにつなぎ直している | 次のつなぎ直しを断られたとき。長くて 1 分ほど |
-| 5 分より長く隠れて、接続を休んでいる。または、どのマシンにもつなげずに止まっている | 5 分ごとに Hub に聞いて、断られたとき。隠れたタブのタイマーを遅らせるブラウザでは、6 分ほどになる |
-| JavaScript が止まっている。iPhone でほかのタブやアプリに移ったときや、PC のスリープ中など | また動き出して、Hub に断られたとき。動き出すまでは、ページの中に残る |
-| Hub が答えない。ネットワークがないときや、Cloudflare の 1 日の上限を使い切ったときなど | Hub がまた答えて、断られたとき |
+| Connected to a machine | The connection is cut in about 15 seconds, and the reconnect is refused |
+| Reconnecting to a machine that dropped | When the next reconnect is refused. About a minute at the most |
+| Hidden for more than 5 minutes, resting. Or stuck, unable to reach any machine | It asks the Hub every 5 minutes, and is refused. About 6 minutes in a browser that slows a hidden tab's timers |
+| JavaScript stopped, on an iPhone moved to another tab or app, or a computer asleep | When it runs again and the Hub refuses it. Until then they stay in the page |
+| The Hub does not answer, with no network or Cloudflare's daily limit used up | When the Hub answers again and refuses it |
 
-休んでいた画面や止まっていた画面に戻ると、前の中身がすぐに見え、その間に Hub に確かめる。登録がなくなっていれば、Hub の答えが届いたときに消える。ネットワークがなければ、戻るまで見えている。確かめてから見せる形にすると、自分が戻るたびに待つことになり、ネットワークがないと前の画面を読めないので、そうしていない。
+Come back to a screen that was resting or stopped and the old contents are there at once while it checks with the Hub. If the registration is gone, they go when the Hub's answer arrives. With no network, they stay until you are back. Checking before showing anything would mean waiting every time you come back, and with no network the old screen could not be read, so it does not work that way.
 
-### 外し忘れたブラウザや、なくした端末を止める
+### Stopping a browser you left behind, or a device you lost
 
-**ここに書いた方法は、まだ本番では試していない。**
+**None of this has been tried in production yet.**
 
-iPhone など、手元の登録したブラウザで、端末の一覧の終わりにある「すべてのブラウザの登録を外す」を押す。どのブラウザでも、マシンとの接続が 15 秒ほどで切れる。画面に残った中身は、上の「端末の中身が消えるとき」に消える。また使うブラウザは、1 台ずつ 1Password の番号で登録し直す。登録したブラウザが手元になくても、1Password の番号を出せるなら、どれかのブラウザを登録してから押せばよい。
+In a registered browser you have, an iPhone for instance, press "Remove all browsers' registrations" at the end of the terminal list. Every browser loses its connection to the machine in about 15 seconds. What is left on screen goes as "When terminal contents are dropped" above says. Register each browser you keep using again, one at a time, with a code from your authenticator app. Even with no registered browser at hand, if you can get the code you can register any browser and then press it.
 
-登録したブラウザを用意できないときは、Cloudflare の管理画面から、次の順に止める。
+When you cannot get a registered browser, stop it from Cloudflare's dashboard, in this order.
 
-1. ログインに使うアカウント（Google など）がそのブラウザに残っていそうなら、先にそのアカウントの設定で、その端末をログアウトさせる。残っていると、Access にはまたログインでき、登録も最長 30 日残っているので、つながってしまう。
-2. Cloudflare の Zero Trust の Access controls > Applications でこのアプリを開き、「Revoke existing tokens」を押す。どの端末も、30 秒ほどでログインし直しになる。
-3. Worker を上げ直して Durable Object を動き直させ、つながったままの接続を切る。`immediate` を付けないと、前の接続が 5 分ほど残ることがある。
+1. If the account you log in with, a Google account for instance, is likely still on that browser, log that device out in that account's settings first. Otherwise Access can be reached again, and the registration lasts up to 30 days, so it would connect.
+2. In Cloudflare Zero Trust, under Access controls > Applications, open this application and press "Revoke existing tokens". Every device has to log in again within about 30 seconds.
+3. Redeploy the Worker so the Durable Objects restart and the connections still open are cut. Without `immediate`, an old connection can last about 5 minutes.
 
    ```sh
    npx wrangler deploy --durable-objects-code-update-mode immediate
    ```
 
-1 ができないときは、2 の前に、Access のポリシーから自分を外す。直すまで、自分もどの端末からも入れない。
+When you cannot do 1, remove yourself from the Access policy before 2. Until you put it back, you cannot get in from any device either.
 
-この手順で切れるのは、ログインと接続だけで、登録は残る。登録したブラウザが手元に戻るか、どれかのブラウザを登録できるようになったら、すぐに「すべてのブラウザの登録を外す」を押す。押すまでは、置いてきたブラウザからも、Access にログインできれば、登録が切れるまで（最長 30 日）端末につながる。
+This cuts the login and the connections, not the registrations. As soon as a registered browser is back in your hands, or you can register one, press "Remove all browsers' registrations". Until you do, the browser you left behind connects to the terminals, as long as it can log in to Access, until its registration expires 30 days later.
 
-### 1 日につないでいられる時間
+### Daily connection time
 
-Cloudflare の Workers の無料プランでは、Durable Object を動かしていられるのは 1 日に 13,000 GB 秒まで。マシンとの接続 1 本が、使っていなくても 1 秒に 0.128 GB 秒を使うので、全部のブラウザの接続を足して 28 時間分になる。2 台のマシンにつないだ画面 1 つなら、14 時間で使い切る。使い切ると、UTC の 0 時（日本の 9 時）に戻るまで、登録の確かめも含めて失敗し、どのマシンにもつながらない。
+On the Cloudflare Workers free plan, Durable Objects may run 13,000 GB-seconds a day. One connection to a machine uses 0.128 GB-seconds a second even when idle, so all the browsers' connections together come to 28 hours. One screen connected to two machines uses it up in 14 hours. Once it is used up, everything fails, the registration check included, and no machine connects until it resets at 00:00 UTC.
 
-そのため、画面が 5 分隠れていたら（ほかのタブやアプリに移ったとき、画面を消したとき）、接続を切る。ファイルを送っているマシンだけは、送り終わるのを待ってから切る。送れなくなっていても、隠れてから 30 分で切るので、待つ間に使うのは、長くても 1 日の上限の 2% ほど。見えるようになると、すぐにつなぎ直して、見えていた端末のすべてに戻る。端末の中のプログラムは、その間も動き続ける。見えている間は、使っていなくても切らない。iPhone のように、隠れたページの JavaScript を止めるブラウザでは、何も届かなくなるので、Hub が 3 分で切る。
+So the screen cuts the connection once it has been hidden for 5 minutes, by moving to another tab or app, or turning the screen off. It waits only for the machine it is sending files to, and cuts that one when it finishes. Even when it can no longer send, it cuts 30 minutes after being hidden, so waiting costs at most about 2% of the daily limit. Once it is visible again it reconnects at once, to every pane that was in view. The programs inside the terminals keep running all along. While it is visible it does not cut, even when idle. In a browser that stops a hidden page's JavaScript, an iPhone for instance, nothing arrives any more, so the Hub cuts after 3 minutes.
 
-接続を休んでいる画面は、登録がなくなったことに気づけるように、5 分ごとに `/api/machines` を読む。隠れたタブ 1 つで 1 日に 288 回になり、そのたびに Worker と `Gate` が 1 回ずつ呼ばれる。無料プランの上限は、どちらも 1 日に 10 万回。WebSocket は開かないので、上の 13,000 GB 秒は、答える間の分しか使わない。
+A screen resting from its connections reads `/api/machines` every 5 minutes, so it notices when a registration is gone. That is 288 times a day for one hidden tab, and each one calls the Worker once and `Gate` once. The free plan allows 100,000 a day of each. It opens no WebSocket, so it uses the 13,000 GB-seconds above only while it answers.
 
-### 設定する
+### Set it up
 
-手元で動かすだけなら、1 から 3 まででよい。
+The steps are in [docs/setup.md](docs/setup.md): joining a machine to Cloudflare Mesh, the Access application, the SSH key and its `authorized_keys` line, the host key, the authenticator secret, `wrangler.jsonc`, deploying, and checking that the gates hold.
 
-1. Hub がログインに使う鍵を作る。パスフレーズは付けない。
-
-   ```sh
-   ssh-keygen -t ed25519 -N '' -C herdr-web-app -f <鍵のファイル>
-   ```
-
-2. 各マシンの `~/.ssh/authorized_keys` に、公開鍵を次の形で足す。`100.64.0.0/12` は、Workers VPC からの接続の送信元の範囲。`command=` のパスは、そのマシンの `hc` に合わせる。
-
-   ```text
-   from="100.64.0.0/12",restrict,command="/path/to/hc connect" ssh-ed25519 AAAA...
-   ```
-
-3. `wrangler.jsonc` の `MACHINES` に、つなぎ先を書く。名前は英字で始め、英数字と `-` と `_` を使う。画面には、書いた順に名前だけが出る。
-
-   | 項目 | 値 |
-   |---|---|
-   | `address` | Workers VPC から見た sshd の `ホスト:ポート` |
-   | `user` | SSH のユーザー名 |
-   | `hostKey` | マシンの `/etc/ssh/ssh_host_ed25519_key.pub` の中身。`ssh-ed25519` だけを使える |
-
-4. Cloudflare Access に、このアプリのアプリケーションを作る。ドメインより先に作り、Access のかかっていない時間を作らない。Zero Trust の Access controls > Applications で self-hosted を選び、次の手順の `routes` と同じホスト名を、パスを付けずに入れる。自分のメールアドレスだけを通す Allow のポリシーを付け、セッションの長さは 24 時間以下にする。「Apply instant authentication」は有効にしない。有効だと、アプリの中でログアウトしても、ログインの画面で止まらず、残っている Google などのログインでまた Access に入ることがある。`wrangler.jsonc` に次の値を書く。
-
-   | 項目 | 値 |
-   |---|---|
-   | `ACCESS_TEAM_DOMAIN` | `<team 名>.cloudflareaccess.com`。`https://` は付けない |
-   | `ACCESS_AUD` | アプリケーションの「Application Audience (AUD) Tag」。64 桁の 16 進数 |
-
-   値が違うと、Access にログインしても「ログインが必要です」が続く。`npx wrangler tail` のログに、JWT を断ったわけが出る。
-
-5. `wrangler.jsonc` の `routes` に、このアプリを出すホスト名を書く。Cloudflare に置いたドメインの下の、ほかで使っていない名前にする。DNS の記録と証明書は、上げるときに Cloudflare が作る。
-
-   ```jsonc
-   "routes": [{ "pattern": "hub.example.com", "custom_domain": true }],
-   ```
-
-   `workers_dev` と `preview_urls` は `false` のままにする。そちらの URL は Access を通らない。
-
-   前の `wrangler.example.jsonc` から作った `wrangler.jsonc` には、次のものも足す。
-
-   | 足すもの | なければ |
-   |---|---|
-   | `routes` | 上げても、どこからも開けない |
-   | `vars` の `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` | 画面に「Hub の設定が間違っています」と出る |
-   | `secrets` の `required` に `TOTP_SECRET` | 入れ忘れたまま上がる |
-   | `durable_objects` の `GATE` と、`migrations` の `v2` | 登録を確かめられず、どのリクエストも断る |
-
-6. Cloudflare のドメインの設定（SSL/TLS > Edge Certificates）で「Always Use HTTPS」を有効にする。http で開いても https に移り、番号や画面が平文で流れない。Hub も http を断り、画面のファイルは HSTS のヘッダーで、次からは https で開くようにブラウザに頼む。「Always Use HTTPS」はドメイン全体に効くので、http が要るほかのサブドメインがあれば、代わりに Redirect Rules で、このアプリのホスト名だけを https に移す。
-
-7. 秘密鍵を Worker の secret に入れる。初めてなら、先に `npx wrangler login` でログインしておく。Worker をまだ上げていなければ、wrangler が URL のない空の Worker を作ってから入れる。
-
-   ```sh
-   npx wrangler secret put SSH_KEY < <鍵のファイル>
-   ```
-
-8. 登録に使う番号の種を作り、Worker の secret と 1Password に入れる。種を知っている人は番号を作れるので、コマンドの引数に書かず、画面にも出さない。
-
-   ```sh
-   seed="$(mktemp)"        # 自分だけが読めるファイル
-   python3 -c 'import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())' > "$seed"
-   npx wrangler secret put TOTP_SECRET < "$seed"
-   pbcopy < "$seed"        # 次の手順で 1Password に貼り付ける
-   ```
-
-   1Password でログインの項目を作り、Web サイトにこのアプリの URL を入れる。「ワンタイムパスワード」の欄を足して貼り付けると、6 桁の番号が出る。出たら、クリップボードとファイルを消す。クリップボードの履歴を残すアプリを使っていれば、そこからも消す。
-
-   ```sh
-   pbcopy < /dev/null
-   rm "$seed"
-   ```
-
-   種を入れ替えても、もう登録したブラウザはそのまま使える。種が漏れたときは、入れ替えてから、登録したブラウザで「すべてのブラウザの登録を外す」を押す。漏れた種で登録されたブラウザも、これで使えなくなる。先に押すと、入れ替えるまでの間に、漏れた種でまた登録できる。
-
-### 本番に出す
-
-「設定する」を 1 から 8 まで済ませてから上げる。
+### Run it on this machine
 
 ```sh
-npx wrangler deploy
+npx wrangler login                          # to reach Workers VPC. Once is enough
+SSH_KEY="$(cat <key file>)" npm run dev
 ```
 
-`secrets` の `required` にある secret が 1 つでも入っていなければ、上げる前に止まる。初めてのときのエラーの文は `--secrets-file` を勧めるが、値のファイルを作らずに、「設定する」の 7 と 8 のとおり `secret put` で入れてから上げ直せばよい。初めは、証明書ができるまで開けないことがある。
+Open `http://127.0.0.1:8787` in a browser on the same machine. It connects to the real machines in `wrangler.jsonc`.
 
-使う前に、ログインしていないブラウザ（シークレットウインドウなど）と `curl` で、Access が手前で止めることを確かめる。
+`npm run dev` uses an entry for this machine only, `src/hub/dev.ts`. It listens on 127.0.0.1 alone and passes only pages of the same origin. Open `/api/machines` in the address bar or with curl and you get 403. It reads nothing from the production settings. It does not use Access or registration, so it needs no `TOTP_SECRET`, and "Remove this browser's registration" and "Remove all browsers' registrations" fail.
 
-1. `https://hub.example.com/` を開くと、`<team 名>.cloudflareaccess.com` のログインの画面が出る。「このブラウザを登録する」や「ログインが必要です」が出たら、Access がかかっていない。Access のアプリのホスト名が `routes` と同じで、パスが付いていないかを見る。
-2. `/api/machines` も、ログインの画面に転送される。
+`SSH_KEY` reaches the Worker only, not the side that builds the screen. The `build` in `wrangler.jsonc` does not call vite directly but goes through `node tools/build-web.ts`, and that tool takes `SSH_KEY` out of the environment before it starts vite.
 
-   ```sh
-   curl -sI https://hub.example.com/api/machines | grep -iE '^(HTTP|location)'   # 302 と、cloudflareaccess.com
-   curl -sI http://hub.example.com/ | grep -iE '^(HTTP|location)'                # 301 と、https://hub.example.com/
-   ```
+### Routes
 
-3. Cloudflare の Workers & Pages でこの Worker の Settings > Domains & Routes を開くと、`workers.dev` と Preview URLs が無効になっている。
-
-そのあと、いつものブラウザでログインし、1Password の番号で登録して、端末を開く。
-
-### 手元で動かす
-
-```sh
-npx wrangler login                          # Workers VPC に届くため。1 度だけでよい
-SSH_KEY="$(cat <鍵のファイル>)" npm run dev
-```
-
-`http://127.0.0.1:8787` を、同じ Mac のブラウザで開く。つながるのは `wrangler.jsonc` に書いた本物のマシン。
-
-`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。`/api/machines` をアドレス欄や curl で開くと 403 になる。本番の設定からは読まない。Access と登録は使わないので、`TOTP_SECRET` は要らず、「このブラウザの登録を外す」と「すべてのブラウザの登録を外す」は失敗する。
-
-`SSH_KEY` が渡るのは Worker だけで、画面を組み立てる側には渡らない。`wrangler.jsonc` の `build` は vite を直に呼ばず `node tools/build-web.ts` を通し、この道具が `SSH_KEY` を環境から外してから vite を起動する。
-
-### 経路
-
-| 経路 | 要るもの | 返すもの |
+| Route | What it needs | What it returns |
 |---|---|---|
-| `GET /api/machines` | Origin・JWT・登録 | `{"machines":["box"]}` |
-| `GET /ws/<名前>` | Origin・JWT・登録 | WebSocket。メッセージの中身は、両方向とも `hc connect` の標準入出力のバイト列 |
-| `POST /api/register` | Origin・JWT | 本文の `{"code":"123456"}` が正しければ、204 と登録の Cookie |
-| `POST /api/unregister` | Origin・JWT | 204。このブラウザの登録をなくし、Cookie を消す。登録がなくても、ほかの利用者の登録でも 204 で、Cookie だけを消す |
-| `POST /api/unregister-all` | Origin・JWT・登録 | 204。この利用者のすべてのブラウザの登録をなくし、このブラウザの Cookie を消す。ほかの利用者の登録と、登録を止めている状態は変えない |
+| `GET /api/machines` | Origin, JWT, registration | `{"machines":["box"]}` |
+| `GET /ws/<name>` | Origin, JWT, registration | A WebSocket. The messages are the bytes of `hc connect`'s standard input and output, both ways |
+| `POST /api/register` | Origin, JWT | 204 and the registration cookie, if the body's `{"code":"123456"}` is right |
+| `POST /api/unregister` | Origin, JWT | 204. Removes this browser's registration and clears the cookie. With no registration, or another user's, it is still 204 and clears the cookie |
+| `POST /api/unregister-all` | Origin, JWT, registration | 204. Removes every browser's registration for this user and clears this browser's cookie. It does not touch another user's registrations, or the state that is refusing registration |
 
-門番が断るときは、わけを `{"reason":"signIn"}` の形で返す。
+When a gate refuses, the reason comes back as `{"reason":"signIn"}`.
 
-| 番号 | `reason` | わけ |
+| Status | `reason` | Why |
 |---|---|---|
-| 401 | `signIn` | Access の JWT がないか、正しくない。ページを開き直すとログインできる |
-| 403 | `register` | このブラウザの登録がないか、切れている |
-| 403 | `foreignPage` | ほかのページから来たか、https でない |
-| 403 | `wrongCode` | 番号が違うか、もう使われている |
-| 429 | `locked` | 間違いが続いたので、登録を止めている。`retryAfterSeconds` に、あと何秒かが入る |
-| 400 | `badRequest` | 登録の本文に 6 桁の番号がない。間違いには数えない |
-| 503 | `unavailable` | Access の公開鍵を取れないなどで、通してよいかを確かめられない |
+| 401 | `signIn` | The Access JWT is missing or wrong. Reopen the page to log in |
+| 403 | `register` | This browser has no registration, or it expired |
+| 403 | `foreignPage` | It came from another page, or not over https |
+| 403 | `wrongCode` | The code is wrong or already used |
+| 429 | `locked` | Registration is refused after repeated mistakes. `retryAfterSeconds` says for how long |
+| 400 | `badRequest` | The registration body has no 6-digit code. Not counted as a mistake |
+| 503 | `unavailable` | It cannot tell whether to let you in, because it could not fetch Access's public keys for instance |
 
-門番を通ったあとは、GET でなければ 405、設定にない名前は 404、WebSocket でなければ 426 を返す。設定が間違っていれば、`{"reason":"misconfigured","problem":"ACCESS_AUD に…"}` の形で、直すところを書いた 500 を返し、画面にも同じことを出す。門番の設定は、通すかを決める前に確かめる。どれも、マシンにはつながない。WebSocket のほかは、どの答えにも `Cache-Control: no-store` と、枠に入れることなどを禁じるヘッダーを付ける。
+Past the gates, anything but a GET is 405, a name that is not in the config is 404, and anything but a WebSocket is 426. With a wrong configuration it returns 500 as `{"reason":"misconfigured","problem":"ACCESS_AUD is…"}`, naming what to fix, and the screen says the same. The gates' configuration is checked before it decides whether to let you in. None of these connects to a machine. Every answer but the WebSocket carries `Cache-Control: no-store` and the headers that forbid being framed and the rest.
 
-WebSocket は、SSH の準備ができる前から送ってよい。閉じるときのコードは次のとおり。
+You may send on the WebSocket before SSH is ready. The close codes are these.
 
-| コード | わけ |
+| Code | Why |
 |---|---|
-| 1000 | `hc connect` が終了コード 0 で終わった。または、ブラウザから 3 分間なにも届かなかった |
-| 4001 | 相手が、設定のホスト鍵の持ち主だと示せなかった。ログインは試みていない |
-| 4002 | SSH のログインを断られた |
-| 4003 | マシンに届かなかった |
-| 4004 | `SSH_KEY` を秘密鍵として読めないか、`vpc_networks` に `MESH` がない。どちらかは `npx wrangler tail` のログに出る |
-| 1011 | そのほか。途中で切れた、`hc connect` が失敗した、送りきれないデータが 24 MiB を超えた、ブラウザの登録がなくなった、Access のログインが切れた |
+| 1000 | `hc connect` exited with status 0. Or nothing arrived from the browser for 3 minutes |
+| 4001 | The other end could not show it owns the configured host key. No login was attempted |
+| 4002 | The SSH login was refused |
+| 4003 | The machine could not be reached |
+| 4004 | `SSH_KEY` could not be read as a private key, or `vpc_networks` has no `MESH`. Which one is in the `npx wrangler tail` log |
+| 1011 | Anything else: it was cut partway, `hc connect` failed, more than 24 MiB piled up unsent, the browser's registration went, or the Access login expired |
 
-画面は、使っていない間も、3 分より短い間隔で何かを送る（今は 30 秒ごとに `server.status` を呼ぶ）。送るのは何でもよく、Hub は中身を見ない。3 分間なにも届かなければ、Hub は、ブラウザが閉じるあいさつなしに消えたとみなして SSH を切る。
+The screen sends something at least every 3 minutes even while you are idle. It now calls `server.status` every 30 seconds. Anything will do, and the Hub does not look at it. With nothing arriving for 3 minutes, the Hub takes the browser to have vanished without saying goodbye and cuts the SSH.
 
-ブラウザが閉じると、Hub は、それまでに届いた入力を `hc connect` に渡し終えるのを、長くても 1 秒だけ待って SSH を切る。1 秒で渡しきれなかった入力は届かない。
+When the browser closes, the Hub waits at most 1 second to finish handing `hc connect` the input it has, then cuts the SSH. Input it could not hand over in that second does not arrive.
 
-### 確かめる
+### Check it
 
-`npm test` は、`wrangler.example.jsonc` から組み立てた Worker を workerd で動かし、127.0.0.1 に立てた使い捨ての sshd につなぐ。`/usr/sbin/sshd` と `ssh-keygen` を使う。sshd は自分の権限で動き、`~/.ssh` と `/etc/ssh` には触らない。門番のテストも本番の入口を動かし、Access の公開鍵だけを、Worker の外でテストが答える。
+`npm test` runs the Worker, built from `wrangler.example.jsonc`, in workerd, and connects it to a throwaway sshd on 127.0.0.1. It uses `/usr/sbin/sshd` and `ssh-keygen`. The sshd runs with your own permissions and touches neither `~/.ssh` nor `/etc/ssh`. The gates' tests run the production entry too, and only Access's public keys are answered by the test, outside the Worker.
 
-`npm run test:slow` は、時間切れと 30 秒ごとの合図も確かめる。3 分ほどかかる。
+`npm run test:slow` also checks the timeouts and the signal every 30 seconds. It takes about 3 minutes.
 
-## ライセンス
+## Security notes
+
+- **git-graph runs the filters configured in the repository you open.** To show the uncommitted changes and their diffs it runs `git diff` and `git status`, and git runs a `filter.<name>.clean` command from that repository's configuration as part of comparing a working-tree file. Anyone who can write the repository's `.gitattributes` and `.git/config` can therefore run a command as you on the machine. The Herdr app's own git-graph works the same way, and this app does the same: **open only repositories you trust.** git has no wildcard `-c` that turns off every `filter.*`, and turning them off one by one breaks the changed-file list for git-lfs and the like, so they stay on. git-graph never writes: every command carries `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`, and the index is not written.
+- **The key the Hub logs in with can do as much as that user's shell.** `restrict` in `authorized_keys` turns off port forwarding, agent forwarding, X11 and a PTY, but `command="… hc connect"` still gives the whole herdr-core API: opening terminals, running commands with `machine.exec`, and writing files. Treat the key as a login for that user. [docs/setup.md](docs/setup.md) says what to narrow and how.
+- **Secrets live only in the Worker's secret store.** The SSH private key and the authenticator secret are never in the repository, in `wrangler.jsonc` or in a command's arguments. The one exception is `SSH_KEY` for `npm run dev` on your own machine, read from the key file into the environment.
+- How Markdown handles SVG is not written here yet. It is being decided separately.
+
+Report a vulnerability as [SECURITY.md](SECURITY.md) says. Do not open a public issue for one.
+
+## Licence
 
 Apache-2.0
 
-PDF を描くのに、[pdf.js](https://github.com/mozilla/pdf.js)（Apache-2.0）を同梱する。`npm install` で入る `pdfjs-dist` から、`vite build` が、Adobe の CMap、標準のフォント（PDFium の Foxit のフォントと、Red Hat の Liberation のフォント）、JPEG 2000 と JBIG2 を WebAssembly なしで描く JavaScript（OpenJPEG と PDFium のものから pdf.js が用意したもの）を、`pdfjs-dist` に入っている使用許諾のファイル（`LICENSE`・`LICENSE_*`）と一緒に、`dist/web/pdfjs/<版>/` に置く。どれもリポジトリには入れていない。
+[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0) is bundled to draw PDFs. From the `pdfjs-dist` that `npm install` brings in, `vite build` puts Adobe's CMaps, the standard fonts, which are PDFium's Foxit fonts and Red Hat's Liberation fonts, and the JavaScript that draws JPEG 2000 and JBIG2 without WebAssembly, which pdf.js prepared from OpenJPEG's and PDFium's code, into `dist/web/pdfjs/<version>/` together with the licence files in `pdfjs-dist` (`LICENSE` and `LICENSE_*`). None of them is in the repository.
+
+The sources and licences of the program icons and the git-graph ref chips are in [src/web/ui/programs/LICENSES.md](src/web/ui/programs/LICENSES.md).
