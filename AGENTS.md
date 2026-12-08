@@ -1,6 +1,6 @@
 # herdr-web-app
 
-ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。このファイルは、どのエージェントにも効く決まりと、作る前に知っておく技術の注意。`CLAUDE.md` はこのファイルを読み込むだけなので、決まりはここに書く。計画と区切りは `PLAN.md`。
+ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。このファイルは、どのエージェントにも効く決まりと、作る前に知っておく技術の注意。`CLAUDE.md` はこのファイルを読み込むだけなので、決まりはここに書く。計画と区切りは、手元に `PLAN.md` があればそこに書く（git には入れない。`.git/info/exclude` で外してある）。
 
 手元に `HANDOFF.md` があれば、自分の環境の値を含む引き継ぎのメモなので読む。git には入れない（`.git/info/exclude` で外してある。新しい clone では自分で外す）。
 

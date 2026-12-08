@@ -4,7 +4,7 @@
 
 ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。[Herdr アプリ](https://github.com/herdrdev/herdr-app)で作った space・タブ・分割を、iPhone・iPad・PC で同じ形に開く。Cloudflare の Worker が、Cloudflare Access と登録を確かめたブラウザだけを、自分のマシンの端末につなぐ。
 
-計画は `PLAN.md`、作るときの決まりと技術の注意は `AGENTS.md`。自分の Cloudflare のアカウントと自分のマシンに入れる手順は [docs/setup.ja.md](docs/setup.ja.md)。
+作るときの決まりと技術の注意は `AGENTS.md`。自分の Cloudflare のアカウントと自分のマシンに入れる手順は [docs/setup.ja.md](docs/setup.ja.md)。
 
 ## 必要なもの
 

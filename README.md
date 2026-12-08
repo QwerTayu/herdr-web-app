@@ -4,7 +4,7 @@
 
 A web app that uses [herdr-core](https://github.com/herdrdev/herdr-core) terminals from a browser. The spaces, tabs and splits you made in the [Herdr app](https://github.com/herdrdev/herdr-app) open in the same shape on an iPhone, an iPad or a computer. A Cloudflare Worker connects only the browsers that passed Cloudflare Access and browser registration to the terminals on your own machines.
 
-The plan is in `PLAN.md`. The rules and the technical notes for contributors are in `AGENTS.md`. To set this up on your own Cloudflare account and your own machines, follow [docs/setup.md](docs/setup.md).
+The rules and the technical notes for contributors are in `AGENTS.md`. To set this up on your own Cloudflare account and your own machines, follow [docs/setup.md](docs/setup.md).
 
 ## Requirements
 
