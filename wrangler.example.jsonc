@@ -29,6 +29,10 @@
       "box": {
         "address": "192.0.2.1:22",
         "user": "me",
+        // 下の hostKey はダミーの例で、どのマシンのものでもない。
+        // 自分のマシンの `ssh-keyscan -t ed25519 <ホスト>`（または
+        // /etc/ssh/ssh_host_ed25519_key.pub の中身）に替える。
+        // address と同じく、例のままなら Hub は止まり、画面に「The Hub is misconfigured」が出る。
         "hostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICLrD2R+ttmwDKdgVcvRHvaoMVmddFjLzYvOim+BWH6C"
       }
     }
