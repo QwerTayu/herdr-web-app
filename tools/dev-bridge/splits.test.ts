@@ -243,7 +243,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
         await page.locator(screenOf(title)).click();
         await untilActive(title);
         await pasteEmpty(`${i + 1}.txt`);
-        await page.waitForFunction(`document.querySelector(${JSON.stringify(slotOf(title))}).textContent.includes("「${i + 1}.txt」")`);
+        await page.waitForFunction(`document.querySelector(${JSON.stringify(slotOf(title))}).textContent.includes("“${i + 1}.txt”")`);
       }
       if (wide) await page.locator(`${slotOf("server")} .zoom`).click();
       await until(async () => (await shown()).join() === "server");
@@ -251,14 +251,14 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       // ほかの画面が、この端末を使い始めた。
       await pause(300);
       line.event("size", "t3", { cols: 200, rows: 90 });
-      await page.waitForSelector(`${slotOf("server")} .notice ::-p-text(この画面に合わせる)`);
+      await page.waitForSelector(`${slotOf("server")} .notice ::-p-text(Fit to this screen)`);
       await page.waitForFunction("document.getAnimations().every((animation) => animation.effect.getTiming().iterations === Infinity)");
 
-      if (wide) expect(await isPressable(`${slotOf("server")} [aria-label="元の並びに戻す"]`), "元の並びに戻す").toBe(true);
+      if (wide) expect(await isPressable(`${slotOf("server")} [aria-label="Restore layout"]`), "Restore layout").toBe(true);
       // この端末の知らせが先にある。あとのものは、低い画面では、動かして見る。
       for (const nth of [0, 1]) expect(await isPressable(buttons, nth), `${nth}`).toBe(true);
-      const labels = await page.$$eval(buttons, (nodes) => nodes.map((button) => button.closest(".notice")?.textContent?.match(/「\d\.txt」|合わせる/)?.[0]));
-      expect(labels).toEqual(["合わせる", "「3.txt」", "「1.txt」", "「2.txt」"]);
+      const labels = await page.$$eval(buttons, (nodes) => nodes.map((button) => button.closest(".notice")?.textContent?.match(/“\d\.txt”|Fit to this screen/)?.[0]));
+      expect(labels).toEqual(["Fit to this screen", "“3.txt”", "“1.txt”", "“2.txt”"]);
 
       const state = async () => ({ screen: await rectOf(`${slotOf("server")} .screen`), focused: await focused(), attaches: line.attaches.length, acts: acts("t3") });
       const before = await state();
@@ -302,13 +302,13 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
 
       test("題が変われば合わせる。終わって一覧から消えても、最後の名前のまま", async () => {
         await failOnEachThenLeave(["直す", "test", "server"]);
-        expect(await recipients()).toEqual(["送り先: 直す ~/code/app", "送り先: test ~", "送り先: server ~"]);
+        expect(await recipients()).toEqual(["Sending to: 直す ~/code/app", "Sending to: test ~", "Sending to: server ~"]);
         line.event("title", "t1", { title: "直した" });
-        await until(async () => (await recipients())[0] === "送り先: 直した ~/code/app");
+        await until(async () => (await recipients())[0] === "Sending to: 直した ~/code/app");
 
         // 見えている端末が、アプリで閉じられた。
         await pasteEmpty("4.txt");
-        await page.waitForFunction('document.querySelector(".stage").textContent.includes("「4.txt」")');
+        await page.waitForFunction('document.querySelector(".stage").textContent.includes("“4.txt”")');
         line.event("title", "t4", { title: "書いた" });
         await page.waitForSelector(slotOf("書いた"));
         line.event("finished", "t4", { reason: "killed", exit_code: null, signal: 15, finished_ms: 1 });
@@ -316,17 +316,17 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
         core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", SPLIT), tab("logs", block("t3"))] }] });
         line.documentChanged();
         await until(async () => (await shown()).join() === "server");
-        await until(async () => (await recipients()).includes("送り先: 書いた ~/code/app"));
+        await until(async () => (await recipients()).includes("Sending to: 書いた ~/code/app"));
       });
 
       test("同じ名前とフォルダの端末がほかにもあれば、番号も出す", async () => {
         core.terminals = TERMINALS.map((each) => (each.address === "t2" ? terminal("t2", { title: "server" }) : each));
         await failOnEachThenLeave(["直す", "server", "server"]);
-        expect(await recipients()).toEqual(["送り先: 直す ~/code/app", "送り先: server ~ t2", "送り先: server ~ t3"]);
+        expect(await recipients()).toEqual(["Sending to: 直す ~/code/app", "Sending to: server ~ t2", "Sending to: server ~ t3"]);
         // 片方が一覧から消えても、見分けられる。
         line.event("removed", "t2", {});
         await pause(200);
-        expect(await recipients()).toEqual(["送り先: 直す ~/code/app", "送り先: server ~ t2", "送り先: server ~ t3"]);
+        expect(await recipients()).toEqual(["Sending to: 直す ~/code/app", "Sending to: server ~ t2", "Sending to: server ~ t3"]);
       });
 
       test.each([320, 393])("長くても、iPhone の幅（%d）に 1 行で収まり、番号は切れない", async (width) => {
@@ -355,12 +355,12 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await openSplit(DEVICES.desktop);
       await untilShown("server");
       await pasteEmpty("1.txt");
-      await page.waitForFunction(`document.querySelector(${JSON.stringify(slotOf("直す"))}).textContent.includes("「1.txt」")`);
+      await page.waitForFunction(`document.querySelector(${JSON.stringify(slotOf("直す"))}).textContent.includes("“1.txt”")`);
       core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "row", children: [block("t2"), block("t3")] })] }] });
       line.documentChanged();
       await until(async () => (await shown()).join() === "test,server");
       expect(await active()).toEqual([]);
-      await page.waitForFunction('document.querySelector(".stage").textContent.includes("「1.txt」")');
+      await page.waitForFunction('document.querySelector(".stage").textContent.includes("“1.txt”")');
       expect([await isPressable(`${slotOf("test")} .zoom`), await isPressable(".stage .sending .actions button")]).toEqual([true, true]);
     });
   });
@@ -404,7 +404,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await page.keyboard.type("two");
       await until(async () => (await typed("t3")) === "two");
       expect([await typed("t1"), acts("t2")]).toEqual(["one", []]);
-      expect(await page.$eval(".foot", (foot) => foot.textContent)).toContain("打つ先: server");
+      expect(await page.$eval(".foot", (foot) => foot.textContent)).toContain("Typing to: server");
 
       // 見出しを押しても同じ。
       await page.locator(`${slotOf("test")} .head .name`).click();
@@ -417,7 +417,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     test("タブの段は、タブが 1 つでも出す（右端に「+」を置くため）。1 回で替わり、続けて打てる", async () => {
       await openSplit(DEVICES.desktop);
       expect(await rowsIn(".tabs")).toEqual(["dev", "logs"]);
-      expect(await page.$$eval(".tab .mark", (marks) => marks.map((mark) => mark.getAttribute("aria-label")))).toEqual(["入力待ち", "作業中"]);
+      expect(await page.$$eval(".tab .mark", (marks) => marks.map((mark) => mark.getAttribute("aria-label")))).toEqual(["Needs you", "Working"]);
       const before = [await attachOf("t1"), await attachOf("t2"), await attachOf("t3")];
       await page.locator(".tab:nth-child(2)").click();
       await untilShown("書く");
@@ -438,14 +438,14 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     test("拡大ボタンで 1 つだけになり、もう 1 度押すと戻る。打つ先はつないだままで、続けて打てる", async () => {
       await openSplit(DEVICES.desktop);
       await untilShown("test");
-      await page.locator(`${slotOf("test")} [aria-label="拡大する"]`).click();
+      await page.locator(`${slotOf("test")} [aria-label="Maximize pane"]`).click();
       await until(async () => (await shown()).join() === "test");
       const [pane, stage] = [await rectOf(".pane"), await rectOf(".stage")];
       expect([Math.round(stage.width - pane.width), Math.round(stage.height - pane.height)]).toEqual([16, 16]);
       await page.keyboard.type("big");
       await until(async () => (await typed("t2")) === "big");
 
-      await page.locator('[aria-label="元の並びに戻す"]').click();
+      await page.locator('[aria-label="Restore layout"]').click();
       await until(async () => (await shown()).length === 3);
       await untilShown("server");
       await page.keyboard.type(" small");
@@ -457,7 +457,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     test("Agents は入力待ちからまとまり、どのタブにもない端末は、マシンの下に出る。どちらからも開ける", async () => {
       await openPage(DEVICES.desktop);
       await page.waitForSelector('.agents [data-address="t1"]');
-      expect(await page.$$eval(".agents h3", (heads) => heads.map((head) => head.textContent))).toEqual(["入力待ち 1", "作業中 1"]);
+      expect(await page.$$eval(".agents h3", (heads) => heads.map((head) => head.textContent))).toEqual(["Needs you 1", "Working 1"]);
       expect(await page.$$eval(".agents .row", (rows) => rows.map((row) => row.getAttribute("data-address")))).toEqual(["t1", "t4"]);
       expect(await page.$$eval(".machine .row", (rows) => rows.map((row) => row.getAttribute("data-address")))).toEqual(["loose"]);
 
@@ -644,7 +644,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await untilActive("server");
       await pasteEmpty("three.txt");
       for (const [title, name] of [["直す", "one.txt"], ["server", "three.txt"]] as const) {
-        await page.waitForFunction(`document.querySelector(${JSON.stringify(`${slotOf(title)} .sending`)}).innerText.includes("「${name}」")`);
+        await page.waitForFunction(`document.querySelector(${JSON.stringify(`${slotOf(title)} .sending`)}).innerText.includes("“${name}”")`);
       }
       await page.keyboard.press("F6");
       expect(await page.evaluate('document.activeElement.closest("button") && document.activeElement.closest(".slot").getAttribute("aria-label")')).toBe("server");
@@ -770,7 +770,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
 
     async function openField(): Promise<void> {
       await page.evaluate(`document.querySelector(".pages").scrollTo({ left: 9999, behavior: "instant" })`);
-      await pressIn(key("入力欄"));
+      await pressIn(key("Input"));
       await page.waitForSelector(`${FIELD}:focus`);
     }
 
@@ -790,7 +790,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await until(() => line !== before && line.attaches.length === 3);
       /** 知らせの出ている端末と、欄の文。 */
       const state = async () => [
-        await page.$$eval(".slot", (slots) => slots.filter((slot) => slot.textContent?.includes("届いたかどうか")).map((slot) => slot.getAttribute("aria-label"))),
+        await page.$$eval(".slot", (slots) => slots.filter((slot) => slot.textContent?.includes("tell whether")).map((slot) => slot.getAttribute("aria-label"))),
         await textInField(),
       ];
       await until(async () => (await textInField()) === "long text");
@@ -829,7 +829,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await until(() => line !== before && line.attaches.length === 3);
       await until(async () => (await textInField()) === "long text");
       await page.keyboard.press("F6");
-      expect(await page.evaluate("document.activeElement.textContent")).toBe("閉じる");
+      expect(await page.evaluate("document.activeElement.textContent")).toBe("Close");
       await page.keyboard.press("Enter");
       await until(async () => (await page.$(".stage .sending .actions")) === null);
       await pause(100);
@@ -874,7 +874,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       const main = await rectOf(".main");
       for (const below of [".keys", ".card"]) {
         if (below === ".card") await openField();
-        await pressIn(key("貼り付け"));
+        await pressIn(key("Paste"));
         await page.waitForSelector(".hint p");
         const [hint, next] = [await rectOf(".hint p"), await rectOf(below)];
         expect(next.y - (hint.y + hint.height), below).toBeCloseTo(8, -1);
@@ -892,7 +892,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await until(async () => (await typed("t1")) === "\x1b");
       await tap(key("Ctrl"));
       await page.evaluate(`document.querySelector(".pages").scrollTo({ left: 9999, behavior: "instant" })`);
-      await page.$eval(key("入力欄"), (button) => (button as unknown as { click(): void }).click());
+      await page.$eval(key("Input"), (button) => (button as unknown as { click(): void }).click());
       await page.keyboard.type("for t1");
       await tap(screenOf("test"));
       await untilActive("test");
@@ -919,7 +919,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
         await openSplit(DEVICES.ipad);
         await untilShown("server");
         await until(async () => (await fontOf("直す")) < 13);
-        await tap(key("キーボード"));
+        await tap(key("Keyboard"));
         await until(async () => (await focused()) === "直す");
       }
 
@@ -1075,7 +1075,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await openPage(DEVICES.iphone);
       await page.waitForSelector('[data-space="web"]');
       expect(await page.$(".agents")).toBeNull();
-      expect(await page.$eval(".segments .mark", (mark) => mark.getAttribute("aria-label"))).toBe("入力待ち");
+      expect(await page.$eval(".segments .mark", (mark) => mark.getAttribute("aria-label"))).toBe("Needs you");
       await tap(".segments .tab:nth-child(2)");
       await page.waitForSelector('.agents [data-address="t4"]');
       expect(await page.$("[data-space]")).toBeNull();

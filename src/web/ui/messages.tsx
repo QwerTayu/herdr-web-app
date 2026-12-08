@@ -6,18 +6,18 @@ import { useStore } from "../store.ts";
 import { keepFocus, useFocusBack } from "./focus.ts";
 
 const STOPPED: Record<StopReason, string> = {
-  hostKeyMismatch: "ホスト鍵が登録した値と違うので、つなぐのをやめました。",
-  loginRefused: "SSH のログインを断られました。",
-  misconfigured: "Hub の設定が間違っています。secret の SSH_KEY と、wrangler.jsonc の vpc_networks を確かめてください。",
-  unsupportedCore: "herdr-core の版が合わないので、つなげません。",
+  hostKeyMismatch: "The host key doesn't match the registered one, so the connection was dropped.",
+  loginRefused: "SSH login was refused.",
+  misconfigured: "The Hub is misconfigured. Check the SSH_KEY secret and vpc_networks in wrangler.jsonc.",
+  unsupportedCore: "Can't connect: the herdr-core version doesn't match.",
 };
 
 export const MACHINE_LABEL: Record<MachineState["kind"], string> = {
-  connecting: "つないでいます",
-  online: "接続中",
-  waiting: "切れています",
-  paused: "休んでいます",
-  stopped: "つなげません",
+  connecting: "Connecting…",
+  online: "Connected",
+  waiting: "Disconnected",
+  paused: "Paused",
+  stopped: "Can't connect",
 };
 
 /** つながっていないマシンについて、何が起きているかと、できること。 */
@@ -27,29 +27,29 @@ export function MachineNotice({ machine }: { machine: Machine }) {
     case "online":
       return null;
     case "connecting":
-      return <p class="notice">つないでいます。</p>;
+      return <p class="notice">Connecting…</p>;
     case "waiting":
       return (
         <p class="notice">
           <span>
             {state.reason === "unreachable"
-              ? "届きません。スリープしているかもしれません。"
-              : "接続が切れました。"}
+              ? "Can't reach it. It may be asleep. "
+              : "Connection lost. "}
             <Countdown until={state.retryAt} />
           </span>
           <button type="button" onClick={() => machine.retry()}>
-            今すぐ
+            Retry now
           </button>
         </p>
       );
     case "paused":
-      return <p class="notice">画面が隠れている間は、接続を休みます。</p>;
+      return <p class="notice">The connection pauses while the screen is hidden.</p>;
     case "stopped":
       return (
         <p class="notice problem">
           <span>{STOPPED[state.reason]}</span>
           <button type="button" onClick={() => machine.retry()}>
-            もう一度試す
+            Try again
           </button>
         </p>
       );
@@ -63,12 +63,12 @@ function Countdown({ until }: { until: number }) {
     return () => clearInterval(timer);
   }, []);
   const seconds = Math.ceil((until - Date.now()) / 1000);
-  return <>{`${Math.max(1, seconds)} 秒後につなぎ直します。`}</>;
+  return <>{`Reconnecting in ${Math.max(1, seconds)}s.`}</>;
 }
 
 /** 見出しに出す、プログラムの終わり方。 */
 export function endLabel({ exitCode }: CloseReason): string {
-  return exitCode === null ? "終了" : `終了（コード ${exitCode}）`;
+  return exitCode === null ? "Exited" : `Exited (code ${exitCode})`;
 }
 
 /** 開いた端末が、ふつうに打てる状態でないときに、画面の上に重ねて出す。 */
@@ -77,19 +77,19 @@ export function PaneNotice({ pane, isActive }: { pane: Pane; isActive: boolean }
   const { machine } = pane.target;
   switch (state.kind) {
     case "opening":
-      return <Waiting machine={machine} online="開いています。" />;
+      return <Waiting machine={machine} online="Opening…" />;
     case "reconnecting":
-      return <Waiting machine={machine} online="つなぎ直しています。" />;
+      return <Waiting machine={machine} online="Reconnecting…" />;
     case "unavailable":
-      return <Waiting machine={machine} online="今はこの端末につなげません。つながるまで試し続けます。" />;
+      return <Waiting machine={machine} online="Can't connect to this terminal now. Retrying until it connects." />;
     case "open":
       // 並べて見せているだけの端末は、触れば合う。
       if (state.fitted || !isActive) return null;
       return (
         <p class="notice late">
-          <span>ほかの画面の大きさで表示しています。</span>
+          <span>Shown at another screen's size.</span>
           <button type="button" onClick={() => pane.takeSize()}>
-            この画面に合わせる
+            Fit to this screen
           </button>
         </p>
       );
@@ -104,7 +104,7 @@ export function PaneNotice({ pane, isActive }: { pane: Pane; isActive: boolean }
 
 type DraftProps = {
   readonly pane: Pane;
-  /** 「閉じる」が消えたあとに、打つ先。 */
+  /** 「Close」が消えたあとに、打つ先。 */
   readonly back: Pane | null;
 };
 
@@ -119,14 +119,14 @@ export function DraftNotice({ pane: { key, drafts }, back }: DraftProps) {
           <div class="text">
             <p>
               {uncertain.returned
-                ? "入れた文が、届いたかどうかわかりません。入力欄に戻したので、端末になければ、もう一度入れてください。"
-                : "次の文が、届いたかどうかわかりません。端末になければ、もう一度書いてください。"}
+                ? "Couldn't tell whether your text arrived. It's back in the input; if it's not in the terminal, send it again."
+                : "Couldn't tell whether the next text arrived. If it's not in the terminal, write it again."}
             </p>
             {!uncertain.returned && <p class="lost">{uncertain.text}</p>}
           </div>
           <div class="actions">
             <button type="button" onClick={() => drafts.dismiss(key)}>
-              閉じる
+              Close
             </button>
           </div>
         </div>
@@ -142,5 +142,5 @@ export function Waiting({ machine, online }: { machine: Machine; online: string 
 }
 
 function refusal(error: Error): string {
-  return isOver(error) ? "この端末は終わっています。" : `開けませんでした。${error.message}`;
+  return isOver(error) ? "This terminal has ended." : `Couldn't open it. ${error.message}`;
 }

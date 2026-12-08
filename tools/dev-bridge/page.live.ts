@@ -12,7 +12,7 @@ import { asleep, type Connect, coreIsRunning } from "./machines.ts";
 import { makePng, noise, PDF } from "./sample-files.ts";
 import { guarded, listTerminals, TestTerminal } from "./test-terminal.ts";
 
-if (!coreIsRunning()) throw new Error("herdr-core が動いていない。動かしてから、もう一度試す。");
+if (!coreIsRunning()) throw new Error("herdr-core isn't running. Start it and try again.");
 
 const [shots, only] = process.argv.slice(2);
 if (shots) mkdirSync(shots, { recursive: true });
@@ -115,8 +115,8 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
   await step("一覧が出て、届かないマシンがあっても、もう 1 台は使える", async () => {
     await page.goto(bridge.url);
     await page.waitForSelector(ROW);
-    await until("asleep が切れていると出る", () => page.$eval('[data-machine="asleep"]', (node) => node.textContent ?? ""), (text) => text.includes("届きません"));
-    assert.equal(await page.$eval('[data-machine="local"] summary', (node) => node.textContent), "local接続中");
+    await until("asleep が切れていると出る", () => page.$eval('[data-machine="asleep"]', (node) => node.textContent ?? ""), (text) => text.includes("Can't reach it"));
+    assert.equal(await page.$eval('[data-machine="local"] summary', (node) => node.textContent), "localConnected");
     await shoot(`${name}-1-list`);
   });
 
@@ -180,10 +180,10 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     const first = await untilShown(/^recalled-\d+$/m);
     const before = [...first.matchAll(/^recalled-\d+$/gm)].length;
     if (touch) {
-      await button("矢印").click();
-      await button("上").click();
+      await button("Arrows").click();
+      await button("Up").click();
       await shoot(`${name}-7-arrows`);
-      await button("矢印").click();
+      await button("Arrows").click();
     } else {
       await page.keyboard.press("ArrowUp");
     }
@@ -240,7 +240,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
 
     await step("「貼り付け」で、改行の入った文字を、動かさずに入れる", async () => {
       await copy("echo pasted-$((1+0))\necho pasted-$((1+1))");
-      await button("貼り付け").click();
+      await button("Paste").click();
       const shown = await untilShown("echo pasted-$((1+1))");
       assert.ok(!shown.includes("pasted-1\n"), "Enter の前に動いた");
       await page.keyboard.press("Enter");
@@ -257,7 +257,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
         setting: "denied",
         browserContextId,
       });
-      await button("貼り付け").click();
+      await button("Paste").click();
       await page.waitForSelector(".write textarea", { visible: true });
       await page.keyboard.type("echo from-field-$((2+1))");
       await page.keyboard.press("Enter");
@@ -268,7 +268,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       assert.ok(!shown.includes("from-field-3"), "Enter の前に動いた");
       await page.locator(".card .enter").click();
       await untilShown(/^from-field-3\nfrom-field-4$/m);
-      await button("キーボード").click();
+      await button("Keyboard").click();
       await until("端末に戻る", () => page.evaluate("document.activeElement.className"), (focused) => focused === "xterm-helper-textarea");
     });
   }
@@ -282,7 +282,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await run("clear");
     await page.keyboard.type("shasum -a 256 ");
     if (touch) {
-      const [chooser] = await Promise.all([page.waitForFileChooser(), button("ファイル").click()]);
+      const [chooser] = await Promise.all([page.waitForFileChooser(), button("Files").click()]);
       await chooser.accept(paths);
     } else {
       await dropFiles(page, ".xterm-screen", ...paths);

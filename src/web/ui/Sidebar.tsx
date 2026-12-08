@@ -54,7 +54,7 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
     </button>
   );
   return (
-    <nav class="list" aria-label="端末の一覧">
+    <nav class="list" aria-label="Terminals">
       <header class="bar">
         <span class="avatar" aria-hidden="true">
           &gt;_
@@ -108,7 +108,7 @@ function Spaces({ sources, view, open }: SpacesProps) {
                   data-space={space.id}
                   data-online={online}
                   data-provisional={space.provisional || undefined}
-                  title={space.provisional ? `${name}（アプリにはまだ出ていません）` : undefined}
+                  title={space.provisional ? `${name} (not in the app yet)` : undefined}
                   aria-current={view?.place?.machine === machine && view.place.space.id === space.id}
                   disabled={space.tabs.length === 0}
                   onMouseDown={keepFocus}
@@ -196,9 +196,9 @@ function Agents({ groups, sources, ...choice }: AgentsProps) {
   return (
     <section class="agents" aria-label="Agents">
       <h2 class="caption">Agents</h2>
-      {groups.length === 0 && <p class="notice">タブにエージェントはいません。</p>}
+      {groups.length === 0 && <p class="notice">No agents in tabs.</p>}
       {groups.map(({ kind, agents }) => {
-        const label = kind === "pinned" ? "ピン留め" : STATUS_LABEL[kind];
+        const label = kind === "pinned" ? "Pinned" : STATUS_LABEL[kind];
         return (
           <section key={kind} aria-label={label}>
             <h3 class={`caption ${kind}`}>
@@ -229,9 +229,9 @@ function MachineGroup({ machine, terminals, ...choice }: MachineProps) {
         <span>{MACHINE_LABEL[kind]}</span>
       </summary>
       <MachineNotice machine={machine} />
-      {isEmpty && <p class="notice">動いている端末はありません。</p>}
+      {isEmpty && <p class="notice">No running terminals.</p>}
       {terminals.length > 0 && (
-        <ul aria-label="どのタブにもない端末">
+        <ul aria-label="Terminals not in any tab">
           {terminals.map((listed) => (
             <li key={listed.key}>
               <Row {...choice} listed={listed} name={nameOf(listed.terminal)} detail={folderOf(listed.terminal)} isOnline={kind === "online"} />

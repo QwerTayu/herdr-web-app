@@ -26,34 +26,34 @@ export function AppView({ app }: { app: App }) {
   const state = useStore(app.state);
   switch (state.kind) {
     case "loading":
-      return <p class="message">読み込んでいます。</p>;
+      return <p class="message">Loading…</p>;
     case "unreachable":
       return (
         <div class="message">
-          <p>Hub に届きません。つながるまで試し続けます。</p>
+          <p>Can't reach the Hub. Retrying until it connects.</p>
           <Reload />
         </div>
       );
     case "signInNeeded":
       return (
         <p class="message">
-          ログインが必要です。
+          Login required.
           {state.unregistering &&
-            `${state.unregistering === "all" ? "すべての" : "この"}ブラウザの登録は、まだ外せていません。ログインしてから、もう一度外してください。`}
+            ` ${state.unregistering === "all" ? "Registrations for all browsers haven't" : "This browser's registration hasn't"} been removed yet. Log in, then remove again.`}
           {/* ログインの画面は Hub の手前で出るので、ページを開き直す。 */}
           <button type="button" onClick={() => location.reload()}>
-            ログインする
+            Log in
           </button>
         </p>
       );
     case "misconfigured":
       return (
         <div class="message">
-          <p>Hub の設定が間違っています。</p>
+          <p>The Hub is misconfigured.</p>
           <p class="problem">{state.problem}</p>
-          <p>README の「設定する」を見て、wrangler.jsonc か secret を直してください。</p>
+          <p>Check the setup steps in the README, then fix wrangler.jsonc or the secrets.</p>
           <button type="button" onClick={() => location.reload()}>
-            もう一度試す
+            Try again
           </button>
         </div>
       );
@@ -127,12 +127,12 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
       >
         <Unregister app={app} />
       </Sidebar>
-      <main class="main" aria-label="端末">
+      <main class="main" aria-label="Terminal">
         <div class="top">
           {!wide && (
             <header class="bar">
               <button type="button" class="back" onClick={goToList}>
-                ‹ 一覧
+                ‹ List
               </button>
               {view && <Title view={view} terminals={terminalsOf(view.place?.machine)} pane={active} />}
               {!view && <span class="grow" />}
@@ -188,11 +188,11 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
               );
             })}
           </div>
-          {!opened && <p class="choose">端末を選んでください</p>}
-          {view?.slots.length === 0 && <p class="choose">このタブには何もありません</p>}
+          {!opened && <p class="choose">Choose a terminal</p>}
+          {view?.slots.length === 0 && <p class="choose">Nothing in this tab</p>}
           {!host && (
             <div class="notices left">
-              {opened?.kind === "waiting" && <Waiting machine={opened.machine} online="開いています。" />}
+              {opened?.kind === "waiting" && <Waiting machine={opened.machine} online="Opening…" />}
               {leftNotices()}
             </div>
           )}
@@ -235,12 +235,12 @@ function Foot({ machines, view }: { machines: readonly Machine[]; view: View | n
           </span>
         );
       })}
-      {view && <span class="name">打つ先: {targetName(view)}</span>}
+      {view && <span class="name">Typing to: {targetName(view)}</span>}
     </footer>
   );
 }
 
 function targetName({ active, viewer }: View): string {
   if (active) return nameOfViewed(active);
-  return viewer ? `${viewerName(viewer.viewer)}（ビューアー）` : "なし";
+  return viewer ? `${viewerName(viewer.viewer)} (viewer)` : "None";
 }

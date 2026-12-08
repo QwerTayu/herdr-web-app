@@ -104,8 +104,8 @@ describe.skipIf(!existsSync(CHROME))("既読の印", { timeout: 30_000 }, () => 
 
   test("見えている端末の「完了」は「待機」に変わり、見た回が core に届く。見えていないものは「完了」のまま", async () => {
     await openTab("dev");
-    await until(async () => (await statuses()).includes("t1 待機"));
-    expect(await statuses()).toEqual(["t1 待機", "t2 完了"]);
+    await until(async () => (await statuses()).includes("t1 Idle"));
+    expect(await statuses()).toEqual(["t1 Idle", "t2 Done"]);
     expect(labelled()).toEqual(["t1 herdr.seen=3"]);
   });
 

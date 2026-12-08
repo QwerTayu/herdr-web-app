@@ -15,8 +15,8 @@ import { WriteField } from "./WriteField.tsx";
 
 /** 「貼り付け」で何もできなかったわけを、これだけ見せる。 */
 const HINT_MS = 8_000;
-const NOTHING_TO_PASTE = "クリップボードに文字がありません。画像は、右の「ファイル」から送ってください。";
-const NOT_PASTED = "接続が切れたので、貼り付けていません。もう一度押してください。";
+const NOTHING_TO_PASTE = "The clipboard has no text. To send an image, use Files on the right.";
+const NOT_PASTED = "Not pasted because the connection dropped. Press again.";
 
 type KeyBarProps = {
   readonly pane: Pane | null;
@@ -166,7 +166,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
       <div
         class="keys"
         role="toolbar"
-        aria-label="特別なキー"
+        aria-label="Special keys"
         onMouseDown={keepFocus}
         onContextMenu={keepFocus}
         onTouchStart={(event) => pages.current && takeEdgeTouch(event, pages.current)}
@@ -183,12 +183,12 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
               <Key label="Ctrl+C" face="^C" disabled={offline} press={() => keys.pressControl("c")} />
               <Key label="Tab" disabled={offline} press={() => keys.press("tab")} />
               <Key label="Shift+Tab" face={<ShiftTab />} disabled={offline} press={() => keys.press("backtab")} />
-              <Key label="矢印" face={<Icon name="arrows" />} aria-expanded={arrows} press={() => setArrows(!arrows)} />
+              <Key label="Arrows" face={<Icon name="arrows" />} aria-expanded={arrows} press={() => setArrows(!arrows)} />
             </div>
             <div class="page">
-              <Key label="貼り付け" face="貼付" disabled={offline} press={pasteToTerminal} />
+              <Key label="Paste" face="Paste" disabled={offline} press={pasteToTerminal} />
               <Key
-                label="入力欄"
+                label="Input"
                 face={<Icon name="write" />}
                 aria-pressed={writing}
                 press={writing ? () => toggleFocus(openField) : openField}
@@ -211,12 +211,12 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
         <div class="fixed">
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
           <Key
-            label="キーボード"
+            label="Keyboard"
             face={<Icon name={typing && !writing ? "hideKeyboard" : "keyboard"} />}
             aria-pressed={typing && !writing}
             press={writing ? closeField : () => toggleFocus(() => pane.focus())}
           />
-          <Key label="ファイル" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
+          <Key label="Files" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
         </div>
       </div>
     </>

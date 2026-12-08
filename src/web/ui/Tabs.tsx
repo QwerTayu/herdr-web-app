@@ -34,7 +34,7 @@ function Tab({ name, status, icon, isCurrent, press, provisional = false }: TabP
       ref={button}
       aria-current={isCurrent}
       data-provisional={provisional || undefined}
-      title={provisional ? `${name}（アプリにはまだ出ていません）` : undefined}
+      title={provisional ? `${name} (not in the app yet)` : undefined}
       onMouseDown={keepFocus}
       onClick={press}
     >
@@ -59,7 +59,7 @@ type TabRowProps = {
 export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go, plus }: TabRowProps) {
   if (!plus && space.tabs.length < 2) return null;
   return (
-    <nav class="tabs" aria-label="タブ">
+    <nav class="tabs" aria-label="Tabs">
       {space.tabs.map((tab) => {
         const lead = leadOf(tab, terminals);
         const viewer = firstViewerOf(tab);
@@ -91,7 +91,7 @@ export function TerminalRow({ view, workspace, go }: TerminalRowProps) {
   const choices = choicesOf(view);
   if (!choices.some((choice) => (choice.kind === "terminal" ? choice.terminal : choice.viewer).key !== current)) return null;
   return (
-    <nav class="tabs terminals" aria-label="タブの中の端末">
+    <nav class="tabs terminals" aria-label="Terminals in the tab">
       {choices.map((choice) => {
         if (choice.kind === "viewer") {
           const { key, viewer } = choice.viewer;

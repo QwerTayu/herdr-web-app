@@ -31,13 +31,13 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave, 
     setEmpty(field.current.value === "");
   }, [uncertain]);
   return (
-    <div class="card" role="group" aria-label="入力欄" onMouseDown={(event) => event.target !== field.current && keepFocus(event)}>
+    <div class="card" role="group" aria-label="Input" onMouseDown={(event) => event.target !== field.current && keepFocus(event)}>
       <textarea
         ref={field}
         rows={1}
         defaultValue={draft}
-        aria-label="端末に入れる文"
-        placeholder="メッセージかコマンド"
+        aria-label="Text to send to the terminal"
+        placeholder="Message or command"
         autocapitalize="off"
         // 小文字の autocorrect は、Preact が真偽値のプロパティに入れるので、"off" が "on" になる。
         autoCorrect="off"
@@ -65,10 +65,10 @@ export function WriteField({ pane, field, offline, onFocus, send, paste, leave, 
           else if (!event.repeat && !offline) send();
         }}
       />
-      <button type="button" class="paste" aria-label="入力欄に貼り付け" onClick={paste}>
+      <button type="button" class="paste" aria-label="Paste into input" onClick={paste}>
         <Icon name="paste" />
       </button>
-      <button type="button" class="enter" aria-label={empty ? "Enter" : "端末に入れる"} disabled={offline} onClick={send}>
+      <button type="button" class="enter" aria-label={empty ? "Enter" : "Send to terminal"} disabled={offline} onClick={send}>
         <Icon name="enter" />
       </button>
       {children}

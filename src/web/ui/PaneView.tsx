@@ -57,7 +57,7 @@ export function PaneView({ pane, viewed, rect, active, head, children }: Props) 
               <button
                 type="button"
                 class="zoom"
-                aria-label={head.zoomed ? "元の並びに戻す" : "拡大する"}
+                aria-label={head.zoomed ? "Restore layout" : "Maximize pane"}
                 onClick={(event) => {
                   event.stopPropagation();
                   head.toggleZoom?.();
@@ -100,9 +100,9 @@ export function OtherPlace({ rect }: { rect: Rect }) {
     <section class="slot" style={placeStyle(rect)}>
       <div class="pane">
         <header class="head">
-          <span class="name">表示できない場所</span>
+          <span class="name">Can't show this pane</span>
         </header>
-        <p class="notice">この場所は、ブラウザでは表示できません。</p>
+        <p class="notice">This pane can't be shown in the browser.</p>
       </div>
     </section>
   );

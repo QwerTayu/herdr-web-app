@@ -4,10 +4,10 @@ import { type Program, programOf } from "../programs.ts";
 import { Icon } from "./Icon.tsx";
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
-  blocked: "入力待ち",
-  done: "完了",
-  working: "作業中",
-  idle: "待機",
+  blocked: "Needs you",
+  done: "Done",
+  working: "Working",
+  idle: "Idle",
 };
 
 type MarkProps = {

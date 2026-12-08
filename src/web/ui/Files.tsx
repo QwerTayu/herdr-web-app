@@ -103,7 +103,7 @@ export function LeftNotices({ left, sources, back }: LeftProps) {
         return (
           <SendingNotice key={key} files={files} back={back}>
             <p class="to">
-              送り先: <span class="name">{name}</span> <small>{folder}</small> {isShared && <small class="id">{id}</small>}
+              Sending to: <span class="name">{name}</span> <small>{folder}</small> {isShared && <small class="id">{id}</small>}
             </p>
           </SendingNotice>
         );
@@ -129,33 +129,33 @@ export function SendingNotice({ files, back, children }: SendingProps) {
     <div class="sending" role="status" ref={notice} onMouseDown={keepFocus}>
       {state.kind === "waiting" && (
         <p class="notice">
-          <span>つながったら、ファイルを送ります。</span>
+          <span>Files will be sent once connected.</span>
           <button type="button" onClick={() => files.cancel()}>
-            やめる
+            Cancel
           </button>
         </p>
       )}
       {state.kind === "sending" && (
         <p class="notice late">
-          <span>ファイルを送っています{state.total > 1 && `（${state.index}/${state.total}）`}</span>
+          <span>Sending files{state.total > 1 && ` (${state.index}/${state.total})`}…</span>
           <progress aria-hidden="true" value={state.progress ?? undefined} />
           <button type="button" onClick={() => files.cancel()}>
-            やめる
+            Cancel
           </button>
         </p>
       )}
       {state.kind === "asking" && (
         <div class="notice" role="group" aria-labelledby={question}>
           <p class="text" id={question}>
-            このブラウザでは、{state.names.map(quote).join("")}から、撮った場所や日時の記録を除けません。送ると、記録も一緒に届きます。
+            This browser can't strip the location and date metadata from {state.names.map(quote).join(", ")}. If you send it, the metadata goes along.
           </p>
           <div class="actions">
-            <kbd>F6 で選ぶ</kbd>
+            <kbd>F6 to choose</kbd>
             <button type="button" onClick={() => files.decide(false)}>
-              送らない
+              Don't send
             </button>
             <button type="button" onClick={() => files.decide(true)}>
-              そのまま送る
+              Send anyway
             </button>
           </div>
         </div>
@@ -164,7 +164,7 @@ export function SendingNotice({ files, back, children }: SendingProps) {
         <div class="notice">
           <div class="text">
             {children}
-            {state.sent > 0 && <p>{state.sent} つは送りました。</p>}
+            {state.sent > 0 && <p>{state.sent} sent.</p>}
             {Object.entries(Object.groupBy(state.failures, explain)).map(([why, failures = []]) => (
               <p key={why}>
                 {namesOf(failures)}: {why}
@@ -174,11 +174,11 @@ export function SendingNotice({ files, back, children }: SendingProps) {
           <div class="actions">
             {state.retriable && (
               <button type="button" onClick={() => files.retry()}>
-                もう一度送る
+                Send again
               </button>
             )}
             <button type="button" onClick={() => files.cancel()}>
-              閉じる
+              Close
             </button>
           </div>
         </div>
@@ -188,27 +188,27 @@ export function SendingNotice({ files, back, children }: SendingProps) {
 }
 
 const WHY: Record<Exclude<Failure["why"], "refused">, string> = {
-  folder: "フォルダは送れません。zip などの 1 つのファイルにまとめてください。",
-  empty: "空のファイルなので、送っていません。",
-  tooBig: "8 MB を超えるので、送っていません。",
-  unreadable: "読めなかったので、送っていません。",
-  left: "端末を離れたので、送っていません。",
-  disconnected: "接続が切れたので、送れませんでした。",
-  uncertain: "届いたかどうかわかりません。場所は貼り付けていません。",
-  ended: "端末が終わっているので、送れませんでした。",
+  folder: "Folders can't be sent. Put them in a single file such as a zip.",
+  empty: "Not sent: the file is empty.",
+  tooBig: "Not sent: it's over 8 MB.",
+  unreadable: "Not sent: couldn't read it.",
+  left: "Not sent: you left the terminal.",
+  disconnected: "Couldn't send: the connection dropped.",
+  uncertain: "Couldn't tell whether it arrived. The path wasn't pasted.",
+  ended: "Couldn't send: the terminal has ended.",
 };
 
 const explain = (failure: Failure): string =>
-  failure.why === "refused" ? `送れませんでした。${failure.message}` : WHY[failure.why];
+  failure.why === "refused" ? `Couldn't send. ${failure.message}` : WHY[failure.why];
 
 /** 長い名前は、初めと、拡張子のある終わりだけを出す。 */
 function quote(name: string): string {
   const chars = [...name.normalize("NFC")];
-  return `「${chars.length > 24 ? `${chars.slice(0, 14).join("")}…${chars.slice(-9).join("")}` : name}」`;
+  return `“${chars.length > 24 ? `${chars.slice(0, 14).join("")}…${chars.slice(-9).join("")}` : name}”`;
 }
 
 /** 同じわけのものが多いときは、初めの 2 つだけを名前で出す。 */
 function namesOf(failures: readonly Failure[]): string {
   const names = failures.slice(0, 2).map(({ name }) => quote(name));
-  return names.join("") + (failures.length > 2 ? `ほか ${failures.length - 2} つ` : "");
+  return names.join(", ") + (failures.length > 2 ? `, and ${failures.length - 2} more` : "");
 }

@@ -4,10 +4,10 @@ import type { Arrow } from "../keys.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 
 const ARROWS = [
-  { arrow: "up", label: "上" },
-  { arrow: "left", label: "左" },
-  { arrow: "down", label: "下" },
-  { arrow: "right", label: "右" },
+  { arrow: "up", label: "Up" },
+  { arrow: "left", label: "Left" },
+  { arrow: "down", label: "Down" },
+  { arrow: "right", label: "Right" },
 ] as const satisfies readonly { arrow: Arrow & IconName; label: string }[];
 
 type Props = { readonly keys: BarKeys; readonly disabled: boolean; readonly close: () => void };
@@ -22,7 +22,7 @@ export function ArrowPad({ keys, disabled, close }: Props) {
     return () => document.removeEventListener("pointerdown", closeBy, { capture: true });
   }, []);
   return (
-    <div class="pad" role="group" aria-label="矢印">
+    <div class="pad" role="group" aria-label="Arrows">
       {ARROWS.map(({ arrow, label }) => (
         <ArrowButton key={arrow} keys={keys} arrow={arrow} label={label} disabled={disabled} />
       ))}
