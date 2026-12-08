@@ -362,6 +362,22 @@ The screen sends something at least every 3 minutes even while you are idle. It 
 
 When the browser closes, the Hub waits at most 1 second to finish handing `hc connect` the input it has, then cuts the SSH. Input it could not hand over in that second does not arrive.
 
+### Read the logs
+
+`observability` in `wrangler.example.jsonc` keeps what the Worker writes to the console. Read it in the Cloudflare dashboard: **Workers & Pages**, your Worker, **Observability**. Lines are kept for 7 days. `head_sampling_rate` is the share of requests kept, from 0 to 1, and the example keeps all of them so that something that happens once a day is not missed. `npx wrangler tail` still shows the same lines live.
+
+What a log line can say:
+
+| Line | When |
+|---|---|
+| `<reason> (<code>): <detail>` | A connection to a machine ended other than cleanly. The reason and code are the ones in the table above, and the detail is the SSH error, the `hc connect` exit code, or the number of unsent bytes |
+| `The Hub is misconfigured: <what>` | A value in `wrangler.jsonc` is missing, malformed, or still the example. The text names the field, not its value |
+| `Rejected the Access JWT: <why>` | An Access token did not verify. The text names the claim or the algorithm, never the token |
+| `Registration refused: <kind>, mistake #<n> in a row` | A wrong or reused authenticator code. The code is not logged |
+| `Couldn't answer the request: <error>` | The request failed before it reached a machine |
+
+No line carries the SSH private key, the authenticator secret, a cookie, an Access token or a registration token. A machine's address can appear inside an SSH error detail, so keep the logs as private as `wrangler.jsonc`.
+
 ### Check it
 
 `npm test` runs the Worker, built from `wrangler.example.jsonc`, in workerd, and connects it to a throwaway sshd on 127.0.0.1. It uses `/usr/sbin/sshd` and `ssh-keygen`. The sshd runs with your own permissions and touches neither `~/.ssh` nor `/etc/ssh`. The gates' tests run the production entry too, and only Access's public keys are answered by the test, outside the Worker.

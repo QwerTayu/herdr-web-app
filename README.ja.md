@@ -362,6 +362,22 @@ WebSocket は、SSH の準備ができる前から送ってよい。閉じると
 
 ブラウザが閉じると、Hub は、それまでに届いた入力を `hc connect` に渡し終えるのを、長くても 1 秒だけ待って SSH を切る。1 秒で渡しきれなかった入力は届かない。
 
+### ログを読む
+
+`wrangler.example.jsonc` の `observability` は、Worker が console に書いたものを Cloudflare に残す。読むのは、ダッシュボードの **Workers & Pages** から、この Worker の **Observability**。残るのは 7 日ぶん。`head_sampling_rate` は、ログに残すリクエストの割合（0 から 1）で、例では、1 日に 1 度しか起きないことを取りこぼさないように、全部を残す。`npx wrangler tail` でも、同じ行をその場で見られる。
+
+ログに出るもの:
+
+| 行 | いつ |
+|---|---|
+| `<理由> (<コード>): <詳しく>` | マシンとの接続が、ふつうでない終わり方をした。理由とコードは上の表のもので、詳しくは SSH のエラー、`hc connect` の終了コード、送れずに溜まったバイト数 |
+| `The Hub is misconfigured: <何が>` | `wrangler.jsonc` の値が、足りないか、形が違うか、例のまま。出るのは項目の名前で、中身は出ない |
+| `Rejected the Access JWT: <わけ>` | Access の JWT を確かめられなかった。出るのは claim や方式の名前で、JWT そのものは出ない |
+| `Registration refused: <種類>, mistake #<回数> in a row` | 認証アプリの番号が違うか、使い回された。番号そのものは出ない |
+| `Couldn't answer the request: <エラー>` | マシンに届く前に、リクエストが失敗した |
+
+SSH の秘密鍵・認証アプリの種・Cookie・Access の JWT・登録のトークンは、どの行にも出ない。SSH のエラーの中にマシンのアドレスが出ることはあるので、ログは `wrangler.jsonc` と同じに扱う。
+
 ### 確かめる
 
 `npm test` は、`wrangler.example.jsonc` から組み立てた Worker を workerd で動かし、127.0.0.1 に立てた使い捨ての sshd につなぐ。`/usr/sbin/sshd` と `ssh-keygen` を使う。sshd は自分の権限で動き、`~/.ssh` と `/etc/ssh` には触らない。門番のテストも本番の入口を動かし、Access の公開鍵だけを、Worker の外でテストが答える。

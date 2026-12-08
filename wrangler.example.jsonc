@@ -18,6 +18,12 @@
   // /api と /ws は、同じ名前の画面のファイルがあっても、必ず Worker が受ける
   "assets": { "directory": "./dist/web", "run_worker_first": ["/api/*", "/ws/*"] },
 
+  // Worker が console に書いたものを Cloudflare に残し、ダッシュボードの Observability で読む。
+  // 残るのは 7 日ぶん。中身は README の「ログに出るもの」のとおりで、秘密の値は入らない。
+  // head_sampling_rate は、ログに残すリクエストの割合（0 から 1、既定は 1）。
+  // 1 のままにするのは、まれにしか起きないこと（CPU 時間の超過や、切れたわけ）を取りこぼさないため。
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+
   "vars": {
     // Access のアプリ。この team がこのアプリのために出した JWT だけを通す。
     // team のドメインは https:// を付けずに書く。AUD は、アプリの画面の「Application Audience (AUD) Tag」。

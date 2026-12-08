@@ -281,6 +281,14 @@ Open `http://127.0.0.1:8787` in a browser on the same machine. This uses a local
 
 To work on the screen without any Cloudflare account at all, `npm run dev:web` serves it against the herdr-core on this machine.
 
+## Read the logs
+
+`observability` is on in `wrangler.example.jsonc`, so what the Worker writes to the console is kept and can be read later. Open the Cloudflare dashboard, go to **Workers & Pages**, pick this Worker, and select **Observability**. Lines stay for 7 days. `head_sampling_rate` is the share of requests kept, from 0 to 1; the example keeps all of them, which is what you want for something that happens a few times a day, such as a CPU time limit being exceeded.
+
+`npx wrangler tail` shows the same lines, but only while it is running. Observability is how you look at yesterday.
+
+"Read the logs" in [README.md](../README.md) lists every line the Worker can write. No line carries the SSH private key, the authenticator secret, a cookie, an Access token or a registration token, but a machine's address can appear inside an SSH error, so keep the logs as private as `wrangler.jsonc`.
+
 ## If something does not work
 
 | What you see | Where to look |
