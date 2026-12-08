@@ -2059,3 +2059,169 @@ small {
 .made > .notice button {
   background: var(--panel);
 }
+
+/* 端末のパスを押したときの開き方を選ぶ小窓（open-choice）と、ブラウザだけの重ねビューアー窓。 */
+.dialog.open-choice {
+  height: auto;
+  gap: 8px;
+}
+
+.dialog.open-choice .choice-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dialog.open-choice .choice-head h2 {
+  flex: none;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice-path {
+  color: var(--dim);
+  font: 11.5px/1.4 var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.choice-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: var(--panel);
+  text-align: left;
+}
+
+.choice-option:not(:disabled):hover {
+  background: var(--hover);
+}
+
+.choice-option:focus-visible {
+  background: var(--selected);
+  outline: 1px solid var(--accent);
+}
+
+.choice-option:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.choice-num {
+  flex: none;
+  width: 18px;
+  color: var(--dim);
+  font-size: 12px;
+  text-align: center;
+}
+
+.choice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.choice-label {
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.choice-hint {
+  color: var(--dim);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog.open-choice.sheet .choice-option {
+  min-height: 48px;
+  border-radius: 10px;
+}
+
+.dialog.open-choice.sheet .choice-label {
+  font-size: 14px;
+}
+
+.viewer-dialog {
+  position: fixed;
+  z-index: 41;
+  left: 50%;
+  top: calc(var(--view-top, 0px) + var(--view-height, 100dvh) / 2);
+  width: min(1120px, calc(100% - 48px));
+  height: min(840px, calc(var(--view-height, 100dvh) * 0.88));
+  transform: translate(-50%, -50%);
+  container: viewer / inline-size;
+  outline: none;
+}
+
+.viewer-dialog > .pane {
+  height: 100%;
+  border: 1px solid var(--input);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 40px #000a;
+}
+
+.viewer-dialog .viewer-close {
+  font-size: 18px;
+  line-height: 1;
+  margin-left: auto;
+}
+
+.viewer-dialog .head > .tools + .viewer-close {
+  margin-left: 0;
+}
+
+.viewer-dialog.sheet-viewer {
+  left: 0;
+  top: var(--view-top, 0px);
+  width: 100%;
+  height: var(--view-height, 100dvh);
+  transform: none;
+}
+
+.viewer-dialog.sheet-viewer > .pane {
+  border: 0;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.viewer-dialog.sheet-viewer .head {
+  height: 44px;
+  padding-left: calc(12px + var(--left));
+  padding-right: calc(6px + var(--right));
+}
+
+.viewer-dialog.sheet-viewer .head .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-dialog.sheet-viewer .viewer-close {
+  width: 44px;
+  height: 44px;
+}
+
+.viewer-dialog.sheet-viewer .keys {
+  display: flex;
+}

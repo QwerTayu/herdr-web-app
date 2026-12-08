@@ -24,12 +24,14 @@ export {
   MAX_READ_BYTES,
   MAX_REMOTE_BYTES,
   parentFolder,
+  type Ran,
   type ReadOptions,
   readAbsolutePath,
   readFile,
   readHttpUrl,
   readText,
   resolveRelativePath,
+  run,
   stampOf,
 } from "./file.ts";
 export { type CloseReason, type Display, encodeFrame, type Frame, FrameDecoder } from "./frame.ts";

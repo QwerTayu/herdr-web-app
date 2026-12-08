@@ -1,0 +1,370 @@
+import { type AbsolutePath, readAbsolutePath } from "../protocol/index.ts";
+
+// 端末の画面に出たローカルのパスを、行の中から見つけて、絶対パスに直す。
+// xterm.js のリンク（PC の Cmd/Ctrl+クリック）と、指での長押しの両方から使う。
+
+/** 端末の 1 行（折り返しをつないだ論理行）の中で見つけたパス候補。`start`・`end` は文字列のインデックス（end は含まない）。 */
+export type FoundPath = {
+  readonly start: number;
+  readonly end: number;
+  /** 画面に出ている文字列（行番号などを含む）。 */
+  readonly text: string;
+  /** 行番号やエスケープを外した、解決前のパス。 */
+  readonly path: string;
+};
+
+/** ビューアーで開ける拡張子。`/` のない単体のファイル名でも、相対パスとして拾う。 */
+const VIEWER_FILE = /^[^/\s]+\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico|pdf|md|markdown|mdown|mkd)$/i;
+
+/** URL として読み飛ばす先頭。スキームのあとのパスを誤って拾わないようにする。 */
+const URL_HEAD = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|mailto:|data:|javascript:|tel:)/i;
+
+/** 数字と `/` だけ（日付や分数）はパスとみなさない。 */
+const ONLY_NUMBERS = /^\d+(?:\/\d+)+$/;
+
+/** 末尾から外す句読点・閉じ括弧（ただし開き括弧と釣り合うものは残す）。 */
+const TRAILING_PUNCT = /[.,;:!?'"`>）］｝、。・]/;
+const BRACKET_PAIRS: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{" };
+
+/**
+ * 論理行からローカルのパス候補をすべて見つける。
+ * - URL（`http://...`・`https://...`・`file://...` など）は対象外。
+ * - 引用符（`'...'`・`"..."`）で囲まれた空白入りのパス、`\ ` でエスケープされた空白、日本語の名前を拾う。
+ * - 末尾の `:12`・`:12:3` のような行番号・列番号は範囲に含めつつ、`path` からは外す。
+ */
+export function findPathsInLine(line: string): readonly FoundPath[] {
+  const found: FoundPath[] = [];
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i] ?? "";
+    if (isSpace(ch)) {
+      i++;
+      continue;
+    }
+
+    // 引用符で囲まれたパス（空白入りを含む）
+    if (ch === '"' || ch === "'") {
+      const close = findClosingQuote(line, i, ch);
+      if (close > i + 1) {
+        const innerStart = i + 1;
+        const inner = line.slice(innerStart, close);
+        const parsed = parseCandidate(inner, true);
+        if (parsed) {
+          found.push({
+            start: innerStart + parsed.offset,
+            end: innerStart + parsed.offset + parsed.length,
+            text: inner.slice(parsed.offset, parsed.offset + parsed.length),
+            path: parsed.path,
+          });
+          i = close + 1;
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    // 空白（ただし `\ ` はエスケープ空白として続ける）までのトークンを読む
+    const tokenStart = i;
+    while (i < line.length) {
+      const c = line[i] ?? "";
+      if (c === "\\" && i + 1 < line.length && line[i + 1] === " ") {
+        i += 2;
+        continue;
+      }
+      if (isSpace(c) || c === '"' || c === "'") break;
+      i++;
+    }
+    const token = line.slice(tokenStart, i);
+    if (!token) continue;
+
+    // トークン全体が URL なら読み飛ばす
+    if (URL_HEAD.test(stripLeadingWrappers(token).rest)) continue;
+
+    // `key=/path/to/file` や `--out=./a.png` のように `=` の後ろにパスが続く形も拾う
+    const candidate = extractFromToken(token);
+    if (!candidate) continue;
+    found.push({
+      start: tokenStart + candidate.offset,
+      end: tokenStart + candidate.offset + candidate.length,
+      text: token.slice(candidate.offset, candidate.offset + candidate.length),
+      path: candidate.path,
+    });
+  }
+
+  return found;
+}
+
+function isSpace(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\u3000";
+}
+
+function findClosingQuote(line: string, openAt: number, quote: string): number {
+  for (let i = openAt + 1; i < line.length; i++) {
+    if (line[i] === "\\" && quote === '"' && i + 1 < line.length) {
+      i++;
+      continue;
+    }
+    if (line[i] === quote) return i;
+  }
+  return -1;
+}
+
+function stripLeadingWrappers(token: string): { readonly offset: number; readonly rest: string } {
+  let offset = 0;
+  while (offset < token.length && /^[([<{（［｛「『`'"]/.test(token[offset] ?? "")) offset++;
+  return { offset, rest: token.slice(offset) };
+}
+
+function extractFromToken(token: string): { readonly offset: number; readonly length: number; readonly path: string } | null {
+  const { offset, rest } = stripLeadingWrappers(token);
+  if (!rest || URL_HEAD.test(rest)) return null;
+
+  // まずトークンそのままを候補として試す
+  const direct = parseCandidate(rest, false);
+  if (direct) return { offset: offset + direct.offset, length: direct.length, path: direct.path };
+
+  // `foo=/path/to/file` や `--flag=./a.png`・`file:/abs/path` のような区切りの後ろを試す
+  const eq = rest.indexOf("=");
+  if (eq >= 0 && eq + 1 < rest.length) {
+    const afterEq = rest.slice(eq + 1);
+    if (!URL_HEAD.test(afterEq) && /^(?:\/|~\/|\.\.?\/)/.test(afterEq)) {
+      const sub = parseCandidate(afterEq, false);
+      if (sub) return { offset: offset + eq + 1 + sub.offset, length: sub.length, path: sub.path };
+    }
+  }
+  return null;
+}
+
+function parseCandidate(raw: string, quoted: boolean): { readonly offset: number; readonly length: number; readonly path: string } | null {
+  if (!raw || raw.includes("\0") || URL_HEAD.test(raw)) return null;
+
+  // 末尾の句読点や釣り合わない閉じ括弧を剥がす（引用符内はそのまま）
+  let end = raw.length;
+  if (!quoted) {
+    while (end > 0) {
+      const last = raw[end - 1] ?? "";
+      const opener = BRACKET_PAIRS[last];
+      if (opener) {
+        const body = raw.slice(0, end);
+        const opens = countChar(body, opener);
+        const closes = countChar(body, last);
+        if (closes > opens) {
+          end--;
+          continue;
+        }
+      } else if (TRAILING_PUNCT.test(last)) {
+        end--;
+        continue;
+      }
+      break;
+    }
+  }
+
+  const trimmed = raw.slice(0, end);
+  if (!trimmed) return null;
+
+  // 末尾の `:12` や `:12:3`（行番号・列番号）を外してパス本体を取り出す
+  const lineCol = /:(\d+)(?::(\d+))?$/.exec(trimmed);
+  const pathRaw = lineCol ? trimmed.slice(0, lineCol.index) : trimmed;
+  if (!pathRaw) return null;
+
+  // 非引用トークンの `\ ` を通常のスペースへ戻す
+  const unescaped = quoted ? pathRaw : pathRaw.replaceAll("\\ ", " ");
+  if (!isLikelyPath(unescaped)) return null;
+
+  return { offset: 0, length: end, path: unescaped };
+}
+
+function countChar(text: string, target: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) if (text[i] === target) count++;
+  return count;
+}
+
+function isLikelyPath(path: string): boolean {
+  if (path === "" || path === "/" || path === "." || path === ".." || path === "./" || path === "../" || path === "~/") return false;
+  // プロトコル相対 `//...` やオプション `-...` や制御文字入りは除外
+  if (path.startsWith("//") || path.startsWith("-") || /[\x00-\x1f\x7f]/.test(path)) return false;
+  if (URL_HEAD.test(path) || path.includes("://")) return false;
+
+  if (path.startsWith("/")) {
+    // `/` の直後に空白や記号だけのものは除外（例: `/ ` や `/*` 単独）
+    return path.length >= 2 && !/^\/[*?]+$/.test(path);
+  }
+  if (path.startsWith("~/")) return path.length >= 3;
+  if (path.startsWith("./") || path.startsWith("../")) {
+    const rest = path.replace(/^(?:\.\.?\/)+/, "");
+    return rest !== "";
+  }
+  if (path.includes("/")) {
+    if (ONLY_NUMBERS.test(path)) return false;
+    // 先頭か末尾が空でない、ふつうの相対パス（例: `src/web/app.ts`・`資料/図.png`）
+    const parts = path.split("/");
+    return parts.length >= 2 && parts[0] !== "" && !parts.every((part) => part === "" || part === "." || part === "..");
+  }
+  return VIEWER_FILE.test(path);
+}
+
+export type PathBase = {
+  /** 端末が今いるフォルダ（相対パスの基準）。 */
+  readonly cwd: string | null;
+  /** マシンのホームフォルダ（`~/` の基準）。 */
+  readonly home: string | null;
+};
+
+/**
+ * 端末で見つけたパス文字列を、基準フォルダから絶対パスに直し、`readAbsolutePath` で確かめる。
+ * 解決できないか、決まりに合わないものは null。
+ */
+export function resolveTerminalPath(rawPath: string, { cwd, home }: PathBase): AbsolutePath | null {
+  if (!rawPath || rawPath.includes("\0") || rawPath.startsWith("-")) return null;
+  let combined: string;
+  if (rawPath.startsWith("/")) {
+    combined = rawPath;
+  } else if (rawPath.startsWith("~/")) {
+    const validHome = readAbsolutePath(home);
+    if (!validHome) return null;
+    combined = `${validHome.replace(/\/+$/, "")}/${rawPath.slice(2)}`;
+  } else {
+    const validCwd = readAbsolutePath(cwd);
+    if (!validCwd) return null;
+    combined = `${validCwd.replace(/\/+$/, "")}/${rawPath}`;
+  }
+  const normalized = normalizeAbsolutePath(combined);
+  return normalized ? readAbsolutePath(normalized) : null;
+}
+
+/** 絶対パスの中の `.` と `..` と重複する `/` を整理する。ルートより上に抜けるものは null。 */
+function normalizeAbsolutePath(input: string): string | null {
+  if (!input.startsWith("/")) return null;
+  const parts: string[] = [];
+  for (const segment of input.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(segment);
+    }
+  }
+  return parts.length === 0 ? null : `/${parts.join("/")}`;
+}
+
+/** xterm.js の `IBuffer` から論理行の文字列とセル位置を作るための最小インターフェース。 */
+export type BufferCellLike = {
+  getChars(): string;
+  getWidth(): number;
+};
+
+export type BufferLineLike = {
+  readonly isWrapped: boolean;
+  readonly length: number;
+  getCell(x: number): BufferCellLike | undefined;
+};
+
+export type BufferLike = {
+  readonly length: number;
+  getLine(y: number): BufferLineLike | undefined;
+};
+
+/** 1-based の端末セル位置（xterm.js の `IBufferCellPosition` と同じ）。 */
+export type CellPos = { readonly x: number; readonly y: number };
+
+export type LogicalLine = {
+  readonly text: string;
+  /** `text` の各文字インデックスに対応する開始セル（1-based）。 */
+  readonly starts: readonly CellPos[];
+  /** `text` の各文字インデックスに対応する終了セル（1-based。全角文字なら start.x + 1）。 */
+  readonly ends: readonly CellPos[];
+};
+
+/**
+ * 折り返した行（`isWrapped`）をつないで 1 本の論理行とセル位置の対応表を作る。
+ * `row` は 0-based のバッファ行番号。
+ */
+export function collectLogicalLine(buffer: BufferLike, row: number): LogicalLine | null {
+  const current = buffer.getLine(row);
+  if (!current) return null;
+
+  let first = row;
+  while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
+
+  let last = row;
+  while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last++;
+
+  let text = "";
+  const starts: CellPos[] = [];
+  const ends: CellPos[] = [];
+
+  for (let y = first; y <= last; y++) {
+    const line = buffer.getLine(y);
+    if (!line) continue;
+    // 論理行の最後の物理行だけ、右端の空きセルを落とす。途中の行は折り返しなので右端まで読む。
+    let limit = line.length;
+    if (y === last) {
+      while (limit > 0) {
+        const cell = line.getCell(limit - 1);
+        const chars = cell?.getChars() ?? "";
+        const width = cell?.getWidth() ?? 1;
+        if (width === 0) {
+          limit--;
+          continue;
+        }
+        if (chars === "" || chars === " ") limit--;
+        else break;
+      }
+    }
+    for (let x = 0; x < limit; x++) {
+      const cell = line.getCell(x);
+      if (!cell) continue;
+      const width = cell.getWidth();
+      if (width === 0) continue; // 全角文字の 2 セル目
+      const chars = cell.getChars() || " ";
+      const startPos: CellPos = { x: x + 1, y: y + 1 };
+      const endPos: CellPos = { x: x + Math.max(1, width), y: y + 1 };
+      text += chars;
+      for (let k = 0; k < chars.length; k++) {
+        starts.push(startPos);
+        ends.push(endPos);
+      }
+    }
+  }
+
+  return { text, starts, ends };
+}
+
+export type BufferLink = {
+  readonly start: CellPos;
+  readonly end: CellPos;
+  readonly text: string;
+  readonly path: string;
+};
+
+/** `bufferRow`（0-based）を含む論理行から、xterm.js の 1-based セル範囲付きのパス候補を返す。 */
+export function findLinksInBuffer(buffer: BufferLike, bufferRow: number): readonly BufferLink[] {
+  const logical = collectLogicalLine(buffer, bufferRow);
+  if (!logical || logical.text === "") return [];
+  const results: BufferLink[] = [];
+  for (const match of findPathsInLine(logical.text)) {
+    const start = logical.starts[match.start];
+    const end = logical.ends[match.end - 1];
+    if (!start || !end) continue;
+    results.push({ start, end, text: match.text, path: match.path });
+  }
+  return results;
+}
+
+/** 指定のセル（1-based `x`, `y`）の上にあるパス候補を返す。タッチ長押しから使う。 */
+export function findLinkAtCell(buffer: BufferLike, pos: CellPos): BufferLink | null {
+  const links = findLinksInBuffer(buffer, pos.y - 1);
+  return links.find((link) => isCellInRange(pos, link.start, link.end)) ?? null;
+}
+
+function isCellInRange(pos: CellPos, start: CellPos, end: CellPos): boolean {
+  if (pos.y < start.y || pos.y > end.y) return false;
+  if (pos.y === start.y && pos.x < start.x) return false;
+  if (pos.y === end.y && pos.x > end.x) return false;
+  return true;
+}

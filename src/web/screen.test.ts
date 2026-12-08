@@ -1,10 +1,11 @@
-import type { Terminal as Xterm } from "@xterm/xterm";
+import type { ILink, ILinkProvider, Terminal as Xterm } from "@xterm/xterm";
 import { expect, test, vi } from "vitest";
 import type { AttachStream } from "../protocol/index.ts";
-import { Screen } from "./screen.ts";
+import { isLinkModifier, Screen } from "./screen.ts";
 import { terminal } from "./test/fake-hub.ts";
 
 const created: Xterm[] = vi.hoisted(() => []);
+const providers: ILinkProvider[] = vi.hoisted(() => []);
 vi.mock("@xterm/xterm", async (importOriginal) => {
   const original = await importOriginal<typeof import("@xterm/xterm")>();
   return {
@@ -13,6 +14,10 @@ vi.mock("@xterm/xterm", async (importOriginal) => {
         super(options);
         created.push(this);
       }
+      override registerLinkProvider(provider: ILinkProvider) {
+        providers.push(provider);
+        return super.registerLinkProvider(provider);
+      }
     },
   };
 });
@@ -20,6 +25,7 @@ vi.mock("@xterm/xterm", async (importOriginal) => {
 function show() {
   const typed: string[] = [];
   const replied: string[] = [];
+  const opened: string[] = [];
   let receive: (data: Uint8Array) => void = () => {};
   let consumed = 0;
   const stream: AttachStream = {
@@ -46,14 +52,18 @@ function show() {
     pastedFiles() {},
     focused() {},
     fitted() {},
+    openPath: (raw) => opened.push(raw),
   });
   screen.show(stream);
   const xterm = created.at(-1);
-  if (!xterm) throw new Error("xterm が作られていない");
+  const provider = providers.at(-1);
+  if (!xterm || !provider) throw new Error("xterm が作られていない");
   return {
     xterm,
+    provider,
     typed,
     replied,
+    opened,
     /** プログラムの出力が届き、xterm が読み終えるまで待つ。 */
     async output(text: string) {
       const before = consumed;
@@ -91,4 +101,40 @@ test("プログラムがフォーカスの報告を頼んでも、xterm の報�
   const { typed, replied, output } = show();
   await output("\x1b[?1004h");
   expect([...typed, ...replied]).toEqual([]);
+});
+
+test("isLinkModifier は Mac で Cmd、ほかで Ctrl だけを受け入れる", () => {
+  expect(isLinkModifier({ metaKey: true, ctrlKey: false, altKey: false }, "MacIntel")).toBe(true);
+  expect(isLinkModifier({ metaKey: false, ctrlKey: true, altKey: false }, "MacIntel")).toBe(false);
+  expect(isLinkModifier({ metaKey: false, ctrlKey: false, altKey: false }, "MacIntel")).toBe(false);
+  expect(isLinkModifier({ metaKey: false, ctrlKey: true, altKey: false }, "Linux x86_64")).toBe(true);
+  expect(isLinkModifier({ metaKey: true, ctrlKey: false, altKey: false }, "Win32")).toBe(false);
+  expect(isLinkModifier({ metaKey: true, ctrlKey: false, altKey: true }, "MacIntel")).toBe(false);
+});
+
+test("リンクのクリックは修飾キーがあるときだけ開き、ふつうのクリックでは何もしない", async () => {
+  const { provider, opened, output } = show();
+  await output("図: /tmp/shot.png:12 https://example.com/a.png");
+  const links = await new Promise<ILink[] | undefined>((resolve) => provider.provideLinks(1, resolve));
+  expect(links?.map((l) => ({ text: l.text, range: l.range }))).toEqual([
+    { text: "/tmp/shot.png:12", range: { start: { x: 5, y: 1 }, end: { x: 20, y: 1 } } },
+  ]);
+
+  const link = links?.[0];
+  if (!link) throw new Error("link が見つからない");
+
+  // 修飾キーなし: 何も起きない（端末の通常のクリックを妨げない）
+  let prevented = false;
+  link.activate({ metaKey: false, ctrlKey: false, altKey: false, preventDefault: () => (prevented = true) } as unknown as MouseEvent, link.text);
+  expect(opened).toEqual([]);
+  expect(prevented).toBe(false);
+
+  // 実行環境の修飾キーあり（Node 環境は navigator.platform が空なので Ctrl）
+  const isMac = /^(Mac|iP)/.test(globalThis.navigator?.platform ?? "");
+  link.activate(
+    { metaKey: isMac, ctrlKey: !isMac, altKey: false, preventDefault: () => (prevented = true) } as unknown as MouseEvent,
+    link.text,
+  );
+  expect(opened).toEqual(["/tmp/shot.png"]);
+  expect(prevented).toBe(true);
 });
