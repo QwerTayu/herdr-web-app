@@ -1,4 +1,5 @@
 import type { Core, Space, Tab, Terminal } from "../protocol/index.ts";
+import { withoutEnded } from "./ended.ts";
 import { AGENT_STATUSES, type AgentStatus, agentStatus, terminalsOf, worstStatus } from "./layout.ts";
 import type { MachineLayout } from "./layout-watch.ts";
 import type { Machine } from "./machine.ts";
@@ -20,11 +21,14 @@ export type Source = {
   readonly layout: MachineLayout | null;
 };
 
-/** `state`・`terminals`・`layout` のどれかが変わったら、作り直す。アプリがまだ拾っていない端末は、仮のタブに入れる。 */
+/**
+ * `state`・`terminals`・`layout` のどれかが変わったら、作り直す。終わった端末は、アプリと同じくタブから外し、
+ * アプリがまだ拾っていない端末は、仮のタブに入れる。
+ */
 export function sourceOf({ name, state, terminals, layout }: Machine): Source {
   const read = layout.get();
   const list = terminals.get();
-  return { name, online: state.get().kind === "online", terminals: list, layout: read && withLabeledTabs(read, list) };
+  return { name, online: state.get().kind === "online", terminals: list, layout: read && withLabeledTabs(withoutEnded(read, list), list) };
 }
 
 /** `machine` から見たタブ。 */

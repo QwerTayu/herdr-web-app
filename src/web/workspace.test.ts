@@ -459,6 +459,69 @@ describe("アプリで並びが変わったら", () => {
   });
 });
 
+describe("端末が終わると", () => {
+  /** その端末のプログラムが終わった。アプリが動いていなくても、core はこれを流す。 */
+  async function finish(...addresses: string[]): Promise<void> {
+    for (const address of addresses) socket.event("finished", address, {});
+    await settle();
+  }
+
+  /** タブが空になってから、アプリの書き直しを待つ間が過ぎた。 */
+  const waited = () => vi.advanceTimersByTimeAsync(2_000);
+
+  const tabId = () => {
+    const state = opened();
+    return state?.kind === "view" ? (state.view.place?.tab.id ?? null) : null;
+  };
+
+  test("その場所だけがタブから消え、同じタブのほかの端末は開いたまま", async () => {
+    openTab("dev");
+    await mount();
+    expect(shown()).toEqual(["t1", "t2"]);
+    await finish("t1");
+    expect([shown(), tabId()]).toEqual([["t2"], "dev"]);
+  });
+
+  test("狭い画面では、終わった端末を見せ続けず、同じタブのほかの端末に移る", async () => {
+    wide.set(false);
+    openTab("dev");
+    await mount();
+    expect(active()).toBe("t1");
+    await finish("t1");
+    expect([shown(), active()]).toEqual([["t2"], "t2"]);
+  });
+
+  test("タブに何も残らなければ、そのタブは消え、抜けた場所に来たタブに移る", async () => {
+    openTab("dev");
+    await mount();
+    await finish("t1", "t2");
+    await waited();
+    await mount();
+    // web の [dev, logs] から dev が抜けたので、その場所に来た logs へ。
+    expect([tabId(), shown(), active()]).toEqual(["logs", ["t3"], "t3"]);
+    const tabs = workspace.state.get().sources[0]?.layout?.spaces.map(({ id, tabs }) => `${id}:${tabs.map(({ id }) => id).join()}`);
+    expect(tabs).toEqual(["web:logs", "notes:draft"]);
+  });
+
+  test("最後のタブが消えたら、その space の最後のタブに移る", async () => {
+    openTab("logs");
+    await mount();
+    await finish("t3");
+    await waited();
+    await mount();
+    expect([tabId(), shown(), active()]).toEqual(["dev", ["t1", "t2"], "t1"]);
+  });
+
+  test("space にタブがなくなれば、一覧に戻る", async () => {
+    openTab("draft");
+    await mount();
+    await finish("t4");
+    await waited();
+    expect([opened(), history.state]).toEqual([null, "list"]);
+    expect(workspace.state.get().sources[0]?.layout?.spaces.map(({ id }) => id)).toEqual(["web"]);
+  });
+});
+
 describe("入力欄の文を入れた直後に、タブを替えて戻ると", () => {
   /** 見えている端末の、欄の文と、届いたかどうかわからないと出ているか。 */
   const drafts = () => [...workspace.panes.shown.values()].map(({ target, key, draft, drafts }) => [target.address, draft, drafts.uncertain.get().has(key)]);

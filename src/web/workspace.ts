@@ -1,4 +1,4 @@
-import type { Space } from "../protocol/index.ts";
+import type { Space, Tab } from "../protocol/index.ts";
 import { AgentChecks } from "./agents.ts";
 import { placePanes, seenTurn, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Machine } from "./machine.ts";
@@ -36,6 +36,12 @@ export type WorkspaceState = {
 
 const keyOf = (machine: string, id: string) => JSON.stringify([machine, id]);
 
+/**
+ * 開いていたタブが空になってから、隣のタブへ移るまで待つミリ秒。アプリは、端末を終わらせたあとに
+ * 並びを書き直す。その知らせが届くまで、タブは空に見える。
+ */
+const CLOSED_MS = 1_000;
+
 /** 入れてもらっている間の画面。人が選んだものと、マシンの並びに合わせて、見せる端末と打つ先を決める。 */
 export class Workspace {
   readonly machines: readonly Machine[];
@@ -64,6 +70,11 @@ export class Workspace {
   readonly #lastTabs = new Map<string, string>();
   /** タブで最後に打つ先だった端末の住所。 */
   readonly #lastTerminals = new Map<string, string>();
+  /** 開いているタブが、どの space の何番目か。そのタブが閉じたときに、アプリと同じ隣のタブへ移るため。 */
+  #openedAt: { readonly machine: string; readonly space: string; readonly tab: string; readonly index: number } | null = null;
+  /** 開いていたタブが空になった時刻。アプリが並びを書き直すのを待つ間だけ入る。 */
+  #closedAt: number | null = null;
+  #closing: ReturnType<typeof setTimeout> | undefined;
 
   constructor(machines: readonly Machine[], wide: Readable<boolean>, createScreen?: (input: ScreenInput) => Screen) {
     this.machines = machines;
@@ -86,11 +97,7 @@ export class Workspace {
    * 見える端末がなければ、見えている初めのビューアー。
    */
   openTab({ machine, tab }: TabPlace): void {
-    const visible = visibleTerminalsOf(tab);
-    const last = this.#lastTerminals.get(keyOf(machine, tab.id));
-    // 狭い画面では、重ねた裏の端末も、段から選んで見る。
-    const isOpenable = last !== undefined && (this.wide.get() ? visible : terminalsOf(tab)).includes(last);
-    const address = isOpenable ? last : (visible[0] ?? null);
+    const address = this.#addressIn(machine, tab);
     const viewer = address === null ? (placePanes(tab).find(({ pane }) => pane.content.kind === "mod")?.pane.id ?? null) : null;
     this.#picked = null;
     this.#go({ machine, tab: tab.id, address, viewer });
@@ -167,6 +174,7 @@ export class Workspace {
   }
 
   dispose(): void {
+    clearTimeout(this.#closing);
     for (const stop of this.#stops) stop();
     this.panes.dispose();
     this.viewers.dispose();
@@ -186,6 +194,47 @@ export class Workspace {
     this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: terminal.address, viewer: null };
     goTo(this.#selection);
     this.#update();
+  }
+
+  /**
+   * 開いていたタブが閉じたら、次に見る場所。閉じていなければ false。
+   *
+   * アプリと同じに、抜けた場所に来たタブ、なければその space の最後のタブへ移る（herdr-app の src/model.rs の
+   * `remove_tab`）。space ごとなくなっていれば、何も開いていない（一覧の）ところへ戻る。
+   * 端末が終わってタブが空になったときと、アプリやブラウザでタブを閉じたときに通る。
+   */
+  #afterClosing(sources: readonly Source[], selection: Selection, view: View): Selection | null | false {
+    const was = this.#openedAt;
+    const isGone = view.place === null && selection.tab !== null && was?.machine === selection.machine && was.tab === selection.tab;
+    // 並びが読めなくなっただけなら、見ている端末は使い続けられる。移るのは、その端末も終わっているとき。
+    const isClosed = isGone && view.active?.terminal?.state !== "live";
+    if (!was || !isClosed) {
+      this.#closedAt = null;
+      return false;
+    }
+    // アプリは、端末を終わらせてから並びを書き直すので、タブが空に見える間がある。待たずに移ると、
+    // アプリが書き直したタブから離れてしまう。アプリが動いていなければ、待っても戻らないので移る。
+    this.#closedAt ??= Date.now();
+    if (Date.now() - this.#closedAt < CLOSED_MS) {
+      clearTimeout(this.#closing);
+      this.#closing = setTimeout(() => this.#update(), CLOSED_MS);
+      return false;
+    }
+    this.#closedAt = null;
+    this.#openedAt = null;
+    const space = sources.find(({ name }) => name === was.machine)?.layout?.spaces.find(({ id }) => id === was.space);
+    const next = space && (space.tabs[was.index] ?? space.tabs.at(-1));
+    if (!next) return null;
+    return { machine: was.machine, tab: next.id, address: this.#addressIn(was.machine, next), viewer: null };
+  }
+
+  /** そのタブを開くときの打つ先。前に打っていた端末か、アプリで見えている初めの端末。端末がなければ null。 */
+  #addressIn(machine: string, tab: Tab): string | null {
+    const visible = visibleTerminalsOf(tab);
+    const last = this.#lastTerminals.get(keyOf(machine, tab.id));
+    // 狭い画面では、重ねた裏の端末も、段から選んで見る。
+    const isOpenable = last !== undefined && (this.wide.get() ? visible : terminalsOf(tab)).includes(last);
+    return isOpenable ? last : (visible[0] ?? null);
   }
 
   #go(selection: Selection | null): void {
@@ -226,6 +275,13 @@ export class Workspace {
       this.panes.show(new Map(), null);
       this.viewers.show(new Map());
       return { kind: "waiting", machine };
+    }
+    const moved = this.#afterClosing(sources, selection, view);
+    if (moved !== false) {
+      this.#selection = moved;
+      if (moved) goTo(moved);
+      else forgetSelection();
+      return this.#open(sources);
     }
     const isOver = view.active !== null && view.active.terminal?.state !== "live";
     if (this.#resuming && isOver) {
@@ -278,5 +334,6 @@ export class Workspace {
     if (!place) return;
     this.#lastTabs.set(keyOf(place.machine, place.space.id), place.tab.id);
     if (active) this.#lastTerminals.set(keyOf(place.machine, place.tab.id), active.address);
+    this.#openedAt = { machine: place.machine, space: place.space.id, tab: place.tab.id, index: place.space.tabs.indexOf(place.tab) };
   }
 }

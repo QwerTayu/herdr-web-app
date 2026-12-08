@@ -114,11 +114,16 @@ export function viewOf(sources: readonly Source[], selection: Selection, { wide,
     return { ...tab, slots: arrange(placed, terminals, viewers), active: isVisible ? chosen : null, viewer: null, zoomed: false };
   }
   // 見ていた端末が並びから消えても、最後の画面を見せておく。見ていない間に打つ先を替えない。
+  // ただし、終わった端末はアプリがタブから外すので、同じタブのほかの端末に移る。
   const first = terminals.find((terminal) => terminal.address === visible[0]) ?? null;
-  const active = chosen ?? (selection.address === null ? first : describe(selection.address));
+  const kept = selection.address === null ? first : describe(selection.address);
+  const active = chosen ?? (kept && hasEnded(kept) ? first : kept);
   const slots = active ? [alone(active)] : arrange(placed, terminals, viewers);
   return { ...tab, slots, active, viewer: null, zoomed: false };
 }
+
+/** もう終わった端末。一覧にない端末（`terminal` が null）は、終わったとは限らない。 */
+const hasEnded = ({ terminal }: ViewedTerminal): boolean => terminal !== null && terminal.state !== "live";
 
 /** 狭い画面で、打つ先を替える段に並べるもの。 */
 export type Choice = { readonly kind: "terminal"; readonly terminal: ViewedTerminal } | { readonly kind: "viewer"; readonly viewer: ViewedViewer };
