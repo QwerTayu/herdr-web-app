@@ -558,3 +558,28 @@ test("開き直したページでは、並びを読むまで待ってから、�
   expect([again.panes.active?.target.address, attaches()]).toEqual(["t2", ["t1", "t2"]]);
   again.dispose();
 });
+
+describe("「+」のメニューで足したもの", () => {
+  test("開き直したページで、まだ何も開いていなくても、一覧にまだない端末を開き、この画面の大きさにする", async () => {
+    workspace.follow(null, true);
+    workspace.openMade({ machine: "box", tab: "tbnew", address: "t9", route: "app" });
+    await mount();
+    expect(history.state).toEqual({ machine: "box", tab: "tbnew", address: "t9", viewer: null });
+    expect(active()).toBe("t9");
+    expect(attaches()).toEqual(["t9 chosen"]);
+  });
+
+  test("アプリが並びに入れたら、そのタブに移っても、同じ端末に打ち続ける", async () => {
+    workspace.follow(null, true);
+    workspace.openMade({ machine: "box", tab: "tbnew", address: "t9", route: "app" });
+    await mount();
+    hub.layout.write({ spaces: [...LAYOUT.spaces, { id: "new", name: "", tabs: [tab("tbnew", "t9")] }] });
+    socket.event("created", "t9", terminal("t9"));
+    socket.documentChanged();
+    await vi.advanceTimersByTimeAsync(500);
+    const state = opened();
+    expect(state?.kind === "view" && state.view.place?.tab.id).toBe("tbnew");
+    expect(active()).toBe("t9");
+    expect(attaches()).toEqual(["t9 chosen"]);
+  });
+});

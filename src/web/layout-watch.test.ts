@@ -93,6 +93,25 @@ describe("読む", () => {
     expect(unplacedTerminals(sources).map(({ routes }) => routes)).toEqual([[{ machine: "box", address: "t2" }]]);
   });
 
+  test("アプリがタブを閉じたら、端末が live でも、仮のタブとして戻さない", async () => {
+    const labels = { "herdr.space": "s", "herdr.tab": "t" };
+    hub.terminals = [terminal("t1", { labels })];
+    const root = { id: "p", type: "block", content: { terminal: "t1" } };
+    const withTab = { spaces: [{ id: "s", name: "web", folder: "", tabs: [{ id: "t", name: "", root }] }] };
+    hub.layout.write(withTab);
+    await start();
+    await vi.advanceTimersByTimeAsync(SECOND);
+    expect(sourceOf(machine).layout?.spaces[0]?.tabs.map(({ id }) => id)).toEqual(["t"]);
+
+    // アプリがタブを閉じた。端末は終わらずに残っている。
+    hub.layout.write({ spaces: [{ id: "s", name: "web", folder: "", tabs: [] }] });
+    hub.latest.documentChanged();
+    await settle();
+    const source = sourceOf(machine);
+    expect(source.layout?.spaces[0]?.tabs).toEqual([]);
+    expect(unplacedTerminals([source]).map(({ routes }) => routes)).toEqual([[{ machine: "box", address: "t1" }]]);
+  });
+
   test("並びが変わると、読み直す", async () => {
     await start();
     await vi.advanceTimersByTimeAsync(SECOND);

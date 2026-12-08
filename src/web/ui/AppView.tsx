@@ -1,3 +1,4 @@
+import { useEffect } from "preact/hooks";
 import type { Terminal } from "../../protocol/index.ts";
 import type { App } from "../app.ts";
 import { placePanes, spaceName, viewerName } from "../layout.ts";
@@ -13,6 +14,7 @@ import { goIn } from "./go.ts";
 import { KeyBar } from "./KeyBar.tsx";
 import { StatusMark } from "./Mark.tsx";
 import { MACHINE_LABEL, Waiting } from "./messages.tsx";
+import { MakerNotice, NewButton, useNewMenu } from "./NewMenu.tsx";
 import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { Reload } from "./Reload.tsx";
@@ -73,9 +75,15 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const view = shown?.view ?? null;
   const active = shown?.active ?? null;
   /** 打つ先のビューアーの中身。 */
-  const target = view?.viewer ? (shown?.viewers.get(view.viewer.key) ?? null) : null;
+  const focusedViewer = view?.viewer ? (shown?.viewers.get(view.viewer.key) ?? null) : null;
   const go = goIn(workspace.panes);
+  const menu = useNewMenu(workspace);
+  /** 「+」で足す先の space。 */
+  const target = view?.place ? { machine: view.place.machine, space: view.place.space } : null;
   useNoticeKey(active);
+  // 一覧と端末を行き来したら、前の画面で出した足す知らせは古い。あとで別の画面に突然出さない。
+  const onList = !opened;
+  useEffect(() => workspace.maker.dismiss(), [onList, workspace]);
 
   /** 落とす先の端末。端末の外なら null。 */
   const paneAt = ({ target }: DragEvent): Pane | null => {
@@ -105,7 +113,18 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const host = active ?? shown?.panes.values().next().value ?? null;
   return (
     <div class="workspace" data-wide={wide} data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
-      <Sidebar workspace={workspace} go={go} notice={leftNotices()}>
+      <Sidebar
+        workspace={workspace}
+        go={go}
+        notice={
+          <>
+            {/* 狭い画面では、一覧を出している間 `.main` が隠れる。足す知らせは、押した画面に出す。 */}
+            {!wide && <MakerNotice workspace={workspace} />}
+            {leftNotices()}
+          </>
+        }
+        plus={(!wide || !target) && <NewButton control={menu} target={null} />}
+      >
         <Unregister app={app} />
       </Sidebar>
       <main class="main" aria-label="端末">
@@ -116,12 +135,23 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
                 ‹ 一覧
               </button>
               {view && <Title view={view} terminals={terminalsOf(view.place?.machine)} pane={active} />}
+              {!view && <span class="grow" />}
+              <NewButton control={menu} target={target} />
             </header>
           )}
-          {view?.place && <TabRow place={view.place} terminals={terminalsOf(view.place.machine)} workspace={workspace} go={go} />}
+          {view?.place && (
+            <TabRow
+              place={view.place}
+              terminals={terminalsOf(view.place.machine)}
+              workspace={workspace}
+              go={go}
+              plus={wide && <NewButton control={menu} target={target} />}
+            />
+          )}
           {view && !wide && <TerminalRow view={view} workspace={workspace} go={go} />}
         </div>
         <div class="stage">
+          <MakerNotice workspace={workspace} />
           <div class="slots">
             {view?.slots.map(({ id, rect, content }) => {
               if (content.kind === "unknown") return <OtherPlace key={id} rect={rect} />;
@@ -168,8 +198,9 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           )}
         </div>
         {wide && <Foot machines={workspace.machines} view={view} />}
-        <KeyBar pane={active} viewer={target} viewerKey={view?.viewer?.key ?? null} />
+        <KeyBar pane={active} viewer={focusedViewer} viewerKey={view?.viewer?.key ?? null} />
       </main>
+      {menu.overlay}
     </div>
   );
 }

@@ -277,7 +277,7 @@ function Pages({ model, state, document }: PagesProps) {
           setScroll(now);
         }}
       >
-        <div class="sheet" style={layout ? { width: `${layout.width}px`, height: `${layout.height}px` } : undefined}>
+        <div class="paper" style={layout ? { width: `${layout.width}px`, height: `${layout.height}px` } : undefined}>
           {shown.map((placed) => (
             <PageView key={placed.index} document={document} placed={placed} />
           ))}

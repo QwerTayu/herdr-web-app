@@ -1,3 +1,4 @@
+import { forgetAgentChecks } from "./agents.ts";
 import { type Barred, type Browsers, fetchMachines, registerBrowser, signOut, unregisterBrowsers } from "./hub.ts";
 import { Machine, retryDelay } from "./machine.ts";
 import { currentSelection, forgetLast, forgetSelection, resumeLast } from "./navigation.ts";
@@ -191,7 +192,10 @@ export class App {
     try {
       const reply = await fetchMachines();
       if (this.#state.get().kind === "ready") return;
-      if (reply.kind === "registrationNeeded") forgetLast();
+      if (reply.kind === "registrationNeeded") {
+        forgetLast();
+        forgetAgentChecks();
+      }
       if (reply.kind !== "ok") return this.#state.set(screenFor(reply));
       // 捨てた Machine から遅れて届いた知らせで、次の画面を捨てない。
       const barred = (why: Barred) => {
@@ -225,7 +229,10 @@ export class App {
     if (state.kind !== "ready") return;
     const signsOut = why.kind === "registrationNeeded" && this.#unregistering?.browsers === "this";
     this.#unregistering = null;
-    if (why.kind === "registrationNeeded") forgetSelection();
+    if (why.kind === "registrationNeeded") {
+      forgetSelection();
+      forgetAgentChecks();
+    }
     state.workspace.dispose();
     this.#state.set(screen);
     if (signsOut) signOut();

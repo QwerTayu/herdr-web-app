@@ -27,7 +27,7 @@ function machine(
   spaces: Spaces = {},
   { core = { id: `id-${name}`, name }, machines = [] }: { core?: Core; machines?: readonly AddedMachine[] } = {},
 ): Source {
-  return { name, online: true, terminals, layout: { spaces: layoutOf(spaces), core, machines } };
+  return { name, online: true, terminals, layout: { spaces: layoutOf(spaces), core, machines, placed: new Set() } };
 }
 
 const doing = (address: string, state: string, rest: Partial<Terminal> = {}) =>

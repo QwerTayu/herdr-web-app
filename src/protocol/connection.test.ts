@@ -297,6 +297,50 @@ describe("getDocument", () => {
   });
 });
 
+describe("exec と run", () => {
+  const base64 = (value: string) => Buffer.from(value).toString("base64");
+
+  test("machine.exec は、終了コードと出力を読む", async () => {
+    const { core, connection } = await openConnection();
+    const running = connection.exec(["git", "status"], { cwd: "/w", timeout: 5 });
+    const request = core.takeRequest();
+    expect(request).toMatchObject({ method: "machine.exec", params: { argv: ["git", "status"], cwd: "/w", timeout: 5 } });
+    core.deliver(reply(request, { code: 0, stdout: base64("ok\n"), stderr: base64(""), timed_out: false, truncated: false }));
+    expect(await running).toMatchObject({ code: 0, stdout: "ok\n", stderr: "", timedOut: false });
+  });
+
+  test("machine.exec の読めない返事は断るだけで、そのマシンの接続は閉じない", async () => {
+    const { core, connection } = await openConnection();
+    const running = connection.exec(["git", "status"]);
+    core.deliver(reply(core.takeRequest(), { code: "0", stdout: "", stderr: "" }));
+    await expect(running).rejects.toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(false);
+    const listing = connection.listTerminals();
+    core.deliver(reply(core.takeRequest(), { terminals: [] }));
+    expect(await listing).toEqual([]);
+  });
+
+  test("terminal.run は、始めた端末を読む", async () => {
+    const { core, connection } = await openConnection();
+    const starting = connection.run({ argv: ["bash"], labels: { space: "web" }, keep: true });
+    const request = core.takeRequest();
+    expect(request).toMatchObject({ method: "terminal.run", params: { argv: ["bash"], labels: { space: "web" }, keep: true } });
+    core.deliver(reply(request, T7));
+    expect(await starting).toEqual(T7_READ);
+  });
+
+  test("terminal.run の読めない返事は断るだけで、そのマシンの接続は閉じない", async () => {
+    const { core, connection } = await openConnection();
+    const starting = connection.run({ argv: [], labels: {}, keep: false });
+    core.deliver(reply(core.takeRequest(), { ...T7, cols: "80" }));
+    await expect(starting).rejects.toBeInstanceOf(ProtocolError);
+    expect(core.closed).toBe(false);
+    const listing = connection.listTerminals();
+    core.deliver(reply(core.takeRequest(), { terminals: [] }));
+    expect(await listing).toEqual([]);
+  });
+});
+
 test("core が足したマシンの、呼び名と、その先の core を読む", async () => {
   const { core, connection } = await openConnection();
   const listing = connection.listMachines();

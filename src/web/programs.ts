@@ -16,7 +16,14 @@ export type Program = {
   readonly tint: boolean;
 };
 
-type Entry = { readonly name: string; readonly icon: string; readonly tint: boolean; readonly match?: readonly string[] };
+type Entry = {
+  readonly name: string;
+  readonly icon: string;
+  readonly tint: boolean;
+  readonly match?: readonly string[];
+  /** アプリがそのプログラムを始めるときの argv。 */
+  readonly run?: readonly string[];
+};
 
 const PROGRAMS: ReadonlyMap<string, Entry> = new Map(Object.entries(BUILT_IN.programs));
 /** ほかの名前（`match`）から、表の名前へ。 */
@@ -39,6 +46,12 @@ export function programOf({ status, foreground, argv }: Terminal): Program {
     : running(baseName(argv[0] ?? ""), argv.slice(1));
   // 状態を伝えるのは、エージェント。名乗らず、表にもなければ、何のエージェントかわからないものとして見せる。
   return status && program.key === UNLISTED.key ? { ...AGENT, name: program.name } : program;
+}
+
+/** 表の名前のプログラムと、それを始める argv。表になければ null。 */
+export function programByKey(key: string): { readonly program: Program; readonly run: readonly string[] } | null {
+  const entry = PROGRAMS.get(key);
+  return entry ? { program: programOfEntry(key, entry), run: entry.run ?? [key] } : null;
 }
 
 /**

@@ -152,6 +152,11 @@ export class Pane {
     return this.#wasChosen;
   }
 
+  /** 画面に入る大きさ。置いて測るまでは null。 */
+  get size(): Size | null {
+    return this.#fit;
+  }
+
   /** 打つ先を決めるのは、`Panes` だけ。 */
   setActive(active: boolean): void {
     this.#active = active;

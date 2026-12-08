@@ -24,6 +24,8 @@ export type Space = {
   readonly name: string;
   readonly folder: string;
   readonly tabs: readonly Tab[];
+  /** 文書にはまだなく、ブラウザが端末のラベルから仮に作った。アプリが拾えば、同じ id で文書に入る。 */
+  readonly provisional?: true;
 };
 
 export type Tab = {
@@ -32,6 +34,8 @@ export type Tab = {
   /** 人が付けた名前。付けていなければ空。 */
   readonly name: string;
   readonly root: LayoutNode;
+  /** 文書にはまだなく、ブラウザが端末のラベルから仮に作った。アプリが拾えば、同じ id で文書に入る。 */
+  readonly provisional?: true;
 };
 
 /** 分割の木。 */

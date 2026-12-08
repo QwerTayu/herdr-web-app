@@ -18,15 +18,26 @@ type TabProps = {
   readonly icon: ComponentChildren;
   readonly isCurrent: boolean;
   readonly press: () => void;
+  /** アプリがまだ並びに入れていない、仮のタブ。 */
+  readonly provisional?: boolean;
 };
 
-function Tab({ name, status, icon, isCurrent, press }: TabProps) {
+function Tab({ name, status, icon, isCurrent, press, provisional = false }: TabProps) {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (isCurrent) button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [isCurrent, name]);
   return (
-    <button type="button" class="tab" ref={button} aria-current={isCurrent} onMouseDown={keepFocus} onClick={press}>
+    <button
+      type="button"
+      class="tab"
+      ref={button}
+      aria-current={isCurrent}
+      data-provisional={provisional || undefined}
+      title={provisional ? `${name}（アプリにはまだ出ていません）` : undefined}
+      onMouseDown={keepFocus}
+      onClick={press}
+    >
       {icon}
       <span class="name">{name}</span>
       <StatusMark status={status} />
@@ -40,11 +51,13 @@ type TabRowProps = {
   readonly terminals: readonly Terminal[];
   readonly workspace: Workspace;
   readonly go: Go;
+  /** 右端に置く「+」。広い画面だけ。 */
+  readonly plus: ComponentChildren;
 };
 
-/** 開いている space のタブ。1 つだけなら出さない。 */
-export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go }: TabRowProps) {
-  if (space.tabs.length < 2) return null;
+/** 開いている space のタブ。「+」を置く広い画面では、1 つでも出す。狭い画面では、1 つだけなら出さない。 */
+export function TabRow({ place: { machine, space, tab: current }, terminals, workspace, go, plus }: TabRowProps) {
+  if (!plus && space.tabs.length < 2) return null;
   return (
     <nav class="tabs" aria-label="タブ">
       {space.tabs.map((tab) => {
@@ -58,9 +71,11 @@ export function TabRow({ place: { machine, space, tab: current }, terminals, wor
             icon={lead ? <ProgramIcon terminal={lead} /> : viewer && <ViewerIcon viewer={viewer} />}
             isCurrent={tab === current}
             press={() => go(() => workspace.openTab({ machine, space, tab }))}
+            provisional={tab.provisional === true}
           />
         );
       })}
+      {plus}
     </nav>
   );
 }
