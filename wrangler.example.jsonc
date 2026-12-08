@@ -5,8 +5,10 @@
   "main": "src/hub/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  // wrangler dev と deploy の前に、画面を作り直す
-  "build": { "command": "npx vite build", "watch_dir": ["src/web", "src/protocol"] },
+  // wrangler dev と deploy の前に、画面を作り直す。
+  // vite を直に呼ばず tools/build-web.ts を通すのは、手元で動かすときに渡す
+  // SSH_KEY を、組み立ての子プロセスに継がせないため。
+  "build": { "command": "node tools/build-web.ts", "watch_dir": ["src/web", "src/protocol"] },
   // このアプリを出す独自ドメイン。Cloudflare に置いたドメインの下の、ほかで使っていない名前にする。
   // 上げるとすぐに外から見えるので、先に同じ名前の Access のアプリを作る。手順は README の「本番に出す」。
   "routes": [{ "pattern": "hub.example.com", "custom_domain": true }],
