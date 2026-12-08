@@ -231,7 +231,7 @@ export class FileSender {
     if (prepared.keepsRecords && !item.agreed) return "held";
     try {
       const machine = pane.target.machine.state.get();
-      if (machine.kind !== "online") throw new DisconnectedError("マシンとつながっていない");
+      if (machine.kind !== "online") throw new DisconnectedError("Not connected to the machine");
       const path = await machine.connection.put({
         terminal: pane.target.address,
         name: prepared.name,

@@ -82,7 +82,7 @@ async function draw(bitmap: ImageBitmap, isPhoto: boolean): Promise<Blob> {
   const side = (length: number) => Math.max(1, Math.round(length * scale));
   const canvas = new OffscreenCanvas(side(bitmap.width), side(bitmap.height));
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("描く場所を作れない");
+  if (!context) throw new Error("Can't create a drawing surface");
   context.imageSmoothingQuality = "high";
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   if (!isPhoto) {

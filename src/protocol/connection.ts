@@ -268,7 +268,7 @@ export class HcConnection {
   }
 
   close(): void {
-    this.#fail(new DisconnectedError("こちらから閉じた"));
+    this.#fail(new DisconnectedError("Closed from this side"));
   }
 
   /**
@@ -352,8 +352,8 @@ function toError(thrown: unknown): Error {
 
 function readHelloReply(line: Uint8Array): Hello {
   const reply = readReply(parseJson(line));
-  if (reply?.id !== HELLO_ID) throw new ProtocolError("最初の行が hello の返事ではない");
+  if (reply?.id !== HELLO_ID) throw new ProtocolError("The first line isn't the hello reply");
   if (!reply.ok) throw reply.error;
-  if (readRecord(reply.result, "hello").framed !== true) throw new ProtocolError("framed mode に切り替わらなかった");
+  if (readRecord(reply.result, "hello").framed !== true) throw new ProtocolError("Didn't switch to framed mode");
   return readHello(reply.result, "hello");
 }

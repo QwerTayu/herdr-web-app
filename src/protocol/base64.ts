@@ -25,13 +25,13 @@ export function encodeBase64(bytes: Uint8Array): string {
 export function decodeBase64(text: string): Uint8Array {
   const padding = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
   const end = text.length - padding;
-  if (end % 4 === 1 || (padding > 0 && text.length % 4 !== 0)) throw new ProtocolError("base64 として読めない");
+  if (end % 4 === 1 || (padding > 0 && text.length % 4 !== 0)) throw new ProtocolError("Can't read it as base64");
   const bytes = new Uint8Array(Math.floor((end * 3) / 4));
   let bits = 0;
   let held = 0;
   for (let i = 0, at = 0; i < end; i++) {
     const value = VALUES[text.charCodeAt(i)] ?? -1;
-    if (value < 0) throw new ProtocolError("base64 として読めない");
+    if (value < 0) throw new ProtocolError("Can't read it as base64");
     held = ((held << 6) | value) & 0xffff;
     bits += 6;
     if (bits >= 8) {
@@ -39,6 +39,6 @@ export function decodeBase64(text: string): Uint8Array {
       bytes[at++] = held >> bits;
     }
   }
-  if ((held & ((1 << bits) - 1)) !== 0) throw new ProtocolError("base64 として読めない");
+  if ((held & ((1 << bits) - 1)) !== 0) throw new ProtocolError("Can't read it as base64");
   return bytes;
 }

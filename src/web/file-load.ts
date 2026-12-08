@@ -42,7 +42,7 @@ export interface ViewerFiles extends Files {
 export function callOn(machine: Machine): Call {
   return (method, params) => {
     const state = machine.state.get();
-    if (state.kind !== "online") return Promise.reject(new DisconnectedError("マシンにつながっていない"));
+    if (state.kind !== "online") return Promise.reject(new DisconnectedError("Not connected to the machine"));
     return state.connection.call(method, params);
   };
 }

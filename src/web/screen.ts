@@ -244,7 +244,7 @@ export class Screen {
   #open(container: HTMLElement): void {
     this.#xterm.open(container);
     const { element, textarea } = this.#xterm;
-    if (!element || !textarea) throw new Error("xterm が画面を作れない");
+    if (!element || !textarea) throw new Error("xterm can't create its screen");
     let focused = false;
     const setFocused = (value: boolean) => {
       focused = value;

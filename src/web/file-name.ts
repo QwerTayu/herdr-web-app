@@ -61,7 +61,7 @@ function decodeFileUrl(line: string): string {
  */
 export function pathToPaste(path: string): string {
   // 貼り付けの印を頼んでいないプログラムには、改行が Enter として届く。引用しても防げない。
-  if (path === "" || /\p{Cc}/u.test(path)) throw new Error("置いた場所のパスに、貼り付けられない文字があります。");
+  if (path === "" || /\p{Cc}/u.test(path)) throw new Error("The path of the saved file has characters that can't be pasted.");
   const plain = /^[A-Za-z0-9/._+@%,-]+$/.test(path);
   return `${plain ? path : `'${path.replaceAll("'", "'\\''")}'`} `;
 }

@@ -16,7 +16,7 @@ export function readReply(value: unknown): Reply | null {
   if ("method" in message) return null;
   const id = readInteger(message.id, "JSON-RPC.id");
   if ("result" in message) return { id, ok: true, result: message.result };
-  if (!("error" in message)) throw new ProtocolError("JSON-RPC の返事に result も error もない");
+  if (!("error" in message)) throw new ProtocolError("The JSON-RPC reply has neither result nor error");
   const error = readRecord(message.error, "JSON-RPC.error");
   const data = orNull(readRecord)(error.data, "JSON-RPC.error.data");
   return {

@@ -88,7 +88,7 @@ export class FakeFiles {
         this.#unfinished.set(params.transfer, { terminal: params.terminal, name: params.name, bytes: new Uint8Array() });
         return { result: { transfer: params.transfer } };
       case "terminal.put_chunk": {
-        if (!put || put.bytes.length !== params.offset) throw new Error("続きではないかたまりが届いた");
+        if (!put || put.bytes.length !== params.offset) throw new Error("A chunk that isn't the continuation arrived");
         const piece = decodeBase64(params.data);
         this.received += piece.length;
         const bytes = new Uint8Array(put.bytes.length + piece.length);
@@ -98,7 +98,7 @@ export class FakeFiles {
         return { result: { bytes: bytes.length } };
       }
       case "terminal.put_finish":
-        if (!put) throw new Error("始めていないファイルを終わらせた");
+        if (!put) throw new Error("Finished a file that wasn't started");
         this.#unfinished.delete(params.transfer);
         return this.#land(put.terminal, put.name, put.bytes);
       case "terminal.put_abort":
@@ -454,7 +454,7 @@ export class FakeHub {
   /** 最後に作られた WebSocket。 */
   get latest(): FakeSocket {
     const socket = this.sockets.at(-1);
-    if (!socket) throw new Error("WebSocket が作られていない");
+    if (!socket) throw new Error("No WebSocket was created");
     return socket;
   }
 }

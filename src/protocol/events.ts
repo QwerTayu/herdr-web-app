@@ -97,7 +97,7 @@ export class EventChannel implements Channel {
   receive(data: Uint8Array): void {
     let found = this.#lines.push(data);
     while (found) {
-      this.#notify(readRecord(parseJson(found.line), "イベント"));
+      this.#notify(readRecord(parseJson(found.line), "event"));
       // 受け手が接続を閉じた。
       if (this.#ended) return;
       found = this.#lines.push(found.rest);
@@ -107,7 +107,7 @@ export class EventChannel implements Channel {
 
   end(end: ChannelEnd): void {
     // 一覧が黙って古くなるので、接続ごとやり直す。
-    if (end.kind !== "disconnected") throw new ProtocolError("イベントの channel だけが閉じた");
+    if (end.kind !== "disconnected") throw new ProtocolError("Only the event channel closed");
     this.#ended = true;
   }
 

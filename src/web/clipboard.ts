@@ -37,7 +37,7 @@ export async function readClipboard(): Promise<Clip> {
   const image = text.trim() === "" ? await find((type) => type.startsWith("image/")) : null;
   if (!image) return textIn(text);
   const extension = image.type.replace(/^image\/|\+.*$/g, "");
-  return { kind: "image", file: new File([image], `クリップボードの画像.${extension}`, { type: image.type }) };
+  return { kind: "image", file: new File([image], `clipboard-image.${extension}`, { type: image.type }) };
 }
 
 const textIn = (text: string): Clip => (text === "" ? { kind: "neither" } : { kind: "text", text });

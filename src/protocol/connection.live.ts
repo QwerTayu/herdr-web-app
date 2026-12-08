@@ -20,14 +20,14 @@ function spawnHcConnect(): Transport {
     listen({ receive, closed }) {
       child.stdout.on("data", receive);
       child.on("error", (error) => closed(error.message));
-      child.on("close", (code, signal) => closed(`hc connect が終わった（${signal ?? code}）`));
+      child.on("close", (code, signal) => closed(`hc connect ended (${signal ?? code})`));
     },
   };
 }
 
-if (!coreIsRunning()) throw new Error("herdr-core が動いていない。動かしてから、もう一度試す。");
+if (!coreIsRunning()) throw new Error("herdr-core isn't running. Start it and try again.");
 const connection = await HcConnection.open(spawnHcConnect());
 const terminals = await connection.listTerminals();
 console.log(`herdr-core ${connection.hello.version}`);
-console.log(`端末 ${terminals.length} 個`);
+console.log(`${terminals.length} terminals`);
 connection.close();

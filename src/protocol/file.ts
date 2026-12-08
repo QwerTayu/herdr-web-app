@@ -130,7 +130,7 @@ export async function readFile(call: Call, { file, signal, onProgress, maxBytes 
   if (signal.aborted) return null;
   const before = await statOf(call, file);
   const total = before.bytes;
-  if (total > Math.min(maxBytes, MAX_READ_BYTES)) throw new FileError("tooBig", `${total} バイト`);
+  if (total > Math.min(maxBytes, MAX_READ_BYTES)) throw new FileError("tooBig", `${total} bytes`);
   if (signal.aborted) return null;
   onProgress(0, total);
   const bytes = new Uint8Array(total);
@@ -279,9 +279,9 @@ export async function run(call: Call, on: string | null, argv: readonly string[]
     throw error instanceof HcError ? refusal(error) : error;
   });
   const { timedOut, ...done } = readExecOutput(result, "machine.exec");
-  if (timedOut) throw new FileError("failed", "時間内に終わらなかった");
+  if (timedOut) throw new FileError("failed", "Didn't finish in time");
   // 大きさも、かたまりも、フォルダの一覧も、途中で切れたものは使えない。
-  if (done.truncated && !allowTruncated) throw new FileError("failed", "出力が多すぎて、途中で切れた");
+  if (done.truncated && !allowTruncated) throw new FileError("failed", "The output was too large and got cut off");
   return done;
 }
 

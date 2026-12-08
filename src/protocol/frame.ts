@@ -44,7 +44,7 @@ export type Display = {
 export function encodeFrame(frame: Frame): Uint8Array<ArrayBuffer> {
   const payload = encodePayload(frame);
   if (payload.length > MAX_PAYLOAD_BYTES) {
-    throw new RangeError(`フレームの payload は 16 MiB まで（${payload.length} バイト）`);
+    throw new RangeError(`A frame payload is at most 16 MiB (${payload.length} bytes)`);
   }
   const bytes = new Uint8Array(HEADER_BYTES + payload.length);
   const view = new DataView(bytes.buffer);
@@ -119,7 +119,7 @@ export class FrameDecoder {
 
 function payloadLength(header: Uint8Array): number {
   const length = viewOf(header).getUint32(5, true);
-  if (length > MAX_PAYLOAD_BYTES) throw new ProtocolError(`フレームの payload が 16 MiB を超えている（${length} バイト）`);
+  if (length > MAX_PAYLOAD_BYTES) throw new ProtocolError(`A frame payload is over 16 MiB (${length} bytes)`);
   return length;
 }
 
@@ -153,7 +153,7 @@ function viewOf(bytes: Uint8Array): DataView {
 }
 
 function fixedView(payload: Uint8Array, length: number, name: string): DataView {
-  if (payload.length !== length) throw new ProtocolError(`${name} の payload が ${payload.length} バイト`);
+  if (payload.length !== length) throw new ProtocolError(`${name} payload is ${payload.length} bytes`);
   return viewOf(payload);
 }
 
@@ -177,6 +177,6 @@ function readDisplay(value: unknown): Display {
 }
 
 function readCell(value: unknown, path: string): [number, number] {
-  if (!Array.isArray(value) || value.length !== 2) throw new ProtocolError(`${path} が 2 つの整数ではない`);
+  if (!Array.isArray(value) || value.length !== 2) throw new ProtocolError(`${path} isn't two integers`);
   return [readInteger(value[0], `${path}[0]`), readInteger(value[1], `${path}[1]`)];
 }

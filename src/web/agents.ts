@@ -17,7 +17,7 @@ export type Agent = Program & {
 
 export const AGENTS: readonly Agent[] = AGENT_KEYS.map((key) => {
   const found = programByKey(key);
-  if (!found) throw new Error(`プログラムの表に ${key} がない`);
+  if (!found) throw new Error(`${key} isn't in the program table`);
   return { ...found.program, argv: found.run };
 });
 

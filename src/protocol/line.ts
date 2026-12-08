@@ -14,7 +14,7 @@ export class LineBuffer {
     const part = end < 0 ? bytes : bytes.subarray(0, end);
     this.#parts.push(part);
     this.#length += part.length;
-    if (this.#length > MAX_LINE_BYTES) throw new ProtocolError("改行のないまま 16 MiB を超えた");
+    if (this.#length > MAX_LINE_BYTES) throw new ProtocolError("Over 16 MiB with no newline");
     if (end < 0) return null;
 
     const line = new Uint8Array(this.#length);

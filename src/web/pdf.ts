@@ -69,7 +69,7 @@ export function openPdf(bytes: Uint8Array<ArrayBuffer>): PdfOpening {
     const pdfjs = await loadEngine().catch((error: unknown) => {
       throw new PdfOpenError("noEngine", String(error));
     });
-    if (closed) throw new PdfOpenError("notPdf", "閉じた");
+    if (closed) throw new PdfOpenError("notPdf", "closed");
     const data = `${import.meta.env.BASE_URL}pdfjs/${pdfjs.version}/`;
     const task = pdfjs.getDocument({
       data: bytes,
@@ -111,7 +111,7 @@ function draw(pdfjs: Engine, page: PDFPageProxy | undefined, width: number, pixe
   let task: RenderTask | null = null;
   let cancelled = false;
   const canvas = (async () => {
-    if (!page) throw new Error("ないページ");
+    if (!page) throw new Error("No such page");
     const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
     const ratio = Math.min(pixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height)));
     const element = document.createElement("canvas");

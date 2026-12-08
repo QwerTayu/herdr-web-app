@@ -104,7 +104,7 @@ export async function findRepo(call: Call, folder: FilePlace): Promise<FilePlace
   const ran = await git(call, folder.on, [...GIT, "-C", folder.path, "rev-parse", "--show-toplevel"]);
   if (ran.code !== 0) throw new GitError("noRepo", ran.stderr.trim());
   const root = readAbsolutePath(textOf(ran).replace(/\n$/, ""));
-  if (!root) throw new GitError("failed", "git rev-parse --show-toplevel の答えが、パスではない");
+  if (!root) throw new GitError("failed", "The answer of git rev-parse --show-toplevel isn't a path");
   return { path: root, on: folder.on };
 }
 
@@ -220,7 +220,7 @@ async function git(call: Call, on: string | null, argv: readonly string[], allow
 }
 
 function succeeded(ran: Ran): Ran {
-  if (ran.code !== 0) throw new GitError("failed", ran.stderr.trim() || `git が ${ran.code ?? "シグナル"} で終わった`);
+  if (ran.code !== 0) throw new GitError("failed", ran.stderr.trim() || `git ended with ${ran.code ?? "a signal"}`);
   return ran;
 }
 

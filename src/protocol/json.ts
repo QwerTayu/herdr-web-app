@@ -11,7 +11,7 @@ export function parseJson(bytes: Uint8Array): unknown {
   try {
     return JSON.parse(decoder.decode(bytes));
   } catch {
-    throw new ProtocolError("JSON として読めない");
+    throw new ProtocolError("Can't read it as JSON");
   }
 }
 
@@ -19,7 +19,7 @@ export function parseJson(bytes: Uint8Array): unknown {
 export type Reader<T> = (value: unknown, path: string) => T;
 
 function mismatch(path: string, expected: string): never {
-  throw new ProtocolError(`${path} が${expected}ではない`);
+  throw new ProtocolError(`${path} isn't ${expected}`);
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -27,21 +27,21 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export const readRecord: Reader<Record<string, unknown>> = (value, path) =>
-  isRecord(value) ? value : mismatch(path, "オブジェクト");
+  isRecord(value) ? value : mismatch(path, "an object");
 
 export const readString: Reader<string> = (value, path) =>
-  typeof value === "string" ? value : mismatch(path, "文字列");
+  typeof value === "string" ? value : mismatch(path, "a string");
 
 export const readBoolean: Reader<boolean> = (value, path) =>
-  typeof value === "boolean" ? value : mismatch(path, "真偽値");
+  typeof value === "boolean" ? value : mismatch(path, "a boolean");
 
 export const readInteger: Reader<number> = (value, path) =>
-  typeof value === "number" && Number.isSafeInteger(value) ? value : mismatch(path, "整数");
+  typeof value === "number" && Number.isSafeInteger(value) ? value : mismatch(path, "an integer");
 
 export const listOf =
   <T>(read: Reader<T>): Reader<T[]> =>
   (value, path) =>
-    Array.isArray(value) ? value.map((item, i) => read(item, `${path}[${i}]`)) : mismatch(path, "配列");
+    Array.isArray(value) ? value.map((item, i) => read(item, `${path}[${i}]`)) : mismatch(path, "an array");
 
 export const mapOf =
   <T>(read: Reader<T>): Reader<Record<string, T>> =>

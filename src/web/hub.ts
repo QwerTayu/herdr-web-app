@@ -44,7 +44,7 @@ export async function fetchMachines(): Promise<MachinesReply> {
   if (reason === "register") return { kind: "registrationNeeded" };
   if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
   if (response.status === 403) return { kind: "signInNeeded" };
-  throw new Error(`/api/machines が ${response.status} を返した`);
+  throw new Error(`/api/machines returned ${response.status}`);
 }
 
 export async function registerBrowser(code: string): Promise<RegisterReply> {
@@ -55,7 +55,7 @@ export async function registerBrowser(code: string): Promise<RegisterReply> {
   if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
   if (reason === "wrongCode") return { kind: "wrongCode" };
   if (reason === "locked" && typeof retryAfterSeconds === "number") return { kind: "locked", seconds: retryAfterSeconds };
-  throw new Error(`/api/register が ${response.status} を返した`);
+  throw new Error(`/api/register returned ${response.status}`);
 }
 
 export async function unregisterBrowsers(browsers: Browsers): Promise<UnregisterReply> {
@@ -66,7 +66,7 @@ export async function unregisterBrowsers(browsers: Browsers): Promise<Unregister
   const { reason, problem } = await readRefusal(response);
   if (reason === "register") return { kind: "registrationNeeded" };
   if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
-  throw new Error(`${path} が ${response.status} を返した`);
+  throw new Error(`${path} returned ${response.status}`);
 }
 
 /**
@@ -103,7 +103,7 @@ async function readRefusal(
 function readMachines(body: unknown): string[] {
   const machines = typeof body === "object" && body !== null && "machines" in body ? body.machines : null;
   if (Array.isArray(machines) && machines.every((name) => typeof name === "string")) return machines;
-  throw new Error("/api/machines の答えが読めない");
+  throw new Error("Can't read the answer of /api/machines");
 }
 
 /** Hub を通した、マシン 1 台の `hc connect` への通り道。 */
@@ -136,7 +136,7 @@ export class Line implements Transport {
     });
     this.#socket.addEventListener("close", ({ code }) => {
       this.#closeCode = code;
-      this.#closeReason = `WebSocket が閉じた（${code}）`;
+      this.#closeReason = `WebSocket closed (${code})`;
       reject(new DisconnectedError(this.#closeReason));
       this.#receiver?.closed(this.#closeReason);
     });
