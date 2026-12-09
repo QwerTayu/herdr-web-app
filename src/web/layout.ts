@@ -144,6 +144,11 @@ export function tabStatus(tab: Tab, terminals: readonly Terminal[]): AgentStatus
   return worstStatus(terminalsIn(tab, terminals).map(agentStatus));
 }
 
+/** Herdr アプリの側面と同じに、どのタブの端末も見た、space の状態。 */
+export function spaceStatus(space: Space, terminals: readonly Terminal[]): AgentStatus | null {
+  return worstStatus(space.tabs.map((tab) => tabStatus(tab, terminals)));
+}
+
 /** タブの代わりに名前と絵を見せる端末。エージェントがあれば最初のもの、なければ最初の端末。 */
 export function leadOf(tab: Tab, terminals: readonly Terminal[]): Terminal | null {
   const found = terminalsIn(tab, terminals);
