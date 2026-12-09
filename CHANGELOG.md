@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Status dots in the space list, showing the state of the agents inside each space.
 - Space groups. A space whose name starts with `├─ ` is shown inside the heading space above it, the group folds and unfolds, and the fold is remembered per browser. The Herdr app has no folders for spaces, so the name carries the group.
 - **View here** and **Download** in the window for a path the terminal printed. View here draws an image, a PDF or a Markdown file over the page, and Download saves the file to the device in front of you, up to 64 MB, with progress and a Cancel button.
+- Resting the connections once nobody has touched the screen for 30 minutes, even while it is visible, as it already did 5 minutes after being hidden. A key, a press or a move on the screen, a wheel, a tap and the bar's buttons count as a touch; terminal output and the refreshes do not. The screen says it is resting, and one touch reconnects to the terminal that was in view. Leaving the screen on no longer uses the daily connection time up.
 - The app's version at the bottom of the sidebar on a PC and of the list on an iPhone.
 
 ### Changed
