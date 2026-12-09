@@ -60,6 +60,14 @@ export type WorkStatus = {
   readonly count: number;
   /** まだ git に入れていないファイル。入れ子のリポジトリは `/` で終わる。 */
   readonly untracked: readonly string[];
+  /** 多すぎて途中までしか読めなかった。`count` と `untracked` は読めた分だけ。 */
+  readonly limited: boolean;
+};
+
+/** まだコミットしていない変更。`limited` は、多すぎて途中までしか読めなかった。 */
+export type Work = {
+  readonly changes: readonly Change[];
+  readonly limited: boolean;
 };
 
 /** changes が 5 秒ごとに見る、HEAD の有無と作業ツリーの状態。 */
@@ -121,9 +129,9 @@ export async function readTips(call: Call, repo: FilePlace): Promise<Tips> {
   const [refs, head, status] = await Promise.all([
     git(call, repo.on, inRepo(repo, "for-each-ref", "--format=%(HEAD) %(objectname) %(refname)")),
     git(call, repo.on, inRepo(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")),
-    git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")),
+    git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all"), true),
   ]);
-  for (const ran of [refs, status]) succeeded(ran);
+  succeeded(refs);
   const listed = textOf(refs)
     .split("\n")
     .flatMap((line) => {
@@ -135,7 +143,7 @@ export async function readTips(call: Call, repo: FilePlace): Promise<Tips> {
     head: readHead(head),
     current: listed.find(({ isHead }) => isHead)?.name ?? null,
     refs: listed.map(({ name, target }) => ({ name, target })),
-    status: readStatus(textOf(status)),
+    status: readStatus(textOf(ok(status)), status.truncated),
   };
 }
 
@@ -143,10 +151,9 @@ export async function readTips(call: Call, repo: FilePlace): Promise<Tips> {
 export async function readWorkHead(call: Call, repo: FilePlace): Promise<WorkHead> {
   const [head, status] = await Promise.all([
     git(call, repo.on, inRepo(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")),
-    git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")),
+    git(call, repo.on, inRepo(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all"), true),
   ]);
-  succeeded(status);
-  return { head: readHead(head), status: readStatus(textOf(status)) };
+  return { head: readHead(head), status: readStatus(textOf(ok(status)), status.truncated) };
 }
 
 function readHead(ran: Ran): CommitHash | null {
@@ -180,18 +187,22 @@ export async function readCommit(call: Call, repo: FilePlace, hash: CommitHash):
   return { info: { hash, author, date, message: message.join("\n").trim() }, changes: readChanges(textOf(succeeded(changes))) };
 }
 
-/** まだコミットしていない変更。`untracked` は、`readTips` か `readWorkHead` で読んだもの。 */
-export async function readWork(call: Call, repo: FilePlace, untracked: readonly string[], hasHead = true): Promise<Change[]> {
+/**
+ * まだコミットしていない変更。`untracked` は、`readTips` か `readWorkHead` で読んだもの。
+ * 変わったファイルが多すぎて出力が切れたときは、読めた分と `limited` を返す。
+ */
+export async function readWork(call: Call, repo: FilePlace, untracked: readonly string[], hasHead = true): Promise<Work> {
   const added = untracked.map((path): Change => ({ status: "?", path, lines: null }));
   if (!hasHead) {
     const [cached, unstaged] = await Promise.all([
-      git(call, repo.on, inRepo(repo, "diff", "--cached", "--raw", "--numstat", "-z", ...PLAIN_DIFF)),
-      git(call, repo.on, inRepo(repo, "diff", "--raw", "--numstat", "-z", ...PLAIN_DIFF)),
+      git(call, repo.on, inRepo(repo, "diff", "--cached", "--raw", "--numstat", "-z", ...PLAIN_DIFF), true),
+      git(call, repo.on, inRepo(repo, "diff", "--raw", "--numstat", "-z", ...PLAIN_DIFF), true),
     ]);
-    return [...mergeChanges(readChanges(textOf(succeeded(cached))), readChanges(textOf(succeeded(unstaged)))), ...added];
+    const merged = mergeChanges(readChanges(textOf(ok(cached)), cached.truncated), readChanges(textOf(ok(unstaged)), unstaged.truncated));
+    return { changes: [...merged, ...added], limited: cached.truncated || unstaged.truncated };
   }
-  const ran = await git(call, repo.on, inRepo(repo, "diff", "HEAD", "--raw", "--numstat", "-z", ...PLAIN_DIFF));
-  return [...readChanges(textOf(succeeded(ran))), ...added];
+  const ran = await git(call, repo.on, inRepo(repo, "diff", "HEAD", "--raw", "--numstat", "-z", ...PLAIN_DIFF), true);
+  return { changes: [...readChanges(textOf(ok(ran)), ran.truncated), ...added], limited: ran.truncated };
 }
 
 /** 1 つのファイルの差分。 */
@@ -257,13 +268,19 @@ function succeeded(ran: Ran): Ran {
   return ran;
 }
 
+/** 途中で切れたものは、終了コードを見ない。切ると git が SIGPIPE で終わるので、当てにならない。 */
+function ok(ran: Ran): Ran {
+  return ran.truncated ? ran : succeeded(ran);
+}
+
 function textOf({ stdout }: Ran): string {
   return new TextDecoder().decode(stdout);
 }
 
-/** `git status --porcelain=v1 -z`。名前を変えたファイルは、元の名前が次に続く。 */
-function readStatus(text: string): WorkStatus {
+/** `git status --porcelain=v1 -z`。名前を変えたファイルは、元の名前が次に続く。`cut` なら、欠けた最後の 1 件を捨てる。 */
+function readStatus(text: string, cut: boolean): WorkStatus {
   const fields = text.split("\0");
+  if (cut) fields.pop();
   const untracked: string[] = [];
   let count = 0;
   for (let at = 0; at < fields.length; at++) {
@@ -274,12 +291,16 @@ function readStatus(text: string): WorkStatus {
     if (code === "??") untracked.push(field.slice(3));
     if (/[RC]/.test(code)) at++;
   }
-  return { count, untracked };
+  return { count, untracked, limited: cut };
 }
 
-/** `--raw --numstat -z` の出力。初めに「:モード … 状態 NUL パス NUL」が並び、そのあとに「増 TAB 減 TAB パス NUL」が並ぶ。 */
-function readChanges(text: string): Change[] {
+/**
+ * `--raw --numstat -z` の出力。初めに「:モード … 状態 NUL パス NUL」が並び、そのあとに「増 TAB 減 TAB パス NUL」が並ぶ。
+ * `cut` なら、欠けた最後の 1 件を捨てる。
+ */
+function readChanges(text: string, cut = false): Change[] {
   const fields = text.split("\0");
+  if (cut) fields.pop();
   const raw: { status: string; path: string }[] = [];
   let at = 0;
   for (; at + 1 < fields.length && fields[at]?.startsWith(":"); at += 2) {

@@ -116,16 +116,18 @@ export class Changes {
       if (this.#loop.disposed) return;
       const hasHead = head !== null;
       this.#hasHead = hasHead;
-      const raw =
+      const work =
         status.count === 0
-          ? []
+          ? { changes: [], limited: false }
           : status.count === status.untracked.length
-            ? status.untracked.map((path): Change => ({ status: "?", path, lines: null }))
+            ? { changes: status.untracked.map((path): Change => ({ status: "?", path, lines: null })), limited: false }
             : await this.#git.readWork(repo, status.untracked, hasHead);
       if (this.#loop.disposed) return;
-      const sorted = [...raw].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-      const limited = sorted.length > MAX_WORK_CHANGES;
-      const files = limited ? sorted.slice(0, MAX_WORK_CHANGES) : sorted;
+      const sorted = [...work.changes].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      const cut = sorted.length > MAX_WORK_CHANGES;
+      // 1,000 件で切ったときも、git の出力が多すぎて切れたときも、一覧は途中までだと知らせる。
+      const limited = cut || status.limited || work.limited;
+      const files = cut ? sorted.slice(0, MAX_WORK_CHANGES) : sorted;
 
       const current = this.#state.get().picked;
       const kept = current ? files.find(({ path }) => path === current.change.path) : undefined;

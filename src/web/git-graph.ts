@@ -19,6 +19,7 @@ import {
   readWork,
   readWorkHead,
   type Tips,
+  type Work,
   type WorkHead,
 } from "../protocol/index.ts";
 import { callOn } from "./file-load.ts";
@@ -41,7 +42,7 @@ export interface GitSource {
   readTips(repo: FilePlace): Promise<Tips>;
   readLog(repo: FilePlace, branch: RefName | null): Promise<readonly Commit[]>;
   readCommit(repo: FilePlace, hash: CommitHash): Promise<{ info: CommitInfo; changes: readonly Change[] }>;
-  readWork(repo: FilePlace, untracked: readonly string[], hasHead?: boolean): Promise<readonly Change[]>;
+  readWork(repo: FilePlace, untracked: readonly string[], hasHead?: boolean): Promise<Work>;
   readDiff(repo: FilePlace, at: DiffAt, change: Change, hasHead?: boolean): Promise<Diff>;
 }
 
@@ -49,7 +50,7 @@ export interface GitSource {
 export interface ChangesSource {
   findRepo(folder: FilePlace): Promise<FilePlace>;
   readWorkHead(repo: FilePlace): Promise<WorkHead>;
-  readWork(repo: FilePlace, untracked: readonly string[], hasHead?: boolean): Promise<readonly Change[]>;
+  readWork(repo: FilePlace, untracked: readonly string[], hasHead?: boolean): Promise<Work>;
   readDiff(repo: FilePlace, at: DiffAt, change: Change, hasHead?: boolean): Promise<Diff>;
 }
 
@@ -362,7 +363,7 @@ export class GitGraph {
     const at = this.#detail.next();
     let detail: Reading<Detail>;
     try {
-      const value = id === WORK ? { info: null, changes: await this.#git.readWork(repo, this.#untracked) } : await this.#git.readCommit(repo, id);
+      const value = id === WORK ? { info: null, changes: (await this.#git.readWork(repo, this.#untracked)).changes } : await this.#git.readCommit(repo, id);
       detail = { kind: "read", value };
     } catch (error) {
       detail = { kind: "failed", message: messageOf(error) };
