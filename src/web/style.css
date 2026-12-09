@@ -2235,6 +2235,19 @@ small {
   white-space: nowrap;
 }
 
+/* Download を選んだあと、読んでいる間の進み具合とやめる道。 */
+.choice-saving {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.choice-saving progress {
+  width: 100%;
+  height: 4px;
+}
+
 .dialog.open-choice.sheet .choice-option {
   min-height: 48px;
   border-radius: 10px;

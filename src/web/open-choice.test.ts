@@ -1,6 +1,20 @@
-import { describe, expect, test } from "vitest";
-import { type Call, readAbsolutePath } from "../protocol/index.ts";
-import { checkIsMac, checkPathKind, choicesFor, openArgv, PathProbe, readMachineHome, remoteOf, runOpenAction, viewerKindForPath } from "./open-choice.ts";
+import { describe, expect, test, vi } from "vitest";
+import { encodeBase64 } from "../protocol/base64.ts";
+import { type Call, fileName, MAX_READ_BYTES, readAbsolutePath, readFile, stampOf } from "../protocol/index.ts";
+import type { Files } from "./file-load.ts";
+import {
+  checkIsMac,
+  checkPathKind,
+  choicesFor,
+  isMacBrowser,
+  openArgv,
+  PathProbe,
+  readMachineHome,
+  remoteOf,
+  runOpenAction,
+  startDownload,
+  viewerKindForPath,
+} from "./open-choice.ts";
 
 const path = (value: string) => {
   const parsed = readAbsolutePath(value);
@@ -24,40 +38,177 @@ describe("viewerKindForPath", () => {
 });
 
 describe("choicesFor", () => {
-  test("macOS では画像・PDF・Markdown に View here と open / open -R の 3 つを並べる", () => {
+  /** PC の Mac で見ているブラウザ。 */
+  const onMac = { isMac: true, machine: "nida" } as const;
+  /** Windows・Linux の PC、iPhone、iPad で見ているブラウザ。 */
+  const elsewhere = { isMac: false, machine: "nida" } as const;
+
+  test("PC の Mac で Mac のマシンを見ているときは View here・Download・Open・Reveal を並べる", () => {
     for (const [file, hint] of [
       ["/tmp/shot.png", "Image View"],
       ["/tmp/doc.pdf", "PDF View"],
       ["/tmp/notes.md", "Markdown Preview"],
     ] as const) {
-      const options = choicesFor(path(file), true);
-      expect(options.map((o) => [o.label, o.hint])).toEqual([
+      expect(choicesFor(path(file), true, "file", onMac).map((o) => [o.label, o.hint])).toEqual([
         ["View here", hint],
-        ["Open with the default app", "open"],
-        ["Reveal in Finder", "open -R"],
+        ["Download", "Save to this device"],
+        ["Open", "on nida"],
+        ["Reveal in Finder", "on nida"],
       ]);
     }
   });
 
-  test("macOS でその他のファイルは open と open -R の 2 つだけ並べる", () => {
-    const options = choicesFor(path("/tmp/main.rs"), true);
-    expect(options.map((o) => [o.label, o.hint])).toEqual([
-      ["Open with the default app", "open"],
-      ["Reveal in Finder", "open -R"],
+  test("ブラウザで開けないファイルは、View here を出さず Download から並べる", () => {
+    expect(choicesFor(path("/tmp/main.rs"), true, "file", onMac).map((o) => [o.label, o.hint])).toEqual([
+      ["Download", "Save to this device"],
+      ["Open", "on nida"],
+      ["Reveal in Finder", "on nida"],
     ]);
   });
 
-  test("macOS 以外では open / open -R を出さず、対応ファイルだけ View here を出す", () => {
-    expect(choicesFor(path("/tmp/shot.png"), false).map((o) => o.label)).toEqual(["View here"]);
-    expect(choicesFor(path("/tmp/doc.pdf"), false).map((o) => o.label)).toEqual(["View here"]);
-    expect(choicesFor(path("/tmp/notes.md"), false).map((o) => o.label)).toEqual(["View here"]);
-    expect(choicesFor(path("/tmp/main.rs"), false)).toEqual([]);
+  test("PC の Mac で Linux のマシンを見ているときは、Open と Reveal を出さない", () => {
+    expect(choicesFor(path("/tmp/shot.png"), false, "file", onMac).map((o) => o.label)).toEqual(["View here", "Download"]);
+    expect(choicesFor(path("/tmp/doc.pdf"), false, "file", onMac).map((o) => o.label)).toEqual(["View here", "Download"]);
+    expect(choicesFor(path("/tmp/main.rs"), false, "file", onMac).map((o) => o.label)).toEqual(["Download"]);
   });
 
-  test("フォルダでは拡張子が画像や Markdown でも View here を出さず Open と Reveal だけにする", () => {
-    expect(choicesFor(path("/tmp/docs"), true, "folder").map((o) => o.label)).toEqual(["Open with the default app", "Reveal in Finder"]);
-    expect(choicesFor(path("/tmp/notes.md"), true, "folder").map((o) => o.label)).toEqual(["Open with the default app", "Reveal in Finder"]);
-    expect(choicesFor(path("/tmp/docs"), false, "folder")).toEqual([]);
+  test("Windows や Linux の PC・iPhone・iPad では、マシンが Mac でも Open と Reveal を出さない", () => {
+    expect(choicesFor(path("/tmp/shot.png"), true, "file", elsewhere).map((o) => o.label)).toEqual(["View here", "Download"]);
+    expect(choicesFor(path("/tmp/main.rs"), true, "file", elsewhere).map((o) => o.label)).toEqual(["Download"]);
+    expect(choicesFor(path("/tmp/shot.png"), false, "file", elsewhere).map((o) => o.label)).toEqual(["View here", "Download"]);
+  });
+
+  test("Open と Reveal の行には、どこで開くかがわかるようにマシンの名前を添える", () => {
+    expect(choicesFor(path("/tmp/main.rs"), true, "file", { isMac: true, machine: "mac2" }).map((o) => o.hint)).toEqual([
+      "Save to this device",
+      "on mac2",
+      "on mac2",
+    ]);
+  });
+
+  test("フォルダは Download を出さず、PC の Mac で Mac のマシンのときだけ Open と Reveal を出す", () => {
+    expect(choicesFor(path("/tmp/docs"), true, "folder", onMac).map((o) => o.label)).toEqual(["Open", "Reveal in Finder"]);
+    expect(choicesFor(path("/tmp/notes.md"), true, "folder", onMac).map((o) => o.label)).toEqual(["Open", "Reveal in Finder"]);
+    expect(choicesFor(path("/tmp/docs"), false, "folder", onMac)).toEqual([]);
+    expect(choicesFor(path("/tmp/docs"), true, "folder", elsewhere)).toEqual([]);
+  });
+});
+
+describe("isMacBrowser", () => {
+  const CHROME_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+  /** Mac の Safari。iPad の Safari も、同じように Mac と名乗る。 */
+  const SAFARI_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+  const SAFARI_IPHONE =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+
+  test("platform が Mac で、細かいポインタがある PC は Mac とみなす", () => {
+    expect(isMacBrowser({ platform: "macOS", userAgent: CHROME_MAC, fingersOnly: false })).toBe(true);
+  });
+
+  test("Windows・Linux の PC と Android の端末は Mac とみなさない", () => {
+    expect(isMacBrowser({ platform: "Windows", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", fingersOnly: false })).toBe(false);
+    expect(isMacBrowser({ platform: "Linux", userAgent: "Mozilla/5.0 (X11; Linux x86_64)", fingersOnly: false })).toBe(false);
+    expect(isMacBrowser({ platform: "Android", userAgent: "Mozilla/5.0 (Linux; Android 15)", fingersOnly: true })).toBe(false);
+  });
+
+  test("platform を出さないブラウザ（Safari）は userAgent で見分ける", () => {
+    expect(isMacBrowser({ platform: "", userAgent: SAFARI_MAC, fingersOnly: false })).toBe(true);
+    expect(isMacBrowser({ platform: "", userAgent: SAFARI_IPHONE, fingersOnly: true })).toBe(false);
+  });
+
+  test("iPad は Mac と名乗るが、指だけの画面なので Mac とみなさない", () => {
+    expect(isMacBrowser({ platform: "", userAgent: SAFARI_MAC, fingersOnly: true })).toBe(false);
+    expect(isMacBrowser({ platform: "macOS", userAgent: SAFARI_MAC, fingersOnly: true })).toBe(false);
+  });
+});
+
+describe("startDownload", () => {
+  /** PIECE が 1 度に読む大きさ。 */
+  const BLOCK = 4096;
+
+  /**
+   * 偽の core。`machine.exec` に来る STAT と PIECE だけに答え、`bytes` を 4096 バイトずつ切って返す。
+   * `size` だけを渡すと、中身のない大きなファイルのふりをする。
+   */
+  const fakeCore = (file: { readonly bytes?: Uint8Array; readonly size?: number }, gate?: Promise<void>): { call: Call; pieces: number[] } => {
+    const bytes = file.bytes ?? new Uint8Array(0);
+    const size = file.size ?? bytes.length;
+    const pieces: number[] = [];
+    const reply = (stdout: Uint8Array, code = 0) => ({ code, signal: null, stdout: encodeBase64(stdout), stderr: "", truncated: false, timed_out: false, ms: 1 });
+    const call: Call = async (_method, params) => {
+      const { argv } = params as { argv: string[] };
+      const script = argv[2] ?? "";
+      if (script.includes('[ -d "$1" ]')) return reply(new TextEncoder().encode(`${size} 7 1700000000\n`));
+      if (!script.includes("dd if=")) throw new Error(`思っていない argv: ${argv.join(" ")}`);
+      const skip = Number(argv[5]);
+      const count = Number(argv[6]);
+      pieces.push(skip);
+      if (gate) await gate;
+      return reply(bytes.subarray(skip * BLOCK, Math.min(bytes.length, (skip + count) * BLOCK)));
+    };
+    return { call, pieces };
+  };
+
+  /** `call` の先のファイルを読む道。`progress` には、届いたバイト数が塊ごとに入る。 */
+  const filesFrom = (call: Call, progress?: number[]): Files => ({
+    read: (file, signal, onProgress, maxBytes) =>
+      readFile(call, {
+        file: { path: file, on: null },
+        signal,
+        onProgress: (received, total) => {
+          progress?.push(received);
+          onProgress(received, total);
+        },
+        maxBytes,
+      }),
+    list: () => Promise.resolve([]),
+    stamp: (file) => stampOf(call, { path: file, on: null }),
+    whenOnline: () => () => {},
+  });
+
+  test("塊に分けて読み、本物と同じ中身の Blob にする。名前はファイル名にする", async () => {
+    const bytes = new Uint8Array(9000);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) % 256;
+    const { call, pieces } = fakeCore({ bytes });
+    const progress: number[] = [];
+
+    const load = startDownload(filesFrom(call, progress), path("/home/me/report.bin"));
+    await vi.waitUntil(() => load.state.get().kind !== "reading", { timeout: 10_000 });
+
+    const state = load.state.get();
+    if (state.kind !== "read") throw new Error(`読めなかった: ${JSON.stringify(state)}`);
+    expect(new Uint8Array(await state.value.arrayBuffer())).toEqual(bytes);
+    expect(state.bytes).toBe(bytes.length);
+    expect(fileName(path("/home/me/report.bin"))).toBe("report.bin");
+    // 9000 バイトを 4096 バイトずつなので、1 度では読み切らない
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(progress.at(-1)).toBe(bytes.length);
+  });
+
+  test("64 MiB より大きいファイルは、中身を 1 バイトも読まずに断る", async () => {
+    const { call, pieces } = fakeCore({ size: MAX_READ_BYTES + 1 });
+
+    const load = startDownload(filesFrom(call), path("/home/me/huge.bin"));
+    await vi.waitUntil(() => load.state.get().kind !== "reading", { timeout: 10_000 });
+    expect(load.state.get()).toEqual({ kind: "failed", problem: "tooBig" });
+    expect(pieces).toEqual([]);
+  });
+
+  test("読んでいる途中で stop すると、やめたことになり、あとから届いた塊も捨てる", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { call, pieces } = fakeCore({ bytes: new Uint8Array(9000) }, gate);
+
+    const load = startDownload(filesFrom(call), path("/home/me/slow.bin"));
+    await vi.waitUntil(() => pieces.length >= 1, { timeout: 10_000 });
+    load.stop();
+    expect(load.state.get()).toEqual({ kind: "stopped" });
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(load.state.get()).toEqual({ kind: "stopped" });
   });
 });
 
