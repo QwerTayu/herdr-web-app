@@ -103,6 +103,28 @@
   color: #f14c4c;
 }
 
+/* git の変更の印。色は Herdr アプリの files と同じ（足した ansi2、消した・ぶつかった ansi1、変えた blocked）。 */
+.file-row .file-mark {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-row .file-mark[data-mark="A"] {
+  color: #23d18b;
+}
+
+.file-row .file-mark[data-mark="D"],
+.file-row .file-mark[data-mark="U"] {
+  color: #f14c4c;
+}
+
+.file-row .file-mark[data-mark="M"] {
+  color: #e5e510;
+}
+
 .file-tree-keys .open {
   flex: none;
   width: 64px;

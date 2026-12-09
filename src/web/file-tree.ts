@@ -1,7 +1,16 @@
-import { type AbsolutePath, DisconnectedError, FileError, type FilePlace, type FolderListing, inFolder } from "../protocol/index.ts";
+import {
+  type AbsolutePath,
+  DisconnectedError,
+  FileError,
+  type FilePlace,
+  type FolderListing,
+  inFolder,
+  type Mark,
+} from "../protocol/index.ts";
 import type { Files, LoadProblem } from "./file-load.ts";
-import { RefreshLoop } from "./git-graph.ts";
+import { type ChangesSource, RefreshLoop } from "./git-graph.ts";
 import { type Readable, Store } from "./store.ts";
+import type { SharedWorkHead } from "./work-status.ts";
 
 // Herdr アプリの files と同じに、space のフォルダの木を出す。開いたフォルダだけを読み、
 // ファイルを押すと、このブラウザだけの小窓（open-choice）で開く。ファイルもフォルダも書き換えない。
@@ -23,6 +32,8 @@ export type TreeRow = {
   readonly reading: boolean;
   /** 中を読めなかったフォルダのわけ。 */
   readonly problem: LoadProblem | null;
+  /** git の変更の印。リポジトリの外と、変えていないものは null。アプリと同じく、フォルダには付けない。 */
+  readonly mark: Mark | null;
 };
 
 /** 木の形を決めるもの。行を作る `rowsOf` は、これだけを見る。 */
@@ -32,10 +43,12 @@ export type TreeData = {
   readonly open: ReadonlySet<string>;
   readonly reading: ReadonlySet<string>;
   readonly failed: ReadonlyMap<string, LoadProblem>;
+  /** 木の根から見たパスごとの、git の変更の印。 */
+  readonly marks: ReadonlyMap<string, Mark>;
 };
 
 /** 開いているフォルダだけをたどって、上から順に行を作る。`limited` は、どこかで切れた一覧があること。 */
-export function rowsOf({ folders, open, reading, failed }: TreeData): { readonly rows: readonly TreeRow[]; readonly limited: boolean } {
+export function rowsOf({ folders, open, reading, failed, marks }: TreeData): { readonly rows: readonly TreeRow[]; readonly limited: boolean } {
   const rows: TreeRow[] = [];
   let limited = false;
   const walk = (prefix: string, depth: number): void => {
@@ -57,6 +70,7 @@ export function rowsOf({ folders, open, reading, failed }: TreeData): { readonly
         open: isOpen,
         reading: entry.dir && reading.has(path),
         problem: entry.dir ? (failed.get(path) ?? null) : null,
+        mark: entry.dir ? null : (marks.get(path) ?? null),
       });
       if (isOpen && depth < MAX_TREE_DEPTH) walk(path, depth + 1);
     }
@@ -78,10 +92,15 @@ export type FileTreeState = {
   readonly picked: string | null;
 };
 
+/** 木の根が、リポジトリのどこにあるか。印のパスを木のパスに直すのに使う。 */
+export type RepoPlace = { readonly repo: FilePlace; /** 根からの、リポジトリのいちばん上までの相対パス。 */ readonly under: string };
+
 /** files の場所 1 つ。読むのは、見せている間だけ。 */
 export class FileTree {
   readonly kind = "files";
   readonly #files: Files;
+  readonly #git: ChangesSource;
+  readonly #work: SharedWorkHead;
   readonly #openFile: (path: AbsolutePath) => void;
   readonly #state: Store<FileTreeState>;
   readonly #loop: RefreshLoop;
@@ -89,9 +108,16 @@ export class FileTree {
   readonly #open = new Set<string>();
   readonly #reading = new Set<string>();
   readonly #failed = new Map<string, LoadProblem>();
+  #marks: ReadonlyMap<string, Mark> = new Map();
+  /** 木の根があるリポジトリ。まだ探していなければ null。 */
+  #place: RepoPlace | null = null;
+  /** リポジトリの中ではなかった。人が読み直しを頼むまで、もう探さない。 */
+  #outside = false;
 
-  constructor(files: Files, folder: FilePlace, openFile: (path: AbsolutePath) => void) {
+  constructor(files: Files, git: ChangesSource, work: SharedWorkHead, folder: FilePlace, openFile: (path: AbsolutePath) => void) {
     this.#files = files;
+    this.#git = git;
+    this.#work = work;
     this.#openFile = openFile;
     this.#loop = new RefreshLoop(() => this.#read());
     this.#state = new Store<FileTreeState>({ folder, root: { kind: "reading" }, rows: [], limited: false, offline: false, picked: null });
@@ -106,8 +132,9 @@ export class FileTree {
     return this.#loop.open();
   }
 
-  /** 人が頼んだ。読んでいる途中なら、読み終えてからもう一度読む。 */
+  /** 人が頼んだ。読んでいる途中なら、読み終えてからもう一度読む。リポジトリも探し直す。 */
   refresh(): Promise<void> {
+    this.#outside = false;
     return this.#loop.run(true);
   }
 
@@ -215,6 +242,8 @@ export class FileTree {
         }
       }
       if (this.#loop.disposed) return;
+      await this.#readMarks();
+      if (this.#loop.disposed) return;
       this.#publish({ root: { kind: "read" }, offline: false });
     } catch (error) {
       if (this.#loop.disposed) return;
@@ -259,10 +288,58 @@ export class FileTree {
     this.#folders.delete(path);
   }
 
+  /**
+   * git の変更の印を読む。リポジトリの中でなければ、何もしない。
+   * 同じリポジトリを changes も見ていれば、`SharedWorkHead` が答えを分け合う。
+   */
+  async #readMarks(): Promise<void> {
+    if (this.#outside) return;
+    const { folder } = this.#state.get();
+    try {
+      this.#place ??= placeOf(folder, await this.#git.findRepo(folder));
+      const place = this.#place;
+      if (!place) {
+        this.#outside = true;
+        return;
+      }
+      const { status } = await this.#work.read(this.#git, place.repo);
+      this.#marks = treeMarks(status.marks, place.under);
+    } catch (error) {
+      if (error instanceof DisconnectedError) throw error;
+      // リポジトリでなければ、ここで止まる。木そのものは出せるので、印だけをあきらめる。
+      this.#place = null;
+      this.#outside = true;
+      this.#marks = new Map();
+    }
+  }
+
   #publish(change: Partial<FileTreeState> = {}): void {
-    const { rows, limited } = rowsOf({ folders: this.#folders, open: this.#open, reading: this.#reading, failed: this.#failed });
+    const { rows, limited } = rowsOf({
+      folders: this.#folders,
+      open: this.#open,
+      reading: this.#reading,
+      failed: this.#failed,
+      marks: this.#marks,
+    });
     this.#state.set({ ...this.#state.get(), ...change, rows, limited });
   }
+}
+
+/** 木の根が、リポジトリのどこにあるか。木の根がリポジトリの外（リンクなどで食い違う）なら null。 */
+export function placeOf(folder: FilePlace, repo: FilePlace): RepoPlace | null {
+  if (folder.path === repo.path) return { repo, under: "" };
+  const inside = repo.path.endsWith("/") ? repo.path : `${repo.path}/`;
+  if (!folder.path.startsWith(inside)) return null;
+  return { repo, under: folder.path.slice(inside.length) };
+}
+
+/** リポジトリのいちばん上から見た印を、木の根から見た印に直す。木の外のものは落とす。 */
+export function treeMarks(marks: ReadonlyMap<string, Mark>, under: string): ReadonlyMap<string, Mark> {
+  if (under === "") return marks;
+  const prefix = `${under}/`;
+  const inTree = new Map<string, Mark>();
+  for (const [path, mark] of marks) if (path.startsWith(prefix)) inTree.set(path.slice(prefix.length), mark);
+  return inTree;
 }
 
 function problemOf(error: unknown): LoadProblem {

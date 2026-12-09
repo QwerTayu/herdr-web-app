@@ -1,8 +1,22 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { type AbsolutePath, DisconnectedError, FileError, type FolderEntry, type FolderListing, readAbsolutePath } from "../protocol/index.ts";
+import {
+  type AbsolutePath,
+  type Change,
+  type Diff,
+  DisconnectedError,
+  FileError,
+  type FilePlace,
+  GitError,
+  type FolderEntry,
+  type FolderListing,
+  type Mark,
+  readAbsolutePath,
+  type WorkHead,
+} from "../protocol/index.ts";
 import type { Files } from "./file-load.ts";
-import { FileTree, MAX_TREE_DEPTH, MAX_TREE_ROWS, rowsOf, type TreeData } from "./file-tree.ts";
-import { REFRESH_MS } from "./git-graph.ts";
+import { FileTree, MAX_TREE_DEPTH, MAX_TREE_ROWS, placeOf, rowsOf, type TreeData, treeMarks } from "./file-tree.ts";
+import { type ChangesSource, REFRESH_MS } from "./git-graph.ts";
+import { SharedWorkHead } from "./work-status.ts";
 
 const path = (value: string) => readAbsolutePath(value) as AbsolutePath;
 const ROOT = path("/srv/demo");
@@ -65,10 +79,36 @@ function treeFiles(): FakeFiles {
   return files;
 }
 
+/** 決めた答えを返す git。`repo` に Error を置くと、リポジトリでないことになる。 */
+class FakeGit implements ChangesSource {
+  readonly calls: string[] = [];
+  repo: FilePlace | Error = new GitError("failed", "not a git repository");
+  marks: ReadonlyMap<string, Mark> = new Map();
+
+  async findRepo(): Promise<FilePlace> {
+    this.calls.push("findRepo");
+    if (this.repo instanceof Error) throw this.repo;
+    return this.repo;
+  }
+
+  async readWorkHead(): Promise<WorkHead> {
+    this.calls.push("readWorkHead");
+    return { head: null, status: { count: this.marks.size, untracked: [], marks: this.marks } };
+  }
+
+  async readWork(): Promise<readonly Change[]> {
+    throw new Error("見ない");
+  }
+
+  async readDiff(): Promise<Diff> {
+    throw new Error("見ない");
+  }
+}
+
 const opened: AbsolutePath[] = [];
-function treeOf(files: Files = treeFiles()): FileTree {
+function treeOf(files: Files = treeFiles(), git: ChangesSource = new FakeGit(), work = new SharedWorkHead()): FileTree {
   opened.length = 0;
-  return new FileTree(files, { path: ROOT, on: null }, (file) => void opened.push(file));
+  return new FileTree(files, git, work, { path: ROOT, on: null }, (file) => void opened.push(file));
 }
 
 const shown = (tree: FileTree) => tree.state.get().rows.map(({ path, depth, dir, open }) => [path, depth, dir ? (open ? "open" : "shut") : "file"]);
@@ -86,18 +126,21 @@ describe("木の行を作る", () => {
     open: new Set<string>(),
     reading: new Set<string>(),
     failed: new Map(),
+    marks: new Map(),
     ...change,
   });
 
   test("閉じたフォルダの中は出さず、開いたフォルダの中は 1 つ深い行として続ける", () => {
     expect(rowsOf(data()).rows.map(({ path }) => path)).toEqual(["src", "a.ts"]);
-    const open = rowsOf(data({ open: new Set(["src"]) })).rows;
+    const open = rowsOf(data({ open: new Set(["src"]), marks: new Map([["src/b.ts", "M" as const]]) })).rows;
     expect(open.map(({ path, depth }) => [path, depth])).toEqual([
       ["src", 0],
       ["src/b.ts", 1],
       ["a.ts", 0],
     ]);
     expect(open[0]?.open).toBe(true);
+    // 印はファイルの行だけに付く。
+    expect(open.map(({ mark }) => mark)).toEqual([null, "M", null]);
   });
 
   test("読んでいる途中と、読めなかったフォルダの印は、そのフォルダの行に付く", () => {
@@ -131,6 +174,79 @@ describe("木の行を作る", () => {
       open.add(at);
     }
     expect(rowsOf(data({ folders, open })).rows.at(-1)?.depth).toBe(MAX_TREE_DEPTH);
+  });
+});
+
+describe("git の変更の印", () => {
+  test("木の根がリポジトリのどこにあるかを決める。外なら null", () => {
+    const repo = { path: path("/srv/demo"), on: null };
+    expect(placeOf({ path: path("/srv/demo"), on: null }, repo)).toEqual({ repo, under: "" });
+    expect(placeOf({ path: path("/srv/demo/src/ui"), on: null }, repo)).toEqual({ repo, under: "src/ui" });
+    // 名前が途中まで同じだけのフォルダは、中ではない。
+    expect(placeOf({ path: path("/srv/demo-other"), on: null }, repo)).toBeNull();
+    expect(placeOf({ path: path("/srv"), on: null }, repo)).toBeNull();
+  });
+
+  test("リポジトリから見た印を、木の根から見た印に直す。木の外のものは落とす", () => {
+    const marks = new Map<string, Mark>([
+      ["src/ui/App.tsx", "M"],
+      ["src/app.ts", "A"],
+      ["README.md", "D"],
+    ]);
+    expect(treeMarks(marks, "")).toBe(marks);
+    expect([...treeMarks(marks, "src")]).toEqual([
+      ["ui/App.tsx", "M"],
+      ["app.ts", "A"],
+    ]);
+    expect([...treeMarks(marks, "src/ui")]).toEqual([["App.tsx", "M"]]);
+  });
+
+  test("印はファイルの行に付き、フォルダには付かない", async () => {
+    const git = new FakeGit();
+    git.repo = { path: ROOT, on: null };
+    git.marks = new Map<string, Mark>([
+      ["README.md", "M"],
+      ["src/app.ts", "A"],
+      ["src", "D"],
+    ]);
+    const tree = treeOf(treeFiles(), git);
+    await tree.refresh();
+    tree.toggle("src");
+    await vi.waitUntil(() => tree.state.get().rows.length > 3);
+    expect(tree.state.get().rows.map(({ path, mark }) => [path, mark])).toEqual([
+      ["docs", null],
+      ["src", null],
+      ["src/ui", null],
+      ["src/app.ts", "A"],
+      ["README.md", "M"],
+    ]);
+    tree.dispose();
+  });
+
+  test("リポジトリでなければ、印なしで木を出し、読み直しでは探し直さない", async () => {
+    const git = new FakeGit();
+    const tree = treeOf(treeFiles(), git);
+    await tree.refresh();
+    expect(tree.state.get().root.kind).toBe("read");
+    expect(tree.state.get().rows.every(({ mark }) => mark === null)).toBe(true);
+    expect(git.calls).toEqual(["findRepo"]);
+    // 5 秒ごとの読み直しでは、もう探さない。
+    await tree.refresh();
+    expect(git.calls).toEqual(["findRepo", "findRepo"]);
+    tree.dispose();
+  });
+
+  test("同じリポジトリを changes も見ていれば、status は 1 回しか読まない", async () => {
+    const git = new FakeGit();
+    git.repo = { path: ROOT, on: null };
+    const work = new SharedWorkHead();
+    const first = treeOf(treeFiles(), git, work);
+    await first.refresh();
+    const second = treeOf(treeFiles(), git, work);
+    await second.refresh();
+    expect(git.calls.filter((call) => call === "readWorkHead")).toEqual(["readWorkHead"]);
+    first.dispose();
+    second.dispose();
   });
 });
 

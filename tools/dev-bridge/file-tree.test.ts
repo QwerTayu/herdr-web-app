@@ -14,6 +14,7 @@ import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 import { makePdf, makePng } from "./sample-files.ts";
+import { GIT_ENV, git } from "./sample-repo.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 /** ほかのテストが使う dist とは分ける。 */
@@ -23,6 +24,9 @@ const SHOTS = process.env.STAGE_H_SHOTS;
 const DISK = realpathSync(mkdtempSync(join(tmpdir(), "herdr-files-")));
 const WORK = join(DISK, "work");
 const onWork = (...names: string[]) => join(WORK, ...names);
+/** git の印を見るための、別のリポジトリ。木の根は、そのリポジトリの中の `src`。 */
+const REPO = join(DISK, "repo");
+const TREE = join(REPO, "src");
 
 /** 左に端末、右に files。ほかに、files だけのタブと、端末だけのタブ。 */
 const filesBlock = (id: string, rest: object = {}) => ({ id, type: "block", content: { mod: "files" }, ...rest });
@@ -37,6 +41,19 @@ const LAYOUT = {
         { id: "work", name: "work", root: { type: "row", children: [block("t1", { size: { weight: 0.4 } }), filesBlock("f", { size: { weight: 0.6 } })] } },
         { id: "tree", root: filesBlock("whole") },
         { id: "logs", name: "logs", root: block("t2") },
+      ],
+    },
+    {
+      id: "repo",
+      name: "repo",
+      folder: REPO,
+      // 端末が `src` にいるので、木の根はリポジトリのいちばん上ではなく、その中の `src`。
+      tabs: [
+        {
+          id: "files",
+          name: "files",
+          root: { type: "row", children: [block("t3", { size: { weight: 0.3 } }), filesBlock("r", { size: { weight: 0.7 } })] },
+        },
       ],
     },
   ],
@@ -63,14 +80,14 @@ const exec: FakeExec = async (params) => {
     if (target === DISK || target.startsWith(`${DISK}/`)) return okResult("");
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
-  // sh の決まった形（一覧・大きさ・かたまり）は、パスを 4 つめの引数で受け取る。
-  const target = program === "sh" ? (args[3] ?? "") : "";
-  if (program !== "sh" || !(target === DISK || target.startsWith(`${DISK}/`))) {
+  // sh の決まった形（一覧・大きさ・かたまり）はパスを 4 つめの引数で、git は `-C` の次で受け取る。
+  const target = program === "git" ? (args[args.indexOf("-C") + 1] ?? "") : program === "sh" ? (args[3] ?? "") : "";
+  if (!(program === "sh" || program === "git") || !(target === DISK || target.startsWith(`${DISK}/`))) {
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
   // 包みも本物の sh で動かして、切り方と終了コードの受け渡しごと確かめる。
   const [outer = "", ...outerArgs] = params.argv;
-  const ran = spawnSync(outer, outerArgs, { maxBuffer: 16 * 1024 * 1024 });
+  const ran = spawnSync(outer, outerArgs, { env: GIT_ENV, maxBuffer: 16 * 1024 * 1024 });
   return {
     result: {
       code: ran.status,
@@ -140,6 +157,27 @@ function makeDisk(): void {
   chmodSync(onWork("locked"), 0o000);
 }
 
+/** 変えた・足した・消した・名前を変えた・git に入れていない、の 5 つがある、別のリポジトリ。 */
+function makeRepo(): void {
+  const at = (...names: string[]) => join(TREE, ...names);
+  mkdirSync(at("deep"), { recursive: true });
+  git(DISK, "init", "-q", "-b", "main", REPO);
+  writeFileSync(join(REPO, "ROOT.md"), "outside the tree\n");
+  writeFileSync(at("kept.ts"), "export const one = 1;\n");
+  writeFileSync(at("gone.ts"), "export const two = 2;\n");
+  writeFileSync(at("renamed.ts"), "export const three = 3;\n");
+  writeFileSync(at("deep", "inner.ts"), "export const four = 4;\n");
+  git(REPO, "add", ".");
+  git(REPO, "commit", "-q", "-m", "first");
+  writeFileSync(at("kept.ts"), "export const one = 11;\n");
+  rmSync(at("gone.ts"));
+  git(REPO, "mv", "src/renamed.ts", "src/moved.ts");
+  writeFileSync(at("added.ts"), "export const five = 5;\n");
+  git(REPO, "add", "src/added.ts");
+  writeFileSync(at("fresh.ts"), "export const six = 6;\n");
+  writeFileSync(join(REPO, "ROOT.md"), "outside the tree, changed\n");
+}
+
 describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
   let bridge: Bridge;
   let browser: Browser;
@@ -152,6 +190,7 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
     bridge = await startBridge(0, { box }, () => builtPage(BUILT));
     browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
     makeDisk();
+    makeRepo();
   }, 120_000);
 
   afterAll(async () => {
@@ -163,7 +202,11 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
   });
 
   beforeEach(() => {
-    core.terminals = [terminal("t1", { title: "claude", cwd: WORK }), terminal("t2", { title: "server" })];
+    core.terminals = [
+      terminal("t1", { title: "claude", cwd: WORK }),
+      terminal("t2", { title: "server" }),
+      terminal("t3", { title: "zsh", cwd: TREE }),
+    ];
     core.layout.write(LAYOUT);
     execs.length = 0;
     sockets.length = 0;
@@ -382,6 +425,47 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await until(async () => !(await names()).includes("usage.md"));
       // 端末にはキーが漏れていない。
       expect(sockets.every((socket) => socket.attaches.every((attach) => socket.typed(attach.channel) === ""))).toBe(true);
+    });
+
+    test("git の変更の印が、アプリと同じ 1 文字でファイルの行に付く。フォルダには付かない", async () => {
+      await openPage(DEVICES.desktop);
+      await page.locator('[data-space="repo"]').click();
+      await page.waitForSelector(".file-row .file-mark");
+      // 木の根は repo/src なので、リポジトリのいちばん上にある ROOT.md は出ない。
+      expect(await names()).toEqual(["deep", "added.ts", "fresh.ts", "kept.ts", "moved.ts"]);
+      expect(
+        await page.$$eval(".file-row", (nodes) =>
+          nodes.map((node) => [node.querySelector(".file-name")?.textContent ?? "", node.querySelector(".file-mark")?.textContent ?? ""]),
+        ),
+      ).toEqual([
+        ["deep", ""],
+        ["added.ts", "A"],
+        ["fresh.ts", "A"],
+        ["kept.ts", "M"],
+        ["moved.ts", "A"],
+      ]);
+      // 消したファイルは木に出ないが、印の色は changes と同じ 3 色にそろえる。
+      expect(await page.$$eval(".file-row .file-mark", (nodes) => nodes.map((node) => getComputedStyle(node).color))).toEqual([
+        "rgb(35, 209, 139)",
+        "rgb(35, 209, 139)",
+        "rgb(229, 229, 16)",
+        "rgb(35, 209, 139)",
+      ]);
+      await shoot("pc-tree-marks");
+
+      // 読み直すと、作業ツリーの変化に付いていく。
+      writeFileSync(join(TREE, "kept.ts"), "export const one = 1;\n");
+      await page.locator('.viewer [aria-label="Reload"]').click();
+      await page.waitForFunction('document.querySelectorAll(".file-row .file-mark").length === 3');
+      expect(await page.$$eval(".file-row .file-mark", (nodes) => nodes.map((node) => node.textContent))).toEqual(["A", "A", "A"]);
+      writeFileSync(join(TREE, "kept.ts"), "export const one = 11;\n");
+    });
+
+    test("リポジトリでないフォルダでは、印なしで木を出す", async () => {
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector(".file-row");
+      expect(await page.$$eval(".file-row .file-mark", (nodes) => nodes.length)).toBe(0);
+      expect((await names()).length).toBeGreaterThan(10);
     });
 
     test("files だけのタブは、タブ名が Files になり全体に出す", async () => {

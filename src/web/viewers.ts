@@ -8,6 +8,7 @@ import { MarkdownViewer } from "./markdown-viewer.ts";
 import type { Machine } from "./machine.ts";
 import type { OpenRequest } from "./open-choice.ts";
 import { PdfViewer } from "./pdf-viewer.ts";
+import { SharedWorkHead } from "./work-status.ts";
 
 // 開いているタブのビューアー。ブラウザで描ける種類だけ、中身を持つ。ほかの種類は、名前だけの場所になる。
 
@@ -20,6 +21,8 @@ export type ViewerTarget = { readonly machine: Machine; readonly viewer: Viewer;
 /** 開いているタブのビューアー。タブから消えたら、読みかけのものも、読んだものも捨てる。 */
 export class Viewers {
   readonly #openFile: (request: OpenRequest) => void;
+  /** 同じリポジトリの `git status` を、files と changes で分け合う。 */
+  readonly #work = new SharedWorkHead();
   #shown: ReadonlyMap<string, ViewerModel> = new Map();
 
   /** `openFile` は、files の木でファイルを押したときに、開き方の小窓を出す頼み。 */
@@ -51,11 +54,11 @@ export class Viewers {
     if (viewer.kind === "image" && viewer.file) return new ImageViewer(filesOn(machine), viewer.file);
     if (viewer.kind === "pdf" && viewer.file) return new PdfViewer(filesOn(machine), viewer.file);
     if (viewer.kind === "git-graph" && folder) return new GitGraph(gitOn(machine), folder);
-    if (viewer.kind === "changes" && folder) return new Changes(gitOn(machine), folder);
+    if (viewer.kind === "changes" && folder) return new Changes(gitOn(machine), folder, this.#work);
     if (viewer.kind === "markdown" && viewer.file) return new MarkdownViewer(filesOn(machine), viewer.file);
     if (viewer.kind === "files" && folder) {
       const on = folder.on;
-      return new FileTree(filesOn(machine, on), folder, (path) => this.#openFile({ machine, on, path }));
+      return new FileTree(filesOn(machine, on), gitOn(machine), this.#work, folder, (path) => this.#openFile({ machine, on, path }));
     }
     return null;
   }

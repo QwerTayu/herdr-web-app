@@ -9,6 +9,7 @@ import {
 } from "../protocol/index.ts";
 import { type ChangesSource, Generation, type GraphProblem, messageOf, type Reading, RefreshLoop, WORK } from "./git-graph.ts";
 import { type Readable, Store } from "./store.ts";
+import { SharedWorkHead } from "./work-status.ts";
 
 // Herdr アプリの changes と同じに、まだコミットしていない変更ファイルの一覧と、選んだファイルの差分を見せる。
 // 5 秒ごとに作業ツリーを読み直し、選んだファイルの差分も最新の状態に追従する。書き換え（コミット）は行わない。
@@ -37,6 +38,8 @@ export type ChangesState = {
 export class Changes {
   readonly kind = "changes";
   readonly #git: ChangesSource;
+  /** 同じリポジトリを files も見ていれば、`git status` の答えを分け合う。 */
+  readonly #work: SharedWorkHead;
   readonly #state: Store<ChangesState>;
   readonly #loop: RefreshLoop;
   readonly #diff = new Generation();
@@ -45,8 +48,9 @@ export class Changes {
   /** 人が差分を閉じた。別のファイルを選ぶまで、読み直しで先頭を勝手に開かない。 */
   #closed = false;
 
-  constructor(git: ChangesSource, folder: FilePlace) {
+  constructor(git: ChangesSource, folder: FilePlace, work: SharedWorkHead = new SharedWorkHead()) {
     this.#git = git;
+    this.#work = work;
     this.#loop = new RefreshLoop(() => this.#read());
     this.#state = new Store<ChangesState>({
       folder,
@@ -112,7 +116,7 @@ export class Changes {
     try {
       this.#repo ??= await this.#git.findRepo(this.#state.get().folder);
       const repo = this.#repo;
-      const { head, status } = await this.#git.readWorkHead(repo);
+      const { head, status } = await this.#work.read(this.#git, repo);
       if (this.#loop.disposed) return;
       const hasHead = head !== null;
       this.#hasHead = hasHead;

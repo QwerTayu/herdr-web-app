@@ -163,7 +163,7 @@ export function FileTreeBody({ model, machine, showPath }: { readonly model: Fil
 }
 
 function Row({ row, selected, press }: { readonly row: TreeRow; readonly selected: boolean; readonly press: () => void }) {
-  const { name, dir, depth, open, reading, problem } = row;
+  const { name, dir, depth, open, reading, problem, mark } = row;
   return (
     <button
       type="button"
@@ -182,6 +182,11 @@ function Row({ row, selected, press }: { readonly row: TreeRow; readonly selecte
       <span class="file-name">{name}</span>
       {reading && <span class="note">reading…</span>}
       {problem && <span class="note err">{SHORT[problem] ?? "can't read"}</span>}
+      {mark && (
+        <span class="file-mark" data-mark={mark}>
+          {mark}
+        </span>
+      )}
     </button>
   );
 }
