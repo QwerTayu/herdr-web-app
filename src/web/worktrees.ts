@@ -20,9 +20,27 @@ export const COMMON_ARGV = ["git", "rev-parse", "--path-format=absolute", "--git
 /** そのマシンのホーム。worktree を置くフォルダの頭に使う。 */
 export const HOME_ARGV = ["sh", "-c", 'printf %s "$HOME"'] as const;
 
-/** git の外なら null。途中で切れた出力は、パスが切れているかもしれないので使わない。 */
+/** git が「ここはリポジトリではない」と断ったか。ほかの失敗と見分ける。 */
+const NOT_A_REPO = /^fatal: not a git repository\b/i;
+
+/** 人に見せる git の失敗の言葉。何も言わなかったら、動かしたものを出す。長すぎる出力は切る。 */
+const PROBLEM_LETTERS = 300;
+function gitProblem(result: ExecResult, fallback: string): string {
+  const said = result.stderr.trim() || result.stdout.trim() || fallback;
+  return said.length > PROBLEM_LETTERS ? `${said.slice(0, PROBLEM_LETTERS)}…` : said;
+}
+
+/**
+ * git の外なら null。リポジトリでないことと、ほかの失敗（safe.directory など）を分け、ほかの失敗は git の言葉で投げる。
+ * アプリの mods/worktree/main.js の `repoOf` と同じ分け方。途中で切れた出力は、パスが切れているかもしれないので使わない。
+ */
 export function readRepo(top: ExecResult, common: ExecResult): Repo | null {
-  if (top.code !== 0 || common.code !== 0 || top.truncated || common.truncated) return null;
+  if (top.code !== 0) {
+    if (NOT_A_REPO.test(top.stderr.trim())) return null;
+    throw new Error(gitProblem(top, "git rev-parse --show-toplevel failed."));
+  }
+  if (common.code !== 0) throw new Error(gitProblem(common, "git rev-parse --git-common-dir failed."));
+  if (top.truncated || common.truncated) return null;
   const main = common.stdout.trim().replace(/\/\.git$/, "");
   const parts = main.split("/");
   // 隠した bare のリポジトリ（<project>/.bare）は、その project の名前で呼ぶ。
@@ -150,7 +168,7 @@ export function tilde(path: string, home: string): string {
 /** space のマシンでプログラムを動かす。`Machine.exec`。 */
 export type Exec = (argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
 
-/** `folder` のあるリポジトリ。git の外なら null。 */
+/** `folder` のあるリポジトリ。git の外なら null。git がほかのわけで失敗したら、その言葉で投げる。 */
 export async function findRepo(exec: Exec, folder: string): Promise<Repo | null> {
   const [top, common] = await Promise.all([exec(TOP_ARGV, { cwd: folder }), exec(COMMON_ARGV, { cwd: folder })]);
   return readRepo(top, common);
@@ -172,14 +190,17 @@ export async function createWorktree(exec: Exec, repo: Repo, home: string, branc
   const path = worktreePath(home, repo, branch);
   const added = await exec(addArgv(branch, path, exists), { cwd: repo.top, timeout: ADD_SECONDS });
   if (added.timedOut) return { problem: "git worktree add didn't finish in 10 minutes." };
-  if (added.code !== 0) return { problem: added.stderr.trim() || added.stdout.trim() || "git worktree add failed." };
+  if (added.code !== 0) return { problem: gitProblem(added, "git worktree add failed.") };
   return { path };
 }
 
-/** そのリポジトリのチェックアウト。読めなければ空。途中で切れた一覧は、パスが切れているかもしれないので使わない。 */
+/**
+ * そのリポジトリのチェックアウト。2 つの問い合わせは並べて走らせる。一覧が読めなければ、git の言葉で投げる。
+ * ブランチの時刻だけが読めなければ、時刻なしで一覧を出す。途中で切れた一覧は、パスが切れているかもしれないので使わない。
+ */
 export async function listCheckouts(exec: Exec, repo: Repo): Promise<readonly Checkout[]> {
-  const list = await exec(LIST_ARGV, { cwd: repo.main });
-  if (list.code !== 0 || list.truncated) return [];
-  const refs = await exec(REFS_ARGV, { cwd: repo.main });
+  const [list, refs] = await Promise.all([exec(LIST_ARGV, { cwd: repo.main }), exec(REFS_ARGV, { cwd: repo.main })]);
+  if (list.code !== 0) throw new Error(gitProblem(list, "git worktree list failed."));
+  if (list.truncated) return [];
   return readCheckouts(list.stdout, refs.code === 0 && !refs.truncated ? refs.stdout : "");
 }
