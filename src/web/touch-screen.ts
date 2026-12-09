@@ -1,6 +1,6 @@
 import type { Terminal as Xterm } from "@xterm/xterm";
 import { type BufferLink, findLinkAtCell, findLinksInBuffer } from "./terminal-links.ts";
-import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, wordSpanAt } from "./terminal-select.ts";
+import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, snapToLeadingCell, wordSpanAt } from "./terminal-select.ts";
 
 // 指で使う画面の、端末の上での指の扱い。
 // xterm 6 は指でのスクロールも、指での文字の選びも持たないので、ここで作る。
@@ -253,7 +253,8 @@ export class TouchScreen {
     } else if (col < 0 || col >= cols || row < 0 || row >= rows) {
       return null;
     }
-    return { x: col + 1, y: this.#xterm.buffer.active.viewportY + row + 1 };
+    const buffer = this.#xterm.buffer.active;
+    return snapToLeadingCell(buffer, { x: col + 1, y: buffer.viewportY + row + 1 });
   }
 
   #linkAt(cell: { readonly x: number; readonly y: number }): BufferLink | null {

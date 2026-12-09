@@ -18,6 +18,15 @@ const SEPARATORS = new Set([...` ()[]{}'"\``, "\t", "　"]);
 
 const isSeparator = (ch: string): boolean => SEPARATORS.has(ch);
 
+/**
+ * 全角文字の 2 セルめに触れていたら、その文字の頭のセルに寄せる。
+ * 2 セルめから選び始めると、xterm はそこを空白として読み、写した文字の頭が空白になる。
+ */
+export function snapToLeadingCell(buffer: BufferLike, pos: CellPos): CellPos {
+  const cell = buffer.getLine(pos.y - 1)?.getCell(pos.x - 1);
+  return cell && cell.getWidth() === 0 && pos.x > 1 ? { x: pos.x - 1, y: pos.y } : pos;
+}
+
 /** 1-based のセル位置を、読む順の番号に直す。 */
 export function offsetOfCell({ x, y }: CellPos, cols: number): CellOffset {
   return (y - 1) * cols + (x - 1);

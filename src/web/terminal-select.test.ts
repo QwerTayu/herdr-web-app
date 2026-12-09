@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { makeBuffer } from "./test/fake-buffer.ts";
-import { cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, wordSpanAt } from "./terminal-select.ts";
+import { cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, snapToLeadingCell, wordSpanAt } from "./terminal-select.ts";
 
 const COLS = 20;
 
@@ -29,6 +29,22 @@ describe("セルの番号", () => {
   test("選んだ範囲を xterm の select の形にする。長さは 1 セル以上", () => {
     expect(selectArgs({ from: 44, to: 48 }, COLS)).toEqual({ col: 4, row: 2, cells: 4 });
     expect(selectArgs({ from: 5, to: 5 }, COLS)).toEqual({ col: 5, row: 0, cells: 1 });
+  });
+});
+
+describe("全角文字の頭に寄せる", () => {
+  test("2 セルめに触れたら頭のセルにし、ほかはそのまま", () => {
+    const buffer = makeBuffer([{ text: "図: 資料.md" }], COLS);
+    // "図"(1-2) ":"(3) " "(4) "資"(5-6) "料"(7-8)
+    expect(snapToLeadingCell(buffer, { x: 6, y: 1 })).toEqual({ x: 5, y: 1 });
+    expect(snapToLeadingCell(buffer, { x: 5, y: 1 })).toEqual({ x: 5, y: 1 });
+    expect(snapToLeadingCell(buffer, { x: 3, y: 1 })).toEqual({ x: 3, y: 1 });
+    expect(snapToLeadingCell(buffer, { x: 2, y: 1 })).toEqual({ x: 1, y: 1 });
+  });
+
+  test("行がなければ、そのまま返す", () => {
+    const buffer = makeBuffer([{ text: "ab" }], COLS);
+    expect(snapToLeadingCell(buffer, { x: 1, y: 9 })).toEqual({ x: 1, y: 9 });
   });
 });
 
