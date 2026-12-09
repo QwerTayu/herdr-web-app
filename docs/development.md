@@ -54,7 +54,7 @@ Each folder under `src` has its own `tsconfig.json`, and `npm run typecheck` fai
 `src/web` keeps behavior and looks apart.
 
 - Behavior is split in this order. State travels as a `Readable`.
-  - `app.ts` is whether the Hub lets you in, and resting while the screen is hidden. When you are no longer let in, it drops everything.
+  - `app.ts` is whether the Hub lets you in, and resting while the screen is hidden or nobody has touched it for 30 minutes. When you are no longer let in, it drops everything.
   - `workspace.ts` is the screen while you are let in. From what the person picked and the layout, it decides which panes to show and which one you type into. The deciding is in `view.ts`, the history and the pane you were looking at in `navigation.ts`.
   - `panes.ts` is the panes in view and the one you type into. Only the ones in view are connected.
   - `pane.ts` is one pane. It handles reconnecting, the size rules, keystrokes and paste. **A `Pane` never changes its terminal between being made and being dropped.** What you typed, a paste, the bar's keys (`bar-keys.ts`) and files (`sending.ts`) reach only that `Pane`'s terminal. Changing the typing target means changing which `Pane` you use. A passage you started (`drafts.ts`) and files are held per terminal by `Panes`, so they survive going out of view.

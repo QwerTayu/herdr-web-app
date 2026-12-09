@@ -266,7 +266,7 @@ Daily free limits reset at 00:00 UTC, and going over one makes further operation
 
 One live connection to a machine uses 0.128 GB-seconds a second even when nothing is happening, so the duration limit works out to about 28 hours of connection a day added over every browser. One screen connected to two machines spends it in 14 hours. Once it is gone, nothing works until the reset, the registration check included.
 
-The screen is built around that: it drops its connections 5 minutes after it is hidden and reconnects when you come back. "[Daily connection time](hub.md#daily-connection-time)" in docs/hub.md has the arithmetic.
+The screen is built around that: it drops its connections 5 minutes after it is hidden, and 30 minutes after anyone last touched it even while it is visible, and reconnects when you come back. "[Daily connection time](hub.md#daily-connection-time)" in docs/hub.md has the arithmetic.
 
 ## Run it on this machine
 
