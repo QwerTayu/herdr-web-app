@@ -532,7 +532,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.locator(".viewer-dialog.sheet-viewer .viewer-close").click();
     await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
 
-    // マシンにないパスの切れ端を長押ししてもシートは出ず、存在確認の 1 回だけ呼ばれる
+    // マシンにないパスの切れ端をタップしてもシートは出ず、存在確認の 1 回だけ呼ばれる
     const missingRow = await page.evaluate(() => {
       const rows = [...document.querySelectorAll(".xterm-rows > div")];
       return rows.findIndex((el) => el.textContent?.includes("tail-of-a-wrapped"));
@@ -544,19 +544,14 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       ({ x, y }) => {
         const target = document.querySelector(".xterm") as HTMLElement;
         const touch = new Touch({ identifier: 2, target, clientX: x, clientY: y, pageX: x, pageY: y });
-        target.dispatchEvent(new TouchEvent("touchstart", { touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true }));
+        const of = (name: string, touches: Touch[]) =>
+          new TouchEvent(name, { touches, targetTouches: touches, changedTouches: [touch], bubbles: true, cancelable: true });
+        target.dispatchEvent(of("touchstart", [touch]));
+        target.dispatchEvent(of("touchend", []));
       },
       missingPoint,
     );
     await until(() => execs.length >= 1);
-    await page.evaluate(
-      ({ x, y }) => {
-        const target = document.querySelector(".xterm") as HTMLElement;
-        const touch = new Touch({ identifier: 2, target, clientX: x, clientY: y, pageX: x, pageY: y });
-        target.dispatchEvent(new TouchEvent("touchend", { touches: [], targetTouches: [], changedTouches: [touch], bubbles: true, cancelable: true }));
-      },
-      missingPoint,
-    );
     await new Promise((r) => setTimeout(r, 150));
     expect(await page.$(".dialog.open-choice")).toBeNull();
     expect(execs.length).toBe(1);
