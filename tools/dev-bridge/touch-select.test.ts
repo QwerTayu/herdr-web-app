@@ -57,6 +57,8 @@ const exec: FakeExec = async ({ argv }) => {
   const [program = "", ...args] = argv;
   if (program === "uname" && args[0] === "-s") return okResult("Darwin\n");
   if (program === "sh" && args[1] === 'printf %s "$HOME"') return okResult("/tmp/herdr-touch-home");
+  // 開き方の窓は、出す前にパスがあるかを尋ねる。ふつうのファイルとして、大きさ・inode・更新時刻を返す。
+  if (program === "sh" && args[1]?.includes('[ -d "$1" ]')) return okResult("29 7 1700000000\n");
   if (program === "open") return okResult("");
   return { error: { code: -32602, message: "denied", data: { kind: "invalid_params", hint: "" } } };
 };
