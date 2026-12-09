@@ -26,7 +26,8 @@ type ChoiceState = {
   readonly path: AbsolutePath;
   /** macOS かどうか。調べている間は null。 */
   readonly isMac: boolean | null;
-  readonly pane: Pane;
+  /** 端末のパスから開いたときの、その端末。ビューアーから開いたときは null。 */
+  readonly pane: Pane | null;
 };
 
 type ViewerState = {
@@ -35,7 +36,7 @@ type ViewerState = {
   readonly on: string | null;
   readonly path: AbsolutePath;
   readonly viewerKind: FileViewerKind;
-  readonly pane: Pane;
+  readonly pane: Pane | null;
 };
 
 type Overlay = ChoiceState | ViewerState;
@@ -65,13 +66,27 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
   const before = useRef<HTMLElement | null>(null);
   const seq = useRef(0);
 
-  const close = (pane?: Pane) => {
+  const close = (pane: Pane | null) => {
     seq.current++;
     setOverlay(null);
     const back = before.current;
     before.current = null;
     if (pane && pane.state.get().kind !== "closed") pane.focus();
     else if (back?.isConnected) back.focus();
+  };
+
+  /** 小窓を出す。macOS かどうかがまだわからなければ、調べてから並びを足す。 */
+  const askChoice = (id: number, machine: Machine, on: string | null, path: AbsolutePath, pane: Pane | null) => {
+    const knownMac = workspace.hosts.peekIsMac(machine, on);
+    setOverlay({ kind: "choice", machine, on, path, isMac: knownMac, pane });
+    if (knownMac !== null) return;
+    void (async () => {
+      const isMac = await workspace.hosts.isMac(machine, on);
+      if (seq.current !== id) return;
+      setOverlay((current) =>
+        current?.kind === "choice" && current.path === path && current.machine === machine && current.on === on ? { ...current, isMac } : current,
+      );
+    })();
   };
 
   useEffect(() => {
@@ -88,19 +103,16 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
         if (seq.current !== id) return;
         const resolved = resolveTerminalPath(rawPath, { cwd, home });
         if (!resolved) return;
-
-        const knownMac = workspace.hosts.peekIsMac(machine, on);
-        setOverlay({ kind: "choice", machine, on, path: resolved, isMac: knownMac, pane });
-        if (knownMac === null) {
-          const isMac = await workspace.hosts.isMac(machine, on);
-          if (seq.current !== id) return;
-          setOverlay((current) =>
-            current?.kind === "choice" && current.path === resolved && current.machine === machine && current.on === on
-              ? { ...current, isMac }
-              : current,
-          );
-        }
+        askChoice(id, machine, on, resolved, pane);
       })();
+    });
+  }, [workspace]);
+
+  // files の木から頼まれたファイル。パスはもう絶対パスなので、そのまま同じ小窓に入れる。
+  useEffect(() => {
+    return workspace.openFiles.listen(({ machine, on, path }) => {
+      before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      askChoice(++seq.current, machine, on, path, null);
     });
   }, [workspace]);
 

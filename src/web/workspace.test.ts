@@ -136,7 +136,7 @@ describe("タブを開くと", () => {
     test.each([
       ["重ねた裏", [stacked("t2"), block("t3")], ["t2", "t3"]],
       ["隠した場所", [block("t1", { hidden: true }), block("t2"), block("t3")], ["t2", "t3"]],
-      ["見える端末がない", [block("t1", { hidden: true }), { id: "m", type: "block", content: { mod: "files" } }], []],
+      ["見える端末がない", [block("t1", { hidden: true }), { id: "m", type: "block", content: { mod: "help" } }], []],
     ])("%s", async (_, children, visible) => {
       wide.set(isWide);
       await rewrite(only(...children));
@@ -316,14 +316,14 @@ describe("ビューアー", () => {
     expect([shown(), active(), target(), attaches()]).toEqual([["t1"], null, "photo", ["t1 chosen", "t1"]]);
   });
 
-  test("ブラウザで描ける種類のビューアー（画像・git-graph・changes）だけが中身を持ち、タブを替えると捨てる", async () => {
+  test("ブラウザで描ける種類のビューアー（画像・git-graph・changes・files）だけが中身を持ち、タブを替えると捨てる", async () => {
     const mod = (id: string, name: string) => ({ id, type: "block", content: { mod: name } });
     await rewrite({
       spaces: [
         {
           id: "web",
           tabs: [
-            { id: "dev", root: { type: "row", children: [block("t1"), image("photo", "/a.png"), mod("g", "git-graph"), mod("c", "changes"), mod("f", "files")] } },
+            { id: "dev", root: { type: "row", children: [block("t1"), image("photo", "/a.png"), mod("g", "git-graph"), mod("c", "changes"), mod("f", "files"), mod("h", "help")] } },
             tab("logs", "t3"),
           ],
         },
@@ -332,10 +332,10 @@ describe("ビューアー", () => {
     openTab("dev");
     const view = opened();
     const models = view?.kind === "view" ? [...view.viewers.keys()] : [];
-    expect(models).toEqual([viewerKey("photo"), viewerKey("g"), viewerKey("c")]);
+    expect(models).toEqual([viewerKey("photo"), viewerKey("g"), viewerKey("c"), viewerKey("f")]);
     const disposes = [...workspace.viewers.shown.values()].map((model) => vi.spyOn(model, "dispose"));
     openTab("logs");
-    expect([workspace.viewers.shown.size, disposes.map((dispose) => dispose.mock.calls.length)]).toEqual([0, [1, 1, 1]]);
+    expect([workspace.viewers.shown.size, disposes.map((dispose) => dispose.mock.calls.length)]).toEqual([0, [1, 1, 1, 1]]);
   });
 
   test("git-graph と changes は、space の最初の端末が今いるフォルダを読む。端末が移ったら、開き直す", async () => {

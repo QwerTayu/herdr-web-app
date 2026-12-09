@@ -200,6 +200,7 @@ const VIEWER_NAMES: Readonly<Record<Exclude<Viewer["kind"], "other">, string>> =
   pdf: "PDF",
   "git-graph": "Git Graph",
   changes: "Changes",
+  files: "Files",
 };
 
 /** 開いているファイルの名前。ファイルが決まっていなければ、mod の名前。 */

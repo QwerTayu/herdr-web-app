@@ -90,6 +90,27 @@ export async function runOpenAction(call: Call, on: string | null, action: OpenA
   }
 }
 
+/** 開き方の小窓を出してほしいファイル。 */
+export type OpenRequest = { readonly machine: Machine; readonly on: string | null; readonly path: AbsolutePath };
+
+/**
+ * ビューアー（files の木など）から、このブラウザだけの小窓でファイルを開くよう頼む道。
+ * 端末のパスを押したときと同じ小窓に入るので、開き方の並びは 1 か所（`choicesFor`）で決まる。
+ */
+export class OpenRequests {
+  readonly #listeners = new Set<(request: OpenRequest) => void>();
+
+  /** 頼みを受け取る。返した関数で外す。 */
+  listen(listener: (request: OpenRequest) => void): () => void {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+
+  ask(request: OpenRequest): void {
+    for (const listener of [...this.#listeners]) listener(request);
+  }
+}
+
 /** マシンごとの `isMac`（`uname -s`）と `home` を 1 度だけ読んで覚える。 */
 export class HostInfoCache {
   readonly #isMac = new Map<string, boolean>();
