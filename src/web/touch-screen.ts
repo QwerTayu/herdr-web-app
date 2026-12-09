@@ -340,14 +340,14 @@ export class TouchScreen {
     const { cols, rows } = this.#xterm;
     const top = buffer.viewportY;
     const pieces: { readonly left: number; readonly top: number; readonly width: number }[] = [];
-    const seen = new Set<number>();
-    for (let index = 0; index < rows; index++) {
-      const row = top + index;
+    for (let row = top; row < top + rows; ) {
       let first = row;
       while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
-      if (seen.has(first)) continue;
-      seen.add(first);
-      for (const link of findLinksInBuffer(buffer, row)) {
+      // この論理行の終わりまで、まとめて済ませる。行ごとに上へ辿り直すと、長く折り返した行で何度も読み直す。
+      let last = row;
+      while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last++;
+      row = last + 1;
+      for (const link of findLinksInBuffer(buffer, first)) {
         for (let y = link.start.y; y <= link.end.y; y++) {
           const at = y - 1 - top;
           if (at < 0 || at >= rows) continue;
