@@ -75,6 +75,9 @@ const FOCUS_REPORTS = ["\x1b[I", "\x1b[O"];
 /** 窓の端をつまんでいる間などは、大きさが落ち着くのを待つ。 */
 const FIT_DELAY_MS = 60;
 
+/** 指で使う画面か。ソフトキーボードは、帯のボタンからだけ出す。 */
+const byTouch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
+
 /** パスを開く修飾キーが押されているか。Mac は Cmd、ほかは Ctrl。 */
 export function isLinkModifier(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "altKey">, platform = globalThis.navigator?.platform ?? ""): boolean {
   if (event.altKey) return false;
@@ -218,7 +221,13 @@ export class Screen {
     }
   }
 
-  focus(): void {
+  /**
+   * 打つ先をこの端末にする。`opensKeyboard` のときだけ、指で使う画面のソフトキーボードも出す。
+   * 端末を触って打つ先が移るときは、キーボードを出さない（`inputMode` の `none` が、出るのを止める）。
+   */
+  focus(opensKeyboard = false): void {
+    const { textarea } = this.#xterm;
+    if (textarea && opensKeyboard) textarea.inputMode = "";
     this.#xterm.focus();
   }
 
@@ -284,6 +293,13 @@ export class Screen {
     };
     textarea.addEventListener("focus", () => setFocused(true));
     textarea.addEventListener("blur", () => setFocused(false));
+    // 指で使う画面では、端末を触っただけではソフトキーボードを出さない。帯のボタンが `focus(true)` で許す。
+    if (byTouch()) {
+      textarea.inputMode = "none";
+      textarea.addEventListener("blur", () => {
+        textarea.inputMode = "none";
+      });
+    }
     element.addEventListener("keydown", correctKeyCode, { capture: true });
     // xterm は Shift+Enter を Enter と同じ \r で送るので、Claude Code などで改行できない。Alt+Enter と同じ \x1b\r にする。
     // 変換中の Enter は、IME が決めるのに使う。

@@ -70,8 +70,8 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
   /** 入力欄を閉じて、端末に打つほうに戻る。 */
   const closeField = async () => {
     // 先にフォーカスを移さないと、欄と一緒にソフトキーボードも消える。
-    await finishComposing(field.current, () => pane.focus());
-    pane.focus();
+    await finishComposing(field.current, () => pane.focus(true));
+    pane.focus(true);
     drafts.shown.set(false);
   };
 
@@ -214,7 +214,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
             label="Keyboard"
             face={<Icon name={typing && !writing ? "hideKeyboard" : "keyboard"} />}
             aria-pressed={typing && !writing}
-            press={writing ? closeField : () => toggleFocus(() => pane.focus())}
+            press={writing ? closeField : () => toggleFocus(() => pane.focus(true))}
           />
           <Key label="Files" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
         </div>
@@ -253,15 +253,21 @@ const ShiftTab = () => (
 const isTextArea = (target: EventTarget | null) => target instanceof HTMLTextAreaElement;
 
 /**
- * 端末か入力欄に打てるか。指で使う端末では、その間、ソフトキーボードが出ている。
+ * その欄にソフトキーボードが出ているか。端末の欄は、帯のキーボードのボタンで許されるまで `inputMode` が
+ * `none` で、フォーカスされてもキーボードが出ない（`Screen.focus`）。
+ */
+const isTyping = (target: EventTarget | null) => isTextArea(target) && target.inputMode !== "none";
+
+/**
+ * ソフトキーボードが出ているか。帯のキーボードのボタンで出したときだけ、出ている。
  * iPhone の Safari は、ファイルを選ぶメニューを出している間、`document.activeElement` も `focusout` もそのままで、
  * `blur` だけを知らせてキーボードをしまう。
  */
 function useTyping(): boolean {
-  const [typing, setTyping] = useState(() => isTextArea(document.activeElement));
+  const [typing, setTyping] = useState(() => isTyping(document.activeElement));
   useEffect(() => {
-    const enter = ({ target }: FocusEvent) => setTyping(isTextArea(target));
-    const leave = ({ relatedTarget }: FocusEvent) => setTyping(isTextArea(relatedTarget));
+    const enter = ({ target }: FocusEvent) => setTyping(isTyping(target));
+    const leave = ({ relatedTarget }: FocusEvent) => setTyping(isTyping(relatedTarget));
     document.addEventListener("focus", enter, { capture: true });
     document.addEventListener("blur", leave, { capture: true });
     return () => {
