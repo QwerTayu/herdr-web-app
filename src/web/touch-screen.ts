@@ -224,17 +224,22 @@ export class TouchScreen {
   /** 写せたら選択を消す。写せなければ、わけを Copy のボタンに出す。 */
   #copyToClipboard(): void {
     const button = this.#copy;
+    if (!button) return;
     const text = this.#xterm.getSelection();
-    if (!button || text === "") return;
+    // 空きだけを選ぶと、xterm は空の文字を返す。黙って終わらずに、そう出す。
+    if (text === "") return this.#say(button, "Nothing to copy");
     navigator.clipboard.writeText(text).then(
       () => this.#clear(),
-      () => {
-        button.textContent = "Copy failed";
-        setTimeout(() => {
-          if (button.textContent === "Copy failed") button.textContent = "Copy";
-        }, 2_000);
-      },
+      () => this.#say(button, "Copy failed"),
     );
+  }
+
+  /** ボタンの字をしばらく変えて、元に戻す。 */
+  #say(button: HTMLButtonElement, message: string): void {
+    button.textContent = message;
+    setTimeout(() => {
+      if (button.textContent === message) button.textContent = "Copy";
+    }, 2_000);
   }
 
   // ---- 場所の計算 ----
