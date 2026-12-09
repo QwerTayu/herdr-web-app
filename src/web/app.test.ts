@@ -890,6 +890,16 @@ describe("人の操作がない間", () => {
       expect(box.state.get()).toEqual({ kind: "paused", reason: "idle" });
     });
 
+    test("切れていないので、30 分すぎに押したキーは、そのまま端末に届く", async () => {
+      const { boxSocket } = await sendThenLeave();
+      await vi.advanceTimersByTimeAsync(IDLE + 5 * MINUTE);
+      const reached: string[] = [];
+      page.addEventListener("keydown", () => reached.push("key"), { capture: true });
+      const key = touch(new Event("keydown", { cancelable: true }));
+      expect([key.defaultPrevented, reached]).toEqual([false, ["key"]]);
+      expect(boxSocket.closedByPage).toBe(false);
+    });
+
     test("送れないまま 30 分たったら切る", async () => {
       const { pane, box } = await sendThenLeave();
       await vi.advanceTimersByTimeAsync(IDLE + 25 * MINUTE);

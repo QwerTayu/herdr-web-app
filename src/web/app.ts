@@ -168,12 +168,20 @@ export class App {
   /** 人がこのページを触った。休んでいたら、すぐにつなぎ直す。 */
   #operate(event: Event): void {
     if (!this.#touched()) return;
-    // つなぎ直すきっかけになったキーは、端末に送らない。打った文字が、つなぎ直しの途中で消えたり、二重になったりしないように。
-    if (event.type === "keydown") {
+    // つなぎ直すきっかけになったキーは、端末に送らない。打った文字が、つなぎ直しの途中で消えたり、
+    // 二重になったりしないように。打つ先が切れていなければ、そのまま使えるので送る。
+    if (event.type === "keydown" && this.#isTypingToPaused()) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
     this.wake();
+  }
+
+  /** 今打っている端末のマシンを、切ってあるか。ファイルを送っていて休ませられなかったマシンは、つながったまま。 */
+  #isTypingToPaused(): boolean {
+    const state = this.#state.get();
+    if (state.kind !== "ready") return false;
+    return state.workspace.panes.active?.target.machine.state.get().kind === "paused";
   }
 
   /** 人がこのページを触った。それまで休ませていたなら true。 */
