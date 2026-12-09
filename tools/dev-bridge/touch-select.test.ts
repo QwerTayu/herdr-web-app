@@ -19,14 +19,20 @@ const BUILT = "dist/touch-select-test";
 const SHOTS = process.env.TOUCH_SELECT_SHOTS;
 
 const WORK_DIR = "/tmp/herdr-touch-select";
-const TERMINALS: readonly Terminal[] = [terminal("t1", { title: "zsh", cwd: WORK_DIR })];
+const TERMINALS: readonly Terminal[] = [
+  terminal("t1", { title: "zsh", cwd: WORK_DIR }),
+  terminal("t2", { title: "zsh2", cwd: WORK_DIR }),
+];
 const LAYOUT = {
   spaces: [
     {
       id: "demo",
       name: "demo",
       folder: WORK_DIR,
-      tabs: [{ id: "work", name: "work", root: { id: "p-t1", type: "block", content: { terminal: "t1" } } }],
+      tabs: [
+        { id: "work", name: "work", root: { id: "p-t1", type: "block", content: { terminal: "t1" } } },
+        { id: "other", name: "other", root: { id: "p-t2", type: "block", content: { terminal: "t2" } } },
+      ],
     },
   ],
 };
@@ -334,7 +340,14 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     expect(await page.$(".term-touch .term-grip:not([hidden])")).toBeNull();
     expect(await page.$(".term-touch .term-copy:not([hidden])")).toBeNull();
 
-    // 3. 修飾なしのクリックでは小窓は出ず、修飾クリックで出る
+    // 3. 選んだままの右クリックは、ブラウザのメニューに任せる（xterm が、選んだ文字を写せるようにする）
+    const menu = await page.evaluate(`(() => {
+      const screen = document.querySelector(".xterm-screen");
+      return screen.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    })()`);
+    expect(menu).toBe(true);
+
+    // 4. 修飾なしのクリックでは小窓は出ず、修飾クリックで出る
     const path = await textPoint(PATH_LINE, 3);
     await page.mouse.click(path.x, path.y);
     await pause(200);

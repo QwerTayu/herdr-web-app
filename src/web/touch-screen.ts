@@ -76,9 +76,12 @@ export class TouchScreen {
     const end = (event: TouchEvent) => this.#end(event);
     element.addEventListener("touchend", end, { passive: false });
     element.addEventListener("touchcancel", end, { passive: false });
-    element.addEventListener("contextmenu", (event) => {
-      if (this.#gesture.kind === "extend" || this.#gesture.kind === "grip" || this.#span()) event.preventDefault();
-    });
+    // 指の画面だけ止める。PC の右クリックは、xterm が選んだ文字を写せるようにブラウザのメニューに任せる。
+    if (this.#forTouch) {
+      element.addEventListener("contextmenu", (event) => {
+        if (this.#gesture.kind === "extend" || this.#gesture.kind === "grip" || this.#span()) event.preventDefault();
+      });
+    }
     this.#xterm.onRender(() => this.#repaint());
     this.#xterm.onScroll(() => this.#repaint());
     this.#xterm.onSelectionChange(() => this.#repaint());
