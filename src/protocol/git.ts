@@ -60,7 +60,12 @@ export type WorkStatus = {
   readonly count: number;
   /** まだ git に入れていないファイル。入れ子のリポジトリは `/` で終わる。 */
   readonly untracked: readonly string[];
+  /** リポジトリのいちばん上のフォルダから見たパスごとの、1 文字の印。Herdr アプリの files が行の右に出すもの。 */
+  readonly marks: ReadonlyMap<string, Mark>;
 };
+
+/** 行の右に出す 1 文字。足した `A`、消した `D`、ぶつかった `U`、変えた `M`。 */
+export type Mark = "A" | "D" | "U" | "M";
 
 /** changes が 5 秒ごとに見る、HEAD の有無と作業ツリーの状態。 */
 export type WorkHead = {
@@ -262,19 +267,40 @@ function textOf({ stdout }: Ran): string {
 }
 
 /** `git status --porcelain=v1 -z`。名前を変えたファイルは、元の名前が次に続く。 */
+/**
+ * `git status --porcelain=v1` の XY から、行に出す 1 文字を決める。Herdr アプリの files と同じ順で見る。
+ * まだ git に入れていないものと、足したものが `A`。ぶつかったものが `U`、消したものが `D`、ほかは `M`。
+ */
+export function markOf(code: string): Mark {
+  if (code === "??" || code.includes("A")) return "A";
+  if (code.includes("U")) return "U";
+  if (code.includes("D")) return "D";
+  return "M";
+}
+
 function readStatus(text: string): WorkStatus {
   const fields = text.split("\0");
   const untracked: string[] = [];
+  const marks = new Map<string, Mark>();
   let count = 0;
   for (let at = 0; at < fields.length; at++) {
     const field = fields[at];
     if (!field) continue;
     count++;
     const code = field.slice(0, 2);
-    if (code === "??") untracked.push(field.slice(3));
-    if (/[RC]/.test(code)) at++;
+    const path = field.slice(3);
+    if (code === "??") untracked.push(path);
+    if (/[RC]/.test(code)) {
+      // `-z` では「XY 新しいパス NUL 元のパス NUL」。アプリの files は `--no-renames` で消したものと
+      // 足したものの 2 行にするので、見た目をそろえる。写したもとは、消えていない。
+      const from = fields[++at];
+      marks.set(path, "A");
+      if (from && code.startsWith("R")) marks.set(from, "D");
+    } else {
+      marks.set(path, markOf(code));
+    }
   }
-  return { count, untracked };
+  return { count, untracked, marks };
 }
 
 /** `--raw --numstat -z` の出力。初めに「:モード … 状態 NUL パス NUL」が並び、そのあとに「増 TAB 減 TAB パス NUL」が並ぶ。 */

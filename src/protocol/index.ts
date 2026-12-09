@@ -51,6 +51,8 @@ export {
   findRepo,
   GitError,
   type GitProblem,
+  type Mark,
+  markOf,
   MAX_COMMITS,
   MAX_WORK_CHANGES,
   readCommit,

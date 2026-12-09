@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type AbsolutePath, capped, type FilePlace, MAX_EXEC_BYTES, readAbsolutePath } from "./file.ts";
-import { type CommitHash, findRepo, GitError, readCommit, readDiff, readLog, readTips, readWork, readWorkHead, type RefName } from "./git.ts";
+import { type CommitHash, findRepo, GitError, markOf, readCommit, readDiff, readLog, readTips, readWork, readWorkHead, type RefName } from "./git.ts";
 
 // 手元の本物の git を、core と同じ答えの形で動かして確かめる。どの argv を頼んだかも見る。
 // ほかの設定に左右されないように、手元の git の設定（~/.gitconfig など）は読ませない。
@@ -143,8 +143,18 @@ describe("5 秒ごとに見るもの", () => {
       expect(tips.head).toBe(merge);
       expect(tips.current).toBe("refs/heads/main");
       expect(tips.refs.map(({ name }) => name)).toEqual(["refs/heads/feature", "refs/heads/main", "refs/tags/v1"]);
-      // 名前を変えたものは、元の名前も続くが、1 つと数える。
-      expect(tips.status).toEqual({ count: 4, untracked: ["new/one.txt", "new/two.txt"] });
+      // 名前を変えたものは、元の名前も続くが、1 つと数える。印は、消したものと足したものに分ける。
+      expect(tips.status).toEqual({
+        count: 4,
+        untracked: ["new/one.txt", "new/two.txt"],
+        marks: new Map([
+          ["a.txt", "M"],
+          ["b.txt", "D"],
+          ["bee.txt", "A"],
+          ["new/one.txt", "A"],
+          ["new/two.txt", "A"],
+        ]),
+      });
       expect(core.calls.map(({ argv }) => argv.slice(FIXED.length + 1, FIXED.length + 2))).toEqual([["for-each-ref"], ["rev-parse"], ["status"]]);
     } finally {
       git("mv", "bee.txt", "b.txt");
@@ -164,7 +174,7 @@ describe("5 秒ごとに見るもの", () => {
     const empty = place(join(base, "empty"));
     mkdirSync(empty.path);
     execFileSync("git", ["-C", empty.path, "init", "-q"], { env: ENV });
-    expect(await readTips(core.call, empty)).toEqual({ head: null, current: null, refs: [], status: { count: 0, untracked: [] } });
+    expect(await readTips(core.call, empty)).toEqual({ head: null, current: null, refs: [], status: { count: 0, untracked: [], marks: new Map() } });
     expect(await readLog(core.call, empty, null)).toEqual([]);
   });
 
@@ -173,11 +183,62 @@ describe("5 秒ごとに見るもの", () => {
     write("fresh.txt", "hi\n");
     try {
       const work = await readWorkHead(core.call, repo);
-      expect(work).toEqual({ head: merge, status: { count: 1, untracked: ["fresh.txt"] } });
+      expect(work).toEqual({ head: merge, status: { count: 1, untracked: ["fresh.txt"], marks: new Map([["fresh.txt", "A"]]) } });
       expect(core.calls.map(({ argv }) => argv.slice(FIXED.length + 1, FIXED.length + 2))).toEqual([["rev-parse"], ["status"]]);
     } finally {
       rmSync(join(repo.path, "fresh.txt"));
     }
+  });
+
+  test("作業ツリーの状態は、パスごとの印も返す。名前の変更は、消したものと足したものに分ける", async () => {
+    const marked = place(join(base, "marked-repo"));
+    mkdirSync(marked.path);
+    execFileSync("git", ["-C", marked.path, "init", "-q", "-b", "main"], { env: ENV });
+    const run = (...args: string[]) => execFileSync("git", ["-C", marked.path, ...args], { env: ENV });
+    const at = (name: string) => join(marked.path, name);
+    for (const [name, text] of [
+      ["kept.txt", "one\n"],
+      ["gone.txt", "two\n"],
+      ["renamed.txt", "three\n"],
+    ] as const) {
+      writeFileSync(at(name), text);
+    }
+    run("add", ".");
+    run("commit", "-q", "-m", "first");
+    writeFileSync(at("kept.txt"), "one\nchanged\n");
+    rmSync(at("gone.txt"));
+    run("mv", "renamed.txt", "moved.txt");
+    writeFileSync(at("added.txt"), "four\n");
+    run("add", "added.txt");
+    writeFileSync(at("new.txt"), "five\n");
+
+    const { status } = await readWorkHead(coreHere().call, marked);
+    expect([...status.marks].toSorted()).toEqual(
+      [
+        ["added.txt", "A"],
+        ["gone.txt", "D"],
+        ["kept.txt", "M"],
+        ["moved.txt", "A"],
+        ["new.txt", "A"],
+        ["renamed.txt", "D"],
+      ].toSorted(),
+    );
+    expect(status.untracked).toEqual(["new.txt"]);
+  });
+
+  test.each([
+    ["??", "A"],
+    ["A ", "A"],
+    ["AD", "A"],
+    ["UU", "U"],
+    ["DU", "U"],
+    ["D ", "D"],
+    [" D", "D"],
+    ["M ", "M"],
+    [" M", "M"],
+    ["MM", "M"],
+  ])("印は、アプリの files と同じ順で決める: %s は %s", (code, mark) => {
+    expect(markOf(code)).toBe(mark);
   });
 
   test("index を書き換えない。リポジトリの設定の fsmonitor も動かさない", async () => {
