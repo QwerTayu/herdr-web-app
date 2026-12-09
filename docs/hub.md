@@ -6,6 +6,17 @@
 
 The Worker in `src/hub` relays bytes between the browser's WebSocket and the machine's `hc connect` without looking at them. It reaches the machine over Workers VPC and logs in with SSH.
 
+## Trust boundaries
+
+The path from the browser to herdr-core, split at the trust boundaries. Nothing is trusted on the untrusted side. Cloudflare Access and Cloudflare Mesh check each time before they let anything through. What sits inside your Cloudflare account and your machines is trusted, so if one of those falls, what is inside it is not protected.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/trust-boundaries-en-dark.png">
+  <img src="images/trust-boundaries-en.png" alt="Untrusted browsers (a shared PC, your phone or tablet) reach Cloudflare Access, the Zero Trust gate. Inside your Cloudflare account the Worker checks three gates, the Relay Durable Object reads the SSH key from the Worker secrets, the Gate Durable Object keeps registrations and reads the authenticator secret, and Workers VPC reaches Cloudflare Mesh. In your machines, sshd on Machine A and Machine B accepts only the key restricted by authorized_keys and runs hc connect into herdr-core.">
+</picture>
+
+Where the icons in the diagrams come from is in [LICENSES.md](../src/web/ui/programs/LICENSES.md#diagrams-in-docsimages).
+
 ## The three gates
 
 The production entry, `src/hub/index.ts`, passes only a request that has all three of these. If one is missing, or cannot be checked, it refuses before it connects to the machine.
