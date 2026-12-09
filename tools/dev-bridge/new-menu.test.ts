@@ -134,12 +134,19 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     expect(problems).toEqual([]);
   });
 
-  async function openPage(viewport: Viewport, { appWindow = false } = {}): Promise<void> {
+  async function openPage(viewport: Viewport, { appWindow = false, noPointer = false } = {}): Promise<void> {
     page = await (await browser.createBrowserContext()).newPage();
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => problems.push(String(error)));
     await page.setViewport(viewport);
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
+    if (noPointer) {
+      // ポインタの機器を 1 つも持たない画面。Linux の headless の Chrome が、まさにこう答える。
+      await page.evaluateOnNewDocument(`(() => {
+        const real = window.matchMedia.bind(window);
+        window.matchMedia = (query) => (query.includes("pointer:") ? { ...real(query), matches: query.includes("none") } : real(query));
+      })()`);
+    }
     if (appWindow) {
       // Mac の、アプリとして入れた Chrome の窓。
       await page.evaluateOnNewDocument(`(() => {
@@ -669,6 +676,13 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     await page.keyboard.up("Meta");
     const [run] = await until(() => (box.runs.calls.length > 0 ? box.runs.calls : null));
     expect(run?.labels["herdr.space"]).toBe("spweb");
+  });
+
+  test("ポインタの機器がない画面でも、数のキーの印を出す。指だけの画面ではないので、キーは使える", async () => {
+    await openWeb(DEVICES.desktop, { noPointer: true });
+    await page.locator(".tabs .new").click();
+    await until(async () => (await items()).includes("Claude Code 1"));
+    expect(await items()).toContain("Codex 2");
   });
 
   test("普通のタブでは、メニューにキーの印を出さない", async () => {
