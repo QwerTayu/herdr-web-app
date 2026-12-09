@@ -1,5 +1,7 @@
 # Security policy
 
+[日本語版](SECURITY.ja.md)
+
 ## Reporting a vulnerability
 
 Report it privately through GitHub, with [private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability). Open the repository's **Security** tab and select **Report a vulnerability**. The report is visible only to the maintainers until an advisory is published.

@@ -38,7 +38,7 @@
 - [docs/usage.ja.md](docs/usage.ja.md): アプリとして入れる、画面、キー、ファイルを送る。
 - [docs/hub.ja.md](docs/hub.ja.md): 門番、端末の中身が消えるとき、なくした端末を止める、経路、ログ、確かめ方。
 - [docs/development.ja.md](docs/development.ja.md): 手元で動かす、テスト、フォルダ（どこに何があるか）。
-- [SECURITY.md](SECURITY.md): 作りの安全の考え方と、脆弱性の知らせ方。
+- [SECURITY.ja.md](SECURITY.ja.md): 作りの安全の考え方と、脆弱性の知らせ方。
 
 ## 気をつけること
 
@@ -47,7 +47,7 @@
 - **秘密の値は、Worker の secret だけに置く。** SSH の秘密鍵と認証アプリの種は、リポジトリにも `wrangler.jsonc` にも、コマンドの引数にも入れない。例外は、手元の `npm run dev` に鍵のファイルから環境変数で渡す `SSH_KEY` だけ。
 - Markdown の中の SVG の扱いは、まだここに書いていない。別に決める。
 
-脆弱性は、[SECURITY.md](SECURITY.md) のとおりに知らせる。公開の issue は立てない。
+脆弱性は、[SECURITY.ja.md](SECURITY.ja.md) のとおりに知らせる。公開の issue は立てない。
 
 ## ライセンス
 
