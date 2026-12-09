@@ -37,15 +37,22 @@ const LAYOUT = {
   ],
 };
 
-/** 遡れるだけの行と、選ぶ文、パスの行。 */
+/** 遡れるだけの行と、選ぶ文、パスの行、日本語の文の中にパスがある行。 */
 const FIRST_LINE = "line 1 top of history";
 const WORDS_LINE = "select me here";
 const PATH_LINE = "./main.rs";
+const CJK_PATH_LINE = "- 表に書いてあった、守る人が知っておくべき点が、SECURITY.md";
+/** `CJK_PATH_LINE` で、パスの前にある桁数。この行の ASCII 以外は、どれも 2 セルの全角。 */
+const CJK_PATH_COLS = [...CJK_PATH_LINE.slice(0, CJK_PATH_LINE.indexOf("SECURITY.md"))].reduce(
+  (cols, ch) => cols + ((ch.codePointAt(0) ?? 0) < 0x80 ? 1 : 2),
+  0,
+);
 const OUTPUT = [
   `${FIRST_LINE}\r\n`,
   ...Array.from({ length: 60 }, (_unused, index) => `line ${index + 2} filler\r\n`),
   `${WORDS_LINE}\r\n`,
   `${PATH_LINE}\r\n`,
+  `${CJK_PATH_LINE}\r\n`,
   "$ ",
 ].join("");
 
@@ -171,9 +178,45 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     return found;
   }
 
+  /** 端末に出ている `text` の、`from` 文字めから `length` 文字ぶんの囲み（px）。見えている行から探す。 */
+  async function textBox(text: string, from: number, length: number): Promise<DOMRect> {
+    const found = await page.evaluate(
+      ({ text, from, length }) => {
+        for (const row of document.querySelectorAll(".xterm-rows > div")) {
+          const at = (row.textContent ?? "").indexOf(text);
+          if (at < 0) continue;
+          const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          let seen = 0;
+          let started = false;
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const size = node.textContent?.length ?? 0;
+            if (!started && seen + size > at + from) {
+              range.setStart(node, at + from - seen);
+              started = true;
+            }
+            if (started && seen + size >= at + from + length) {
+              range.setEnd(node, at + from + length - seen);
+              const box = range.getBoundingClientRect();
+              if (box.width > 0 && box.height > 0) return box.toJSON() as DOMRect;
+              break;
+            }
+            seen += size;
+          }
+        }
+        return null;
+      },
+      { text, from, length },
+    );
+    if (!found) throw new Error(`${text} が画面にない`);
+    return found;
+  }
+
   const copied = () => page.evaluate("window.__copied") as Promise<string[]>;
   const selectionRows = () => page.evaluate('document.querySelectorAll(".xterm-selection div").length') as Promise<number>;
   const underlines = () => page.evaluate('document.querySelectorAll(".term-touch .term-links i").length') as Promise<number>;
+  const underlineBoxes = () =>
+    page.evaluate('[...document.querySelectorAll(".term-touch .term-links i")].map((bar) => bar.getBoundingClientRect().toJSON())') as Promise<DOMRect[]>;
   const keyboardShown = () => page.evaluate(`document.querySelector('.keys [aria-label="Keyboard"]')?.getAttribute("aria-pressed")`);
   const typedTo = (channel: number) => sockets.flatMap((socket) => (socket.attaches.some((a) => a.channel === channel) ? [socket.typed(channel)] : []));
   const channelOf = () => sockets.flatMap((socket) => socket.attaches.map((attach) => attach.channel))[0] ?? 0;
@@ -417,6 +460,30 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await page.waitForSelector(".dialog.open-choice .choice-option");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+  });
+
+  test("iPad: 日本語の文の中のパスは、パスの部分だけに下線が引かれる", async () => {
+    await openPage(DEVICES.ipad);
+    // 行の左端と 1 セルの幅は、行頭の `-`（半角 1 セル）から測る。
+    const head = await textBox(CJK_PATH_LINE, 0, 1);
+    const cell = head.width;
+    const middle = head.top + head.height / 2;
+
+    // その行の下線は 1 本だけで、パスの桁（`SECURITY.md` の 11 セル）にぴったり重なる。
+    const bars = (await underlineBoxes()).filter((bar) => bar.top < middle && bar.bottom > middle);
+    expect(bars.length).toBe(1);
+    expect(Math.abs((bars[0]?.left ?? 0) - (head.left + CJK_PATH_COLS * cell))).toBeLessThan(cell / 2);
+    expect(Math.abs((bars[0]?.width ?? 0) - "SECURITY.md".length * cell)).toBeLessThan(cell / 2);
+    await shoot("ipad-cjk-path-underline");
+
+    // 下線のない日本語をタップしても窓は出ず、パスのタップでは出る。
+    const sentence = await textPoint(CJK_PATH_LINE, 2);
+    await page.touchscreen.tap(sentence.x, sentence.y);
+    await pause(200);
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+    const path = await textBox(CJK_PATH_LINE, CJK_PATH_LINE.indexOf("SECURITY.md"), "SECURITY.md".length);
+    await page.touchscreen.tap(path.left + path.width / 2, middle);
+    await page.waitForSelector(".dialog.open-choice .choice-option");
   });
 
   test("iPad: 長押しで選び、Copy で写せる", async () => {

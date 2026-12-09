@@ -55,6 +55,32 @@ describe("findPathsInLine", () => {
     expect(findPathsInLine(line).map((f) => f.path)).toEqual(["/tmp/a(1).png", "./out/pic.png", "/tmp/notes.md"]);
   });
 
+  test("日本語の文の中のパスは、読点をまたいで広がらず、パスだけを拾う", () => {
+    const line = "- 表に書いてあった、守る人が知っておくべき点が、SECURITY.md";
+    expect(findPathsInLine(line)).toEqual([{ start: 25, end: 36, text: "SECURITY.md", path: "SECURITY.md" }]);
+  });
+
+  test("読点・句点・全角の括弧を、パスの区切りとして扱う", () => {
+    expect(findPathsInLine("ファイルは src/web/app.ts、README.md と docs/setup.md。").map((f) => f.path)).toEqual([
+      "src/web/app.ts",
+      "README.md",
+      "docs/setup.md",
+    ]);
+    expect(findPathsInLine("（詳しくは docs/hub.ja.md）").map((f) => f.path)).toEqual(["docs/hub.ja.md"]);
+    expect(findPathsInLine("「議事録.md」を開く")).toEqual([{ start: 1, end: 7, text: "議事録.md", path: "議事録.md" }]);
+    expect(findPathsInLine("図：資料/図.png！")).toEqual([{ start: 2, end: 10, text: "資料/図.png", path: "資料/図.png" }]);
+    expect(findPathsInLine("見て　README.md").map((f) => f.path)).toEqual(["README.md"]);
+  });
+
+  test("日本語の名前のファイルは、これまでどおり拾う", () => {
+    expect(findPathsInLine("資料/図.png と 議事録.md を見た").map((f) => f.path)).toEqual(["資料/図.png", "議事録.md"]);
+    // 引用符で囲めば、読点や中黒の入った名前もそのまま拾う。
+    expect(findPathsInLine(`open "/tmp/資料、まとめ.md" '山田・鈴木.md'`).map((f) => f.path)).toEqual([
+      "/tmp/資料、まとめ.md",
+      "山田・鈴木.md",
+    ]);
+  });
+
   test("4096 文字を超える候補は、パスとして拾わない", () => {
     const long = `/tmp/${"a".repeat(4096)}.md`;
     expect(findPathsInLine(long)).toEqual([]);

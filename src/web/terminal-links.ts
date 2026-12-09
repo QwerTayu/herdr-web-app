@@ -22,8 +22,15 @@ const URL_HEAD = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|mailto:|data:|javascript:|tel
 /** 数字と `/` だけ（日付や分数）はパスとみなさない。 */
 const ONLY_NUMBERS = /^\d+(?:\/\d+)+$/;
 
-/** 末尾から外す句読点・閉じ括弧（ただし開き括弧と釣り合うものは残す）。 */
-const TRAILING_PUNCT = /[.,;:!?'"`>）］｝、。・]/;
+/**
+ * パス候補の切れ目。空白（全角を含む）と、日本語の文の記号。
+ * 文の中にパスを書くと記号で区切られる（`点が、SECURITY.md`）一方、これらはふつうのファイル名には入らない。
+ * 読点や中黒の入った名前は、引用符で囲めば（`"資料、まとめ.md"`）切れ目を通さずに拾える。
+ */
+const BREAKS = new Set([..." \t\u3000、。，．・：；！？「」『』（）［］｛｝【】〈〉《》〔〕"]);
+
+/** 末尾から外す句読点・閉じ括弧（ただし開き括弧と釣り合うものは残す）。全角のものは `BREAKS` が切る。 */
+const TRAILING_PUNCT = /[.,;:!?'"`>]/;
 const BRACKET_PAIRS: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{" };
 const BRACKETS = new Set([...Object.keys(BRACKET_PAIRS), ...Object.values(BRACKET_PAIRS)]);
 
@@ -38,6 +45,7 @@ const MAX_PATH_LENGTH = 4096;
  * - URL（`http://...`・`https://...`・`file://...` など）は対象外。
  * - 引用符（`'...'`・`"..."`）で囲まれた空白入りのパス、`\ ` でエスケープされた空白、日本語の名前を拾う。
  * - 末尾の `:12`・`:12:3` のような行番号・列番号は範囲に含めつつ、`path` からは外す。
+ * - 日本語の文の中では、`BREAKS` の記号（読点・句点・全角の括弧など）で区切る。
  * - `MAX_PATH_LENGTH` より長い候補は拾わない。
  */
 export function findPathsInLine(line: string): readonly FoundPath[] {
@@ -48,7 +56,7 @@ export function findPathsInLine(line: string): readonly FoundPath[] {
 
   while (i < line.length) {
     const ch = line[i] ?? "";
-    if (isSpace(ch)) {
+    if (BREAKS.has(ch)) {
       i++;
       continue;
     }
@@ -76,7 +84,7 @@ export function findPathsInLine(line: string): readonly FoundPath[] {
       continue;
     }
 
-    // 空白（ただし `\ ` はエスケープ空白として続ける）までのトークンを読む
+    // 切れ目（ただし `\ ` はエスケープ空白として続ける）までのトークンを読む
     const tokenStart = i;
     while (i < line.length) {
       const c = line[i] ?? "";
@@ -84,7 +92,7 @@ export function findPathsInLine(line: string): readonly FoundPath[] {
         i += 2;
         continue;
       }
-      if (isSpace(c) || c === '"' || c === "'") break;
+      if (BREAKS.has(c) || c === '"' || c === "'") break;
       i++;
     }
     const token = line.slice(tokenStart, i);
@@ -105,10 +113,6 @@ export function findPathsInLine(line: string): readonly FoundPath[] {
   }
 
   return found;
-}
-
-function isSpace(ch: string): boolean {
-  return ch === " " || ch === "\t" || ch === "\u3000";
 }
 
 /** 行の各位置から見て、最初に閉じになる引用符の位置（ないところは -1）。 */
@@ -133,7 +137,7 @@ function closingQuote({ double, single }: QuoteCloses, openAt: number, quote: st
 
 function stripLeadingWrappers(token: string): { readonly offset: number; readonly rest: string } {
   let offset = 0;
-  while (offset < token.length && /^[([<{（［｛「『`'"]/.test(token[offset] ?? "")) offset++;
+  while (offset < token.length && /^[([<{`'"]/.test(token[offset] ?? "")) offset++;
   return { offset, rest: token.slice(offset) };
 }
 
