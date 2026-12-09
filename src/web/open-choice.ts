@@ -10,6 +10,7 @@ import {
 } from "../protocol/index.ts";
 import { callOn, type Files, FileLoad } from "./file-load.ts";
 import type { Machine } from "./machine.ts";
+import { fingersOnly } from "./pointer.ts";
 import { resolveTerminalPath } from "./terminal-links.ts";
 import { HOME_ARGV } from "./worktrees.ts";
 
@@ -42,7 +43,7 @@ export type BrowserHere = {
   /** `navigator.userAgentData.platform`。出さないブラウザ（Safari・Firefox）では空。 */
   readonly platform: string;
   readonly userAgent: string;
-  /** 指だけの画面。粗いポインタがあり、細かいポインタがない（NewMenu の fingersOnly と同じ決め方）。 */
+  /** 指だけの画面（`pointer.ts` の `fingersOnly`）。 */
   readonly fingersOnly: boolean;
 };
 
@@ -62,7 +63,7 @@ export function thisBrowser(): BrowserHere {
   return {
     platform: data?.platform ?? "",
     userAgent: navigator.userAgent,
-    fingersOnly: matchMedia("(any-pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches,
+    fingersOnly: fingersOnly(),
   };
 }
 

@@ -21,6 +21,7 @@ import { listed } from "../panes.ts";
 import { PdfViewer } from "../pdf-viewer.ts";
 import { useStore } from "../store.ts";
 import type { Workspace } from "../workspace.ts";
+import { touch } from "../pointer.ts";
 import { MarkdownBody, MarkdownHead, pressMarkdownKey } from "./MarkdownView.tsx";
 import { PdfBody, PdfHead, pressPdfKey } from "./PdfView.tsx";
 import { formatBytes, ImageBody, ImageHead, Loading, pressImageKey, problemText, shortFolder, ViewerIcon, ViewerKeys } from "./ViewerView.tsx";
@@ -56,7 +57,6 @@ export type OpenChoiceControl = {
   readonly overlay: ComponentChildren;
 };
 
-const touch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
 const STOPS = "button:not(:disabled), input:not(:disabled), select:not(:disabled)";
 
 function trapTab(root: HTMLElement | null, event: KeyboardEvent): void {

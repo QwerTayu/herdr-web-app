@@ -6,6 +6,7 @@ import { spaceName } from "../layout.ts";
 import { homeOf, type Wanted } from "../maker.ts";
 import { installedAgents, type MenuRow, menuRows, takesAppKeys, thisWindow } from "../new-menu.ts";
 import type { Size } from "../screen.ts";
+import { fingersOnly, touch } from "../pointer.ts";
 import { useStore } from "../store.ts";
 import type { Workspace } from "../workspace.ts";
 import {
@@ -42,15 +43,6 @@ export type NewMenuControl = {
   /** 画面の終わりに置く。 */
   readonly overlay: ComponentChildren;
 };
-
-/** 指で押す画面（iPhone・iPad）。ソフトキーボードに Esc がないので、押してClose・作るボタンを出す。 */
-const touch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
-
-/**
- * 指だけの画面。指でもマウスでも押せる画面（タッチのノート PC）は、ここには入らない。
- * ポインタを 1 つも持たない画面（キーボードだけ）も、指だけの画面ではない。
- */
-const fingersOnly = (): boolean => touch() && !matchMedia("(any-pointer: fine)").matches;
 
 /** Cmd+T と Cmd+N を受ける窓か。開いている間は変わらないので、初めに 1 度だけ調べる。 */
 let appKeysCache: boolean | null = null;
