@@ -28,12 +28,12 @@ describe("タブの中の端末", () => {
   test("左から右、上から下の順に並べる。重ねた裏のものと隠したものも、mod の場所も入る", () => {
     const tab = tabOf(
       group("row", [
-        group("column", [shell("t3"), group("row", [shell("t1"), mod("files")])]),
+        group("column", [shell("t3"), group("row", [shell("t1"), mod("help")])]),
         group("stack", [shell("t9"), shell("t5")], { active: "t5" }),
         shell("t2", { hidden: true }),
       ]),
     );
-    expect(panesOf(tab).map(({ id }) => id)).toEqual(["t3", "t1", "files", "t9", "t5", "t2"]);
+    expect(panesOf(tab).map(({ id }) => id)).toEqual(["t3", "t1", "help", "t9", "t5", "t2"]);
     expect(terminalsOf(tab)).toEqual(["t3", "t1", "t9", "t5", "t2"]);
   });
 
@@ -118,9 +118,9 @@ describe("分割の割合", () => {
   });
 
   test("表示できない場所と mod の場所も、広さを取る", () => {
-    const places = layOut(group("column", [shell("a"), { id: "x", type: "grid" }, mod("files")]));
-    expect(Object.keys(places)).toEqual(["a", "x", "files"]);
-    expect(places.files).toEqual([0, 333.33, 1000, 166.67]);
+    const places = layOut(group("column", [shell("a"), { id: "x", type: "grid" }, mod("help")]));
+    expect(Object.keys(places)).toEqual(["a", "x", "help"]);
+    expect(places.help).toEqual([0, 333.33, 1000, 166.67]);
   });
 
   test("空のタブには、何もない", () => {
@@ -219,7 +219,7 @@ describe("名前", () => {
     ["ファイルが決まっていなければ、mod の名前", [mod("md-preview")], "Markdown"],
     ["props のない mod は、mod の名前", [mod("git-graph"), mod("pdf-view")], "Git Graph"],
     ["changes のタブは、Changes", [mod("changes")], "Changes"],
-    ["ブラウザで見せない mod は、そのまま", [mod("files")], "files"],
+    ["ブラウザで見せない mod は、そのまま", [mod("help")], "help"],
     ["端末があれば、端末の名前", [mod("git-graph"), shell("t1")], "README を直す"],
   ])("mod のあるタブ: %s", (_, children, expected) => {
     const space = spaceOf({ tabs: [{ id: "first" }, { id: "second", root: group("row", children) }] });
@@ -235,7 +235,7 @@ describe("名前", () => {
     ["ルート", { folder: "/" }, [], "/"],
     ["何もない", {}, [], "~"],
   ])("space: %s", (_, fields, terminals, expected) => {
-    const space = spaceOf({ ...fields, tabs: [{ root: mod("files") }, { root: shell("gone") }, { root: shell("t1") }] });
+    const space = spaceOf({ ...fields, tabs: [{ root: mod("help") }, { root: shell("gone") }, { root: shell("t1") }] });
     expect(spaceName(space, terminals)).toBe(expected);
   });
 

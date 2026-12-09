@@ -12,6 +12,20 @@ Each file is copied unchanged from the files that the Herdr app (herdr-app 0.1.2
 | `gemini.svg`, `node.svg`, `python.svg`, `vim.svg` | Simple Icons | CC0 1.0 |
 | `agent.svg`, `shell.svg` | Lucide | ISC ([LICENSE-Lucide.txt](LICENSE-Lucide.txt)) |
 
+## Viewer and file-tree glyphs
+
+`PATHS` in `src/web/ui/Icon.tsx` holds the 24x24 line drawings used across the UI, as `path` `d` strings rather than SVG files. Two of them are drawn for the `files` tree.
+
+| Glyph | Source | Licence |
+|---|---|---|
+| `folder` | The `d` of herdr-app's `mods/files/folder.svg`, copied unchanged. That file carries `class="lucide lucide-folder"` | Lucide's ISC ([LICENSE-Lucide.txt](LICENSE-Lucide.txt)) |
+| `down`, `right` | The same shapes as herdr-app's `mods/files/chevron-down.svg` and `chevron-right.svg`, which carry `class="lucide lucide-chevron-down"` and `-chevron-right` | Same |
+| `document` | Drawn for this repository, and already used by `pdf` and `changes` | This repository's Apache-2.0 |
+
+These are Lucide, not Material Icons: herdr-app states the source of the glyphs in its shipped mods in `~/.config/herdr-app/icons/LICENSES.md`:
+
+> Glyphs (terminal, bot, search, activity, ...), including icons in shipped mods: Lucide (https://lucide.dev), ISC, with MIT-licensed Feather-derived icons.
+
 ## git-graph ref marks
 
 `CHIP_ICONS` in `src/web/ui/GitGraphView.tsx` holds four 16x16 line drawings (`branch`, `check`, `cloud`, `tag`) shown next to branches, tags and remotes. They are kept as `path` `d` strings, not as SVG files.

@@ -162,6 +162,7 @@ describe("startDownload", () => {
         maxBytes,
       }),
     list: () => Promise.resolve([]),
+    entries: () => Promise.resolve({ entries: [], limited: false }),
     stamp: (file) => stampOf(call, { path: file, on: null }),
     whenOnline: () => () => {},
   });

@@ -143,12 +143,15 @@ export function choicesOf({ place, terminals, viewers }: View): readonly Choice[
   });
 }
 
-/** git-graph と changes は、読むフォルダが変われば、別のものとして開き直す。 */
+/** space のフォルダを読む mod。フォルダが変われば、別のものとして開き直す。 */
+const NEEDS_FOLDER: ReadonlySet<Viewer["kind"]> = new Set(["git-graph", "changes", "files"]);
+
+/** フォルダを読む mod は、読むフォルダが変われば、別のものとして開き直す。 */
 function viewersOf(machine: string, tab: Tab, spaceAt: FilePlace | null): ViewedViewer[] {
   return panesOf(tab).flatMap(({ id, content }) => {
     if (content.kind !== "mod") return [];
     const { viewer } = content;
-    const folder = viewer.kind === "git-graph" || viewer.kind === "changes" ? spaceAt : null;
+    const folder = NEEDS_FOLDER.has(viewer.kind) ? spaceAt : null;
     return [{ key: JSON.stringify([machine, id, viewer, folder]), id, machine, viewer, folder }];
   });
 }

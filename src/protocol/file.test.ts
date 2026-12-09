@@ -24,9 +24,12 @@ import {
   fileName,
   type HttpUrl,
   inFolder,
+  listEntries,
   listFolder,
   capped,
   MAX_EXEC_BYTES,
+  MAX_FOLDER_ENTRIES,
+  sortEntries,
   parentFolder,
   readAbsolutePath,
   readFile,
@@ -412,6 +415,100 @@ describe("フォルダの中を見る", () => {
     mkdirSync(join(root, "empty"));
     expect(await listFolder(coreWith().call, here("empty"))).toEqual([]);
     expect(await listFolder(coreWith().call, here("gone")).catch(problemOf)).toBe("missing");
+  });
+});
+
+describe("木に出すフォルダの一覧", () => {
+  test("どんな名前もそのまま返し、隠しファイルも入れ、.git だけ外す。フォルダが先で、名前の順", async () => {
+    const folder = join(root, "tree");
+    mkdirSync(join(folder, ".git"), { recursive: true });
+    mkdirSync(join(folder, "src"));
+    mkdirSync(join(folder, ".config"));
+    for (const name of ["a.ts", "-dash.ts", "空白 の 名前.md", "改行\nの名前.md", ".env", "*"]) writeFileSync(join(folder, name), "x");
+    writeFileSync(join(folder, ".gitignore"), "x");
+    const { entries, limited } = await listEntries(coreWith().call, here("tree"));
+    expect(limited).toBe(false);
+    expect(entries.filter(({ dir }) => dir).map(({ name }) => name)).toEqual([".config", "src"]);
+    expect(entries.filter(({ dir }) => dir)).toEqual(entries.slice(0, 2));
+    expect(entries.map(({ name }) => name).toSorted()).toEqual(
+      ["*", "-dash.ts", ".config", ".env", ".gitignore", "a.ts", "src", "改行\nの名前.md", "空白 の 名前.md"].toSorted(),
+    );
+  });
+
+  test("リンクは、先がフォルダならフォルダ。先がなくてもファイルとして出す", async () => {
+    const folder = join(root, "links");
+    mkdirSync(join(folder, "real"), { recursive: true });
+    writeFileSync(join(folder, "real.txt"), "x");
+    symlinkSync(join(folder, "real"), join(folder, "to-folder"));
+    symlinkSync(join(folder, "real.txt"), join(folder, "to-file"));
+    symlinkSync(join(folder, "nothing"), join(folder, "dangling"));
+    const { entries } = await listEntries(coreWith().call, here("links"));
+    expect(entries).toEqual([
+      { name: "real", dir: true },
+      { name: "to-folder", dir: true },
+      { name: "dangling", dir: false },
+      { name: "real.txt", dir: false },
+      { name: "to-file", dir: false },
+    ]);
+  });
+
+  test("空のフォルダは空。ないフォルダと、フォルダでないものは missing", async () => {
+    mkdirSync(join(root, "hollow"));
+    writeFileSync(join(root, "plain.txt"), "x");
+    expect(await listEntries(coreWith().call, here("hollow"))).toEqual({ entries: [], limited: false });
+    expect(await listEntries(coreWith().call, here("nowhere")).catch(problemOf)).toBe("missing");
+    expect(await listEntries(coreWith().call, here("plain.txt")).catch(problemOf)).toBe("missing");
+  });
+
+  test.skipIf(process.getuid?.() === 0)("入れないフォルダは denied", async () => {
+    const closed = join(root, "closed");
+    mkdirSync(closed);
+    writeFileSync(join(closed, "secret.txt"), "x");
+    chmodSync(closed, 0o000);
+    try {
+      expect(await listEntries(coreWith().call, here("closed")).catch(problemOf)).toBe("denied");
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+  });
+
+  test("多すぎるフォルダは、500 件で切って limited にする", async () => {
+    const folder = join(root, "many");
+    mkdirSync(folder, { recursive: true });
+    for (let i = 0; i < MAX_FOLDER_ENTRIES + 30; i++) writeFileSync(join(folder, `f${String(i).padStart(4, "0")}.txt`), "x");
+    const { entries, limited } = await listEntries(coreWith().call, here("many"));
+    expect([entries.length, limited]).toEqual([MAX_FOLDER_ENTRIES, true]);
+  });
+
+  test("答えが切れたら、終了コードを当てにせず、途中の名前を落として limited にする", async () => {
+    const cut = coreWith(() => ({
+      code: 141,
+      signal: null,
+      stdout: Buffer.from("d\0docs\0f\0read").toString("base64"),
+      stderr: "",
+      truncated: true,
+      timed_out: false,
+      ms: 1,
+    }));
+    expect(await listEntries(cut.call, here(""))).toEqual({ entries: [{ name: "docs", dir: true }], limited: true });
+  });
+
+  test("出力を上限で切る形で頼む", async () => {
+    mkdirSync(join(root, "asked"), { recursive: true });
+    const core = coreWith();
+    await listEntries(core.call, here("asked"));
+    expect(core.calls[0]?.argv.slice(0, 4)).toEqual(capped([]));
+    expect(core.calls[0]?.argv.at(2)).toContain(String(MAX_EXEC_BYTES + 1));
+  });
+
+  test("並べ直すのは、フォルダが先、同じ種類の中は名前の順", () => {
+    const entries = [
+      { name: "b.ts", dir: false },
+      { name: "src", dir: true },
+      { name: "a.ts", dir: false },
+      { name: "docs", dir: true },
+    ];
+    expect(sortEntries(entries).map(({ name }) => name)).toEqual(["docs", "src", "a.ts", "b.ts"]);
   });
 });
 

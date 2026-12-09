@@ -12,6 +12,7 @@ import {
   type RefName,
   readAbsolutePath,
   type Tips,
+  type WorkStatus,
 } from "../protocol/index.ts";
 import { chipsOf, GitGraph, type GitSource, REFRESH_MS, WORK } from "./git-graph.ts";
 
@@ -41,11 +42,14 @@ const REFS = [
   { name: ref("refs/tags/v1"), target: hash(1) },
 ];
 
+/** テストが置く作業ツリーの状態。パスごとの印は git-graph では使わないので、空にする。 */
+const statusOf = (count: number, untracked: readonly string[] = [], limited = false): WorkStatus => ({ count, untracked, marks: new Map(), limited });
+
 /** 頼まれたことを覚えて、決めた答えを返す git。`hold` の間は、readTips の答えを止める。 */
 class FakeGit implements GitSource {
   readonly calls: string[] = [];
   repo: FilePlace | Error = root;
-  tips: Tips | Error = { head: hash(3), current: ref("refs/heads/main"), refs: REFS, status: { count: 0, untracked: [], limited: false } };
+  tips: Tips | Error = { head: hash(3), current: ref("refs/heads/main"), refs: REFS, status: statusOf(0, []) };
   history: readonly Commit[] = HISTORY;
   work: readonly Change[] = [change("a.txt")];
   held: (() => void)[] = [];
@@ -183,21 +187,21 @@ describe("git-graph", () => {
   test("変わったファイルの数だけが変わったら、log を読まずに、まだコミットしていない変更の行を、HEAD の上に出す", async () => {
     await open();
     asked();
-    git.setTips({ status: { count: 2, untracked: ["new.txt"], limited: false } });
+    git.setTips({ status: statusOf(2, ["new.txt"]) });
     await graph.refresh();
     expect(asked()).toEqual(["readTips"]);
     const [work, side, head] = rows();
     expect(work).toMatchObject({ id: WORK, kind: "work", subject: "Uncommitted changes (2)", lane: 0, bottom: [{ from: 0, to: 0, color: 0 }] });
     // 新しいほかの枝は、隣の列に出て、HEAD は変更の行と同じ列に続く。
     expect([side?.lane, head?.lane]).toEqual([1, 0]);
-    git.setTips({ status: { count: 0, untracked: [], limited: false } });
+    git.setTips({ status: statusOf(0, []) });
     await graph.refresh();
     expect(subjects()[0]).toBe("枝の作業");
     expect(asked()).toEqual(["readTips"]);
   });
 
   test("ブランチで絞ると、その ref で log を読む。今のブランチでなければ、まだコミットしていない変更の行は出さない。消えたら、すべてに戻す", async () => {
-    git.setTips({ status: { count: 1, untracked: [], limited: false } });
+    git.setTips({ status: statusOf(1, []) });
     await open();
     expect(subjects()[0]).toBe("Uncommitted changes (1)");
     asked();
@@ -236,7 +240,7 @@ describe("git-graph", () => {
   });
 
   test("まだコミットしていない変更を選んでいる間は、読み直すたびに中身と差分も読み直す。一覧から消えたファイルの差分は閉じる", async () => {
-    git.setTips({ status: { count: 2, untracked: ["new.txt"], limited: false } });
+    git.setTips({ status: statusOf(2, ["new.txt"]) });
     git.work = [change("a.txt"), { status: "?", path: "new.txt", lines: null }];
     await open();
     graph.pick(WORK);
@@ -350,7 +354,7 @@ describe("読み終えた答えの行き先", () => {
 
   /** まだコミットしていない変更を選び、その中のファイルの差分まで開く。 */
   const openWorkFile = async () => {
-    git.setTips({ status: { count: 1, untracked: [], limited: false } });
+    git.setTips({ status: statusOf(1, []) });
     stop = graph.open();
     await settle();
     graph.pick(WORK);

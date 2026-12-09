@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { type AbsolutePath, DisconnectedError, FileError, type HttpUrl, MAX_READ_BYTES, readAbsolutePath, readHttpUrl } from "../protocol/index.ts";
+import {
+  type AbsolutePath,
+  DisconnectedError,
+  FileError,
+  type FolderListing,
+  type HttpUrl,
+  MAX_READ_BYTES,
+  readAbsolutePath,
+  readHttpUrl,
+} from "../protocol/index.ts";
 import type { ViewerFiles } from "./file-load.ts";
 import {
   classifyImageSrc,
@@ -290,6 +299,10 @@ class FakeViewerFiles implements ViewerFiles {
 
   async list(): Promise<readonly string[]> {
     return [];
+  }
+
+  async entries(): Promise<FolderListing> {
+    return { entries: [], limited: false };
   }
 
   async stamp(target: AbsolutePath): Promise<string> {

@@ -30,13 +30,13 @@ const summaryOf = (view: View | null) => view && { tab: view.place?.tab.id ?? nu
 const viewerOf = (view: View | null) => view?.viewer?.id ?? null;
 
 const terminals = ["t1", "t2", "t3", "loose"].map((address) => terminal(address));
-const split = { dev: row(block("t1"), { type: "column", children: [block("t2"), mod("files")] }), logs: row(block("t3")) };
+const split = { dev: row(block("t1"), { type: "column", children: [block("t2"), mod("help")] }), logs: row(block("t3")) };
 const sources = [box(split, terminals)];
 
 describe("広い画面", () => {
   test("タブの端末と mod を、アプリと同じ割合で並べ、選んだ端末を打つ先にする", () => {
     const view = viewOf(sources, select("dev", "t2"), PC);
-    expect(summaryOf(view)).toEqual({ tab: "dev", slots: ["t1", "t2", "files"], active: "t2", zoomed: false });
+    expect(summaryOf(view)).toEqual({ tab: "dev", slots: ["t1", "t2", "help"], active: "t2", zoomed: false });
     expect(view?.slots[1]?.rect).toEqual({
       left: { share: 0.5, px: 0 },
       top: { share: 0, px: 0 },
@@ -49,7 +49,7 @@ describe("広い画面", () => {
   test("全面にした端末だけを見せる。別の端末を打つ先にすると、元の並びに戻る", () => {
     const options = { ...PC, zoomed: { kind: "terminal", address: "t1" } as const };
     expect(summaryOf(viewOf(sources, select("dev", "t1"), options))).toEqual({ tab: "dev", slots: ["t1"], active: "t1", zoomed: true });
-    expect(summaryOf(viewOf(sources, select("dev", "t2"), options))?.slots).toEqual(["t1", "t2", "files"]);
+    expect(summaryOf(viewOf(sources, select("dev", "t2"), options))?.slots).toEqual(["t1", "t2", "help"]);
   });
 
   test("重ねた裏や、隠した場所にある端末は、人が選んだときだけ、それだけを見せる", () => {

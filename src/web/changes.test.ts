@@ -11,6 +11,7 @@ import {
   MAX_WORK_CHANGES,
   readAbsolutePath,
   type WorkHead,
+  type WorkStatus,
 } from "../protocol/index.ts";
 import { Changes, totalsOf } from "./changes.ts";
 import { type ChangesSource, REFRESH_MS } from "./git-graph.ts";
@@ -20,10 +21,13 @@ const folder: FilePlace = { path: readAbsolutePath("/home/me/app/src") as Absolu
 const root: FilePlace = { path: readAbsolutePath("/home/me/app") as AbsolutePath, on: null };
 const change = (path: string, status = "M", added = 1, deleted = 0): Change => ({ status, path, lines: { added, deleted } });
 
+/** テストが置く作業ツリーの状態。パスごとの印は changes では使わないので、空にする。 */
+const statusOf = (count: number, untracked: readonly string[] = [], limited = false): WorkStatus => ({ count, untracked, marks: new Map(), limited });
+
 class FakeChangesGit implements ChangesSource {
   readonly calls: string[] = [];
   repo: FilePlace | Error = root;
-  workHead: WorkHead | Error = { head: HEAD, status: { count: 0, untracked: [], limited: false } };
+  workHead: WorkHead | Error = { head: HEAD, status: statusOf(0, []) };
   work: readonly Change[] = [];
   workLimited = false;
   holdHead = false;
@@ -116,7 +120,7 @@ describe("changes", () => {
   });
 
   test("変更ファイルをパス順に並べ、最初のファイルを自動で開いて差分を読む", async () => {
-    git.workHead = { head: HEAD, status: { count: 3, untracked: ["a.txt"], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(3, ["a.txt"]) };
     git.work = [change("z.txt", "M", 3, 1), change("m.txt", "D", 0, 2), { status: "?", path: "a.txt", lines: null }];
     await open();
     expect(asked()).toEqual(["findRepo /home/me/app/src", "readWorkHead", "readWork a.txt head=true", "readDiff a.txt head=true"]);
@@ -129,7 +133,7 @@ describe("changes", () => {
   });
 
   test("未追跡ファイルだけのときは readWork を呼ばずに一覧と差分を出す", async () => {
-    git.workHead = { head: HEAD, status: { count: 2, untracked: ["b.txt", "a.txt"], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(2, ["b.txt", "a.txt"]) };
     await open();
     expect(asked()).toEqual(["findRepo /home/me/app/src", "readWorkHead", "readDiff a.txt head=true"]);
     expect(files().map(({ path, status }) => [path, status])).toEqual([
@@ -139,7 +143,7 @@ describe("changes", () => {
   });
 
   test("別のファイルを押すと切り替わり、開いているファイルをもう一度押すと閉じる。閉じたあとは読み直しで勝手に開き直さない", async () => {
-    git.workHead = { head: HEAD, status: { count: 2, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(2, []) };
     git.work = [change("a.txt"), change("b.txt")];
     await open();
     asked();
@@ -157,7 +161,7 @@ describe("changes", () => {
   });
 
   test("読み直しで開いているファイルが残っていれば差分も読み直し、消えたら次の先頭ファイルを開く", async () => {
-    git.workHead = { head: HEAD, status: { count: 2, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(2, []) };
     git.work = [change("a.txt", "M", 1, 0), change("b.txt", "M", 2, 0)];
     await open();
     changes.pick("b.txt");
@@ -171,7 +175,7 @@ describe("changes", () => {
     expect(changes.state.get().picked?.change.lines).toEqual({ added: 5, deleted: 1 });
 
     // 開いていた b.txt が戻って一覧から消えたら、先頭の a.txt に移る。
-    git.workHead = { head: HEAD, status: { count: 1, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(1, []) };
     git.work = [change("a.txt", "M", 1, 0)];
     await changes.refresh();
     await settle();
@@ -179,7 +183,7 @@ describe("changes", () => {
   });
 
   test("step で前後のファイルを選び、端で止まる。閉じた状態からなら上か下の端を選ぶ", async () => {
-    git.workHead = { head: HEAD, status: { count: 2, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(2, []) };
     git.work = [change("a.txt"), change("b.txt")];
     await open();
     expect(changes.state.get().picked?.change.path).toBe("a.txt");
@@ -197,7 +201,7 @@ describe("changes", () => {
 
   test("1,000 件を超えるときは切り詰めて limited を立てる", async () => {
     const many = Array.from({ length: MAX_WORK_CHANGES + 5 }, (_, i) => change(`f${String(i).padStart(4, "0")}.txt`));
-    git.workHead = { head: HEAD, status: { count: many.length, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(many.length, []) };
     git.work = many;
     await open();
     const list = changes.state.get().list;
@@ -205,7 +209,7 @@ describe("changes", () => {
   });
 
   test("git の出力が多すぎて切れたときは、1,000 件以下でも limited を立てて failed にしない", async () => {
-    git.workHead = { head: HEAD, status: { count: 3, untracked: ["new.txt"], limited: true } };
+    git.workHead = { head: HEAD, status: statusOf(3, ["new.txt"], true) };
     git.work = [change("a.txt"), change("b.txt")];
     git.workLimited = true;
     await open();
@@ -214,14 +218,14 @@ describe("changes", () => {
   });
 
   test("HEAD のないリポジトリでは hasHead=false で一覧と差分を読む", async () => {
-    git.workHead = { head: null, status: { count: 1, untracked: [], limited: false } };
+    git.workHead = { head: null, status: statusOf(1, []) };
     git.work = [change("init.txt", "A", 2, 0)];
     await open();
     expect(asked()).toEqual(["findRepo /home/me/app/src", "readWorkHead", "readWork  head=false", "readDiff init.txt head=false"]);
   });
 
   test("切断したら前の表示を保ったまま offline にし、リポジトリでないときは failed にして次でまた探す", async () => {
-    git.workHead = { head: HEAD, status: { count: 1, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(1, []) };
     git.work = [change("a.txt")];
     await open();
 
@@ -234,7 +238,7 @@ describe("changes", () => {
     await changes.refresh();
     expect(changes.state.get().list).toEqual({ kind: "failed", problem: "noRepo", message: "fatal: not a git repository" });
 
-    git.workHead = { head: HEAD, status: { count: 0, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(0, []) };
     asked();
     await changes.refresh();
     expect(asked()).toEqual(["findRepo /home/me/app/src", "readWorkHead"]);
@@ -261,7 +265,7 @@ describe("changes", () => {
   });
 
   test("重なった差分の読みはいちばん新しい答えだけを出し、破棄したあとは反映しない", async () => {
-    git.workHead = { head: HEAD, status: { count: 1, untracked: [], limited: false } };
+    git.workHead = { head: HEAD, status: statusOf(1, []) };
     git.work = [change("a.txt")];
     await open();
     git.holdDiff = true;

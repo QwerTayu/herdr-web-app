@@ -193,6 +193,38 @@ export async function stampOf(call: Call, file: FilePlace): Promise<string> {
   return (await statOf(call, file)).identity;
 }
 
+/** フォルダの中のもの 1 つ。`dir` は、フォルダか、フォルダを指すリンク。 */
+export type FolderEntry = { readonly name: string; readonly dir: boolean };
+
+/** フォルダの中。`limited` なら、多すぎて途中までしか読めていない。 */
+export type FolderListing = { readonly entries: readonly FolderEntry[]; readonly limited: boolean };
+
+/** 1 つのフォルダから読む数の上限。Herdr アプリの files と同じ。 */
+export const MAX_FOLDER_ENTRIES = 500;
+
+/**
+ * フォルダの中のものを、フォルダかどうかを付けて読む。`.` で始まるものも入り、`.git` だけは外す。
+ * フォルダが先、同じ種類の中は名前の順。`MAX_FOLDER_ENTRIES` を超えた分と、答えが上限で切れた分は落とし、`limited` にする。
+ */
+export async function listEntries(call: Call, folder: FilePlace): Promise<FolderListing> {
+  const argv = capped(["sh", "-c", ENTRIES, "sh", folder.path]);
+  const { code, stdout, truncated } = await run(call, folder.on, argv, true);
+  // 切れたときは、書く側が SIGPIPE で終わるので、終了コードは当てにならない。
+  if (!truncated && code !== 0) throw new FileError(code === GONE ? "missing" : code === DENIED ? "denied" : "failed");
+  const fields = new TextDecoder().decode(stdout).split("\0");
+  // 切れたときの最後の欄は、途中までしか届いていない。
+  if (truncated) fields.pop();
+  const entries: FolderEntry[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) entries.push({ name: fields[i + 1] as string, dir: fields[i] === "d" });
+  const limited = truncated || entries.length > MAX_FOLDER_ENTRIES;
+  return { entries: sortEntries(limited ? entries.slice(0, MAX_FOLDER_ENTRIES) : entries), limited };
+}
+
+/** フォルダが先、同じ種類の中は名前の順。Herdr アプリの files と同じ。 */
+export function sortEntries(entries: readonly FolderEntry[]): readonly FolderEntry[] {
+  return [...entries].sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+}
+
 /** フォルダの中の、ふつうのファイルの名前。`.` で始まるものは入らない。並びは決まっていない。 */
 export async function listFolder(call: Call, folder: FilePlace): Promise<string[]> {
   const { code, stdout } = await run(call, folder.on, capped(["sh", "-c", LIST, "sh", folder.path]));
@@ -221,6 +253,25 @@ const STAT = [
 const PIECE = `[ -f "$1" ] || exit ${NOT_FILE}; exec dd if="$1" bs=${BLOCK} skip="$2" count="$3"`;
 /** リンクと `..` は、dd がファイルを開くときと同じに、リンクの先でたどる（`-P`）。 */
 const LIST = `cd -P -- "$1" || exit ${GONE}; for name in *; do [ -f "$name" ] && printf '%s\\0' "$name"; done; exit 0`;
+/**
+ * 木に出すための一覧。種類（`d` か `f`）と名前を、どちらも NUL で終えて並べる。
+ * 名前は、どんな文字でもそのまま通るように、`printf` の書式ではなく引数で渡す。
+ * 先がないリンクは `-e` が偽になるので、`-L` でも見る。`MAX_FOLDER_ENTRIES` を 1 つ超えたら止め、読む側が切れたとわかるようにする。
+ */
+const ENTRIES = [
+  `[ -d "$1" ] || exit ${GONE}`,
+  `cd -P -- "$1" || exit ${DENIED}`,
+  `n=0`,
+  `for name in * .[!.]* ..?*; do`,
+  `  [ -e "$name" ] || [ -L "$name" ] || continue`,
+  `  [ "$name" = .git ] && continue`,
+  `  if [ -d "$name" ]; then kind=d; else kind=f; fi`,
+  `  printf '%s\\0%s\\0' "$kind" "$name"`,
+  `  n=$((n+1))`,
+  `  [ "$n" -gt ${MAX_FOLDER_ENTRIES} ] && break`,
+  `done`,
+  `exit 0`,
+].join("\n");
 const CURL_TOO_BIG = 63;
 const SIZE_PROBLEMS: ReadonlyMap<number | null, FileProblem> = new Map([
   [GONE, "missing"],

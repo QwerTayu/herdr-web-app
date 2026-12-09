@@ -1,0 +1,218 @@
+/* files のビューアー。space のフォルダの木。寸法は、同じ並びの git-graph・changes のファイル行にそろえる。 */
+
+.file-tree {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+.file-tree-path {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding-inline-end: 10px;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+@media (any-pointer: coarse) {
+  .file-row {
+    height: 36px;
+  }
+}
+
+.file-row:hover {
+  background: var(--hover);
+}
+
+.file-row[aria-selected="true"] {
+  background: var(--selected);
+}
+
+.file-row .twist {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--dim);
+}
+
+.file-row .kind {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+
+.file-row .twist svg,
+.file-row .kind svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.file-row .file-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+
+.file-row .note {
+  flex: none;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.file-row .note.err {
+  color: #f14c4c;
+}
+
+/* git の変更の印。色は Herdr アプリの files と同じ（足した ansi2、消した・ぶつかった ansi1、変えた blocked）。 */
+.file-row .file-mark {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-row .file-mark[data-mark="A"] {
+  color: #23d18b;
+}
+
+.file-row .file-mark[data-mark="D"],
+.file-row .file-mark[data-mark="U"] {
+  color: #f14c4c;
+}
+
+.file-row .file-mark[data-mark="M"] {
+  color: #e5e510;
+}
+
+.file-tree-keys .open {
+  flex: none;
+  width: 64px;
+}
+
+.file-tree-keys .reload {
+  flex: none;
+  width: 48px;
+}
+
+/* 読み取りだけの文字のプレビュー。アプリの files と同じく、同じ場所に出す。 */
+.file-preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+.file-preview .file-code {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  font: 12px/1.5 var(--mono);
+  color: var(--fg);
+  tab-size: 2;
+  white-space: pre;
+}
+
+.file-tree-keys .back {
+  flex: none;
+  width: 88px;
+}
+
+.head .file-back {
+  flex: none;
+}
+
+/* 木とプレビューの入れ替わりで、キーの受け取り先が消えないようにする。 */
+.file-tree-body {
+  position: absolute;
+  inset: 0;
+  outline: none;
+}
+
+/* 見出しのないせまい画面で、開いたファイルのビューアーの上に出す、木に戻る帯。 */
+.file-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-open-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.file-open-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding-inline-end: 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.file-open-bar .file-back {
+  flex: none;
+  width: 44px;
+  height: 100%;
+  color: var(--link);
+  font-size: 15px;
+}
+
+.file-open-bar .file-open-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -60,7 +60,9 @@ export type WorkStatus = {
   readonly count: number;
   /** まだ git に入れていないファイル。入れ子のリポジトリは `/` で終わる。 */
   readonly untracked: readonly string[];
-  /** 多すぎて途中までしか読めなかった。`count` と `untracked` は読めた分だけ。 */
+  /** リポジトリのいちばん上のフォルダから見たパスごとの、1 文字の印。Herdr アプリの files が行の右に出すもの。 */
+  readonly marks: ReadonlyMap<string, Mark>;
+  /** 多すぎて途中までしか読めなかった。`count`・`untracked`・`marks` は読めた分だけ。 */
   readonly limited: boolean;
 };
 
@@ -69,6 +71,9 @@ export type Work = {
   readonly changes: readonly Change[];
   readonly limited: boolean;
 };
+
+/** 行の右に出す 1 文字。足した `A`、消した `D`、ぶつかった `U`、変えた `M`。 */
+export type Mark = "A" | "D" | "U" | "M";
 
 /** changes が 5 秒ごとに見る、HEAD の有無と作業ツリーの状態。 */
 export type WorkHead = {
@@ -277,21 +282,42 @@ function textOf({ stdout }: Ran): string {
   return new TextDecoder().decode(stdout);
 }
 
+/**
+ * `git status --porcelain=v1` の XY から、行に出す 1 文字を決める。Herdr アプリの files と同じ順で見る。
+ * まだ git に入れていないものと、足したものが `A`。ぶつかったものが `U`、消したものが `D`、ほかは `M`。
+ */
+export function markOf(code: string): Mark {
+  if (code === "??" || code.includes("A")) return "A";
+  if (code.includes("U")) return "U";
+  if (code.includes("D")) return "D";
+  return "M";
+}
+
 /** `git status --porcelain=v1 -z`。名前を変えたファイルは、元の名前が次に続く。`cut` なら、欠けた最後の 1 件を捨てる。 */
 function readStatus(text: string, cut: boolean): WorkStatus {
   const fields = text.split("\0");
   if (cut) fields.pop();
   const untracked: string[] = [];
+  const marks = new Map<string, Mark>();
   let count = 0;
   for (let at = 0; at < fields.length; at++) {
     const field = fields[at];
     if (!field) continue;
     count++;
     const code = field.slice(0, 2);
-    if (code === "??") untracked.push(field.slice(3));
-    if (/[RC]/.test(code)) at++;
+    const path = field.slice(3);
+    if (code === "??") untracked.push(path);
+    if (/[RC]/.test(code)) {
+      // `-z` では「XY 新しいパス NUL 元のパス NUL」。アプリの files は `--no-renames` で消したものと
+      // 足したものの 2 行にするので、見た目をそろえる。写したもとは、消えていない。
+      const from = fields[++at];
+      marks.set(path, "A");
+      if (from && code.startsWith("R")) marks.set(from, "D");
+    } else {
+      marks.set(path, markOf(code));
+    }
   }
-  return { count, untracked, limited: cut };
+  return { count, untracked, marks, limited: cut };
 }
 
 /**

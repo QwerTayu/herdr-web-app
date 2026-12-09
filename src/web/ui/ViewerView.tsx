@@ -17,6 +17,7 @@ import { useStore } from "../store.ts";
 import type { ViewedViewer } from "../view.ts";
 import type { ViewerModel } from "../viewers.ts";
 import { ChangesBody, ChangesHead, ChangesKeys, pressChangesKey } from "./ChangesView.tsx";
+import { BackButton, FileBackBar, FileTreeBody, FileTreeHead, FileTreeKeys, pressFileTreeKey, useOpenedFile } from "./FileTreeView.tsx";
 import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { MarkdownBody, MarkdownHead, MarkdownKeys, pressMarkdownKey } from "./MarkdownView.tsx";
@@ -48,6 +49,15 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
   useLayoutEffect(() => {
     if (isTarget && !slot.current?.contains(document.activeElement)) slot.current?.focus({ preventScroll: true });
   }, [isTarget]);
+  // files の木が画像・PDF・Markdown を開いていたら、その場所は、そのビューアーとして見せる。
+  const opened = useOpenedFile(model);
+  // 押した行は、中身を入れ替えるときに消える。キー（Esc など）の受け取り先を、この場所に戻す。
+  useLayoutEffect(() => {
+    if (opened && !slot.current?.contains(document.activeElement)) slot.current?.focus({ preventScroll: true });
+  }, [opened?.path]);
+  const tree = opened && model?.kind === "files" ? model : null;
+  const shown: ViewerModel | null = opened?.model ?? model;
+  const viewer = opened?.viewer ?? viewed.viewer;
   return (
     <section
       ref={slot}
@@ -55,37 +65,43 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
       style={placeStyle(rect)}
       data-viewer={viewed.id}
       data-active={isTarget}
-      aria-label={viewerName(viewed.viewer)}
+      aria-label={viewerName(viewer)}
       tabIndex={-1}
       onPointerDown={choose}
-      onKeyDown={(event) =>
-        model?.kind === "pdf"
-          ? pressPdfKey(model, event)
-          : model?.kind === "git-graph"
-            ? pressGitKey(model, event)
-            : model?.kind === "changes"
-              ? pressChangesKey(model, event)
-              : model?.kind === "markdown"
-                ? pressMarkdownKey(model, event)
-                : model?.kind === "image" && pressImageKey(model, event)
-      }
+      onKeyDown={(event) => {
+        // 開いたファイルは、Esc で閉じて木に戻る。ビューアーのキー（← → や +-）は、そのまま効く。
+        if (tree && event.key === "Escape") {
+          event.preventDefault();
+          tree.back();
+          return;
+        }
+        if (shown?.kind === "pdf") pressPdfKey(shown, event);
+        else if (shown?.kind === "git-graph") pressGitKey(shown, event);
+        else if (shown?.kind === "changes") pressChangesKey(shown, event);
+        else if (shown?.kind === "files") pressFileTreeKey(shown, event);
+        else if (shown?.kind === "markdown") pressMarkdownKey(shown, event);
+        else if (shown?.kind === "image") pressImageKey(shown, event);
+      }}
     >
       <div class="pane">
         {head && (
           <header class="head">
-            <ViewerIcon viewer={viewed.viewer} />
-            {model?.kind === "pdf" ? (
-              <PdfHead model={model} />
-            ) : model?.kind === "git-graph" ? (
-              <GitGraphHead model={model} />
-            ) : model?.kind === "changes" ? (
-              <ChangesHead model={model} />
-            ) : model?.kind === "markdown" ? (
-              <MarkdownHead model={model} shortFolder={shortFolder} formatBytes={formatBytes} />
-            ) : model ? (
-              <ImageHead model={model} />
+            <ViewerIcon viewer={viewer} />
+            {model?.kind === "files" && <BackButton model={model} />}
+            {shown?.kind === "pdf" ? (
+              <PdfHead model={shown} />
+            ) : shown?.kind === "git-graph" ? (
+              <GitGraphHead model={shown} />
+            ) : shown?.kind === "changes" ? (
+              <ChangesHead model={shown} />
+            ) : shown?.kind === "files" ? (
+              <FileTreeHead model={shown} />
+            ) : shown?.kind === "markdown" ? (
+              <MarkdownHead model={shown} shortFolder={shortFolder} formatBytes={formatBytes} />
+            ) : shown ? (
+              <ImageHead model={shown} />
             ) : (
-              <span class="name">{viewerName(viewed.viewer)}</span>
+              <span class="name">{viewerName(viewer)}</span>
             )}
             {head.toggleZoom && (
               <button
@@ -103,22 +119,47 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
           </header>
         )}
         <div class="body">
-          {model?.kind === "pdf" ? (
-            <PdfBody model={model} machine={viewed.machine} />
-          ) : model?.kind === "git-graph" ? (
-            <GitGraphBody model={model} machine={viewed.machine} />
-          ) : model?.kind === "changes" ? (
-            <ChangesBody model={model} machine={viewed.machine} showSummary={!head} />
-          ) : model?.kind === "markdown" ? (
-            <MarkdownBody model={model} renderLoading={(props) => <Loading {...props} machine={viewed.machine} />} />
-          ) : model ? (
-            <ImageBody model={model} machine={viewed.machine} />
+          {/* 見出しのないせまい画面では、木に戻る ← を中身の上に出す。 */}
+          {tree && opened && !head ? (
+            <div class="file-open">
+              <FileBackBar model={tree} name={opened.name} />
+              <div class="file-open-body">{<Inside shown={shown} machine={viewed.machine} head={head} viewer={viewer} />}</div>
+            </div>
           ) : (
-            <Unshown viewer={viewed.viewer} />
+            <Inside shown={shown} machine={viewed.machine} head={head} viewer={viewer} />
           )}
         </div>
       </div>
     </section>
+  );
+}
+
+/** 場所の中身。種類ごとに振り分ける。 */
+function Inside({
+  shown,
+  machine,
+  head,
+  viewer,
+}: {
+  readonly shown: ViewerModel | null;
+  readonly machine: string;
+  readonly head: Props["head"];
+  readonly viewer: Viewer;
+}) {
+  return shown?.kind === "pdf" ? (
+    <PdfBody model={shown} machine={machine} />
+  ) : shown?.kind === "git-graph" ? (
+    <GitGraphBody model={shown} machine={machine} />
+  ) : shown?.kind === "changes" ? (
+    <ChangesBody model={shown} machine={machine} showSummary={!head} />
+  ) : shown?.kind === "files" ? (
+    <FileTreeBody model={shown} machine={machine} showPath={!head} />
+  ) : shown?.kind === "markdown" ? (
+    <MarkdownBody model={shown} renderLoading={(props) => <Loading {...props} machine={machine} />} />
+  ) : shown ? (
+    <ImageBody model={shown} machine={machine} />
+  ) : (
+    <Unshown viewer={viewer} />
   );
 }
 
@@ -128,6 +169,7 @@ const ICONS: Readonly<Record<Viewer["kind"], IconName>> = {
   pdf: "pdf",
   "git-graph": "git",
   changes: "changes",
+  files: "folder",
   other: "mod",
 };
 
@@ -147,7 +189,9 @@ function Unshown({ viewer }: { viewer: Viewer }) {
         ? "Can't read the history: the space's folder is unknown."
         : viewer.kind === "changes"
           ? "Can't read the changes: the space's folder is unknown."
-          : !viewer.file
+          : viewer.kind === "files"
+            ? "Can't list the files: the space's folder is unknown."
+            : !viewer.file
             ? "Opened from the command palette, so the layout doesn't record which file it is."
             : "This mod can't be shown in the browser yet.";
   return (
@@ -244,19 +288,24 @@ function Fits({ model, state: { zoom }, className }: ToolProps) {
   );
 }
 
-/** 指で使う画面で、打つ先がビューアーのときの下の帯。 */
-export const ViewerKeys = ({ model }: { model: ViewerModel }) =>
-  model.kind === "pdf" ? (
-    <PdfKeys model={model} />
-  ) : model.kind === "git-graph" ? (
-    <GitGraphKeys model={model} />
-  ) : model.kind === "changes" ? (
-    <ChangesKeys model={model} />
-  ) : model.kind === "markdown" ? (
-    <MarkdownKeys model={model} />
+/** 指で使う画面で、打つ先がビューアーのときの下の帯。files が開いたファイルは、そのビューアーの操作を出す。 */
+export function ViewerKeys({ model }: { model: ViewerModel }) {
+  const opened = useOpenedFile(model);
+  const shown: ViewerModel = opened?.model ?? model;
+  return shown.kind === "pdf" ? (
+    <PdfKeys model={shown} />
+  ) : shown.kind === "git-graph" ? (
+    <GitGraphKeys model={shown} />
+  ) : shown.kind === "changes" ? (
+    <ChangesKeys model={shown} />
+  ) : shown.kind === "files" ? (
+    <FileTreeKeys model={shown} />
+  ) : shown.kind === "markdown" ? (
+    <MarkdownKeys model={shown} />
   ) : (
-    <ImageKeys model={model} />
+    <ImageKeys model={shown} />
   );
+}
 
 /** 指で使う画面の下の帯に、端末のキーの代わりに出す。決めたことの 7。 */
 function ImageKeys({ model }: { model: ImageViewer }) {

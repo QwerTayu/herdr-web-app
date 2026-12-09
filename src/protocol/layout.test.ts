@@ -91,25 +91,28 @@ describe("ふつうの文書", () => {
   });
 
   test("場所の中身は、端末・mod・この画面が知らないもののどれか。人が付けた名前も読む", () => {
-    const contents = [{ terminal: "server/t7" }, { mod: "files", props: { terminal: "t1" } }, { tab: "active" }, { agent: "focused" }];
+    const contents = [{ terminal: "server/t7" }, { mod: "help", props: { terminal: "t1" } }, { tab: "active" }, { agent: "focused" }];
     const children = contents.map((content, i) => block(`p${i}`, content, i === 0 ? { title: "logs" } : {}));
     expect(readRoot({ id: "t", type: "row", children })).toMatchObject({
       children: [
         { name: "logs", content: { kind: "terminal", address: "server/t7" } },
-        { name: null, content: { kind: "mod", viewer: { kind: "other", name: "files" } } },
+        { name: null, content: { kind: "mod", viewer: { kind: "other", name: "help" } } },
         { content: { kind: "unknown" } },
         { content: { kind: "unknown" } },
       ],
     });
   });
 
-  test("ブラウザでも見せる mod は、種類と開くファイルを読む。git-graph と changes は props を持たない", () => {
+  test("ブラウザでも見せる mod は、種類と開くファイルを読む。git-graph・changes・files は props を持たない", () => {
     const contents = [
       { mod: "image-view", props: { file: "/home/me/shots/a.png" } },
       { mod: "md-preview", props: { file: "/home/me/notes.md", overlay: "x" } },
       { mod: "pdf-view", props: { file: "/home/me/paper.pdf" } },
       { mod: "git-graph" },
       { mod: "changes" },
+      { mod: "files" },
+      // 配置のファイルの中だけにある変わり種は、ブラウザでは見せない mod のまま。
+      { mod: "files-qt" },
     ];
     const root = readRoot({ id: "t", type: "row", children: contents.map((content, i) => block(`p${i}`, content)) });
     expect(root).toMatchObject({
@@ -119,6 +122,8 @@ describe("ふつうの文書", () => {
         { content: { kind: "mod", viewer: { kind: "pdf", file: "/home/me/paper.pdf" } } },
         { content: { kind: "mod", viewer: { kind: "git-graph" } } },
         { content: { kind: "mod", viewer: { kind: "changes" } } },
+        { content: { kind: "mod", viewer: { kind: "files" } } },
+        { content: { kind: "mod", viewer: { kind: "other", name: "files-qt" } } },
       ],
     });
   });
