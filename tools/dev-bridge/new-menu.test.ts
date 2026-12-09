@@ -234,9 +234,9 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
       if (isStatus(call)) return { code: 0, stdout: "{}" };
       if (isCheck(call)) return installed("claude");
       if (!isDo(call)) return { refuse: "spawn_failed" };
-      // アプリが、端末を始めてタブを足した。
+      // アプリが、端末を始めてタブを足した。アプリの「+」のメニューと同じく、タブに名前は付かない。
       const created = terminal("t9", { cwd: "/home/me/web", title: "Claude Code", labels: { "herdr.space": "spweb", "herdr.tab": "tbnew" } });
-      appMade(box, created, { spaces: [{ ...LAYOUT.spaces[0], tabs: [tab("tbdev", "", "t1"), tab("tbnew", "Claude Code", "t9")] }] });
+      appMade(box, created, { spaces: [{ ...LAYOUT.spaces[0], tabs: [tab("tbdev", "", "t1"), tab("tbnew", "", "t9")] }] });
       return { code: 0, stdout: JSON.stringify({ space: "spweb", tab: "tbnew", terminal: "t9" }) };
     };
     await openWeb(DEVICES.desktop);
@@ -246,8 +246,9 @@ describe.skipIf(!existsSync(CHROME))("「+」のメニュー", { timeout: 30_000
     expect(attach.resumed).toBe(false);
     const [command] = box.exec.calls.filter(isDo).map(({ argv }) => argv);
     expect(command?.slice(0, 3)).toEqual(["herdr-app", "do", "tab.new"]);
-    expect(JSON.parse(command?.[3] ?? "")).toEqual({ space: "spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web" });
+    expect(JSON.parse(command?.[3] ?? "")).toEqual({ space: "spweb", argv: ["claude"], folder: "/home/me/web" });
     expect(box.runs.calls).toEqual([]);
+    // 名前のないタブの帯は、動いているプログラムに従う。
     await until(async () => (await tabNames()).join() === "zsh,Claude Code");
     expect(await page.$eval('.tab[aria-current="true"]', (tab) => tab.textContent)).toBe("Claude Code");
   });

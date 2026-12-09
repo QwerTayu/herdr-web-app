@@ -49,13 +49,13 @@ describe("どのマシンのアプリに頼むか", () => {
 });
 
 describe("アプリに渡すコマンド", () => {
-  test("エージェントのタブは、名前と argv を渡す", () => {
+  test("エージェントのタブは、argv を渡す。名前は渡さず、アプリの「+」のメニューと同じく名前なしのタブにする", () => {
     const wanted: Wanted = { kind: "tab", machine: "server", space: SPACE, folder: "/home/me/web", agent: CLAUDE ?? null };
     expect(appCommand(wanted, { machine: "box", prefix: "srv/" })).toEqual([
       "herdr-app",
       "do",
       "tab.new",
-      JSON.stringify({ space: "srv/spweb", name: "Claude Code", argv: ["claude"], folder: "/home/me/web" }),
+      JSON.stringify({ space: "srv/spweb", argv: ["claude"], folder: "/home/me/web" }),
     ]);
   });
 
