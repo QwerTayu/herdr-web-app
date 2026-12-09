@@ -1,6 +1,6 @@
 import { options } from "preact";
 import type { Panes } from "../panes.ts";
-import { focusesTerminal } from "./focus.ts";
+import { focusesTerminal, isTyping } from "./focus.ts";
 
 /** 人が端末やタブを選んだ。選んだものを開いて、続けて打てるようにする。 */
 export type Go = (choose: () => void) => void;
@@ -13,11 +13,13 @@ export function goIn(panes: Panes): Go {
   return (choose) => {
     const focused = document.activeElement;
     const wasWriting = Boolean(focused?.closest(".write"));
-    const wasTyping = Boolean(focused?.closest(".xterm"));
+    const wasInTerminal = Boolean(focused?.closest(".xterm"));
+    // 替える前にキーボードが出ていたときだけ、替えた先でも出す。
+    const wasTyping = wasInTerminal && isTyping(focused);
     // iPhone の Safari は、押したその場でフォーカスしないと、キーボードをしまう。
     drawNow(choose);
     if (wasWriting) document.querySelector<HTMLElement>(".write textarea")?.focus();
-    else if (wasTyping || focusesTerminal()) panes.active?.focus();
+    else if (wasInTerminal || focusesTerminal()) panes.active?.focus(wasTyping);
   };
 }
 

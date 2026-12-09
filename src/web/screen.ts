@@ -227,7 +227,11 @@ export class Screen {
    */
   focus(opensKeyboard = false): void {
     const { textarea } = this.#xterm;
-    if (textarea && opensKeyboard) textarea.inputMode = "";
+    if (textarea && opensKeyboard) {
+      // すでにこの欄にフォーカスがあると `focus()` は何も起こさず、iOS はキーボードを出し直さない。いったん離す。
+      if (textarea.inputMode === "none" && document.activeElement === textarea) textarea.blur();
+      textarea.inputMode = "";
+    }
     this.#xterm.focus();
   }
 

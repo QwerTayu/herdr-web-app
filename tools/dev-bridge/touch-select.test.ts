@@ -318,6 +318,30 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await until(async () => (await keyboardShown()) === "false");
   });
 
+  test("iPhone: キーボードを出したまま、入力欄に行って端末に戻っても、出たまま", async () => {
+    await openPage(DEVICES.iphone);
+    await pressKey("Keyboard");
+    await until(async () => (await keyboardShown()) === "true");
+
+    // 鉛筆（2 ページめ）で入力欄を開き、端末を触って戻る。キーボードは出たまま。
+    await page.$eval('.keys [aria-label="Input"]', (node) => (node as HTMLButtonElement).click());
+    await page.waitForSelector(".write textarea:focus");
+    // 入力欄は端末の下側に重なるので、いちばん上の行を触る。
+    const row = await page.$eval(".xterm-rows > div", (node) => node.getBoundingClientRect().toJSON());
+    await page.touchscreen.tap(row.x + row.width / 4, row.y + row.height / 2);
+    await until(async () => (await keyboardShown()) === "true");
+    expect(await page.$eval(".xterm-helper-textarea", (node) => (node as HTMLTextAreaElement).inputMode)).toBe("");
+    expect(await page.evaluate("document.activeElement?.className")).toBe("xterm-helper-textarea");
+
+    // 別のタブの端末に替えても、出たまま。
+    const tab = await page.$$eval(".tabs .tab", (nodes) => nodes.at(-1)?.getBoundingClientRect().toJSON());
+    if (!tab) throw new Error("2 つめのタブがない");
+    await page.touchscreen.tap(tab.x + tab.width / 2, tab.y + tab.height / 2);
+    // 替えた先の端末に打てて、キーボードを出す許し（inputMode）も残る。
+    await until(async () => (await page.evaluate("document.activeElement?.className")) === "xterm-helper-textarea");
+    expect(await page.evaluate("document.activeElement?.inputMode")).toBe("");
+  });
+
   test("iPhone: なぞると遡り、長押しのあとのなぞりは選択を広げる", async () => {
     await openPage(DEVICES.iphone);
     const onScreen = (text: string) => page.evaluate(`document.querySelector(".xterm-screen").textContent.includes(${JSON.stringify(text)})`);

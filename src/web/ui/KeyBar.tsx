@@ -8,7 +8,7 @@ import type { ViewerModel } from "../viewers.ts";
 import { ArrowPad } from "./ArrowPad.tsx";
 import { takeEdgeTouch } from "./edge-touch.ts";
 import { useFilePicker } from "./Files.tsx";
-import { keepFocus } from "./focus.ts";
+import { isTyping, keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { ViewerKeys } from "./ViewerView.tsx";
 import { WriteField } from "./WriteField.tsx";
@@ -251,12 +251,6 @@ const ShiftTab = () => (
 );
 
 const isTextArea = (target: EventTarget | null) => target instanceof HTMLTextAreaElement;
-
-/**
- * その欄にソフトキーボードが出ているか。端末の欄は、帯のキーボードのボタンで許されるまで `inputMode` が
- * `none` で、フォーカスされてもキーボードが出ない（`Screen.focus`）。
- */
-const isTyping = (target: EventTarget | null) => isTextArea(target) && target.inputMode !== "none";
 
 /**
  * ソフトキーボードが出ているか。帯のキーボードのボタンで出したときだけ、出ている。
