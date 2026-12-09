@@ -1,7 +1,7 @@
 // 端末に出たパスを押して開き方を選ぶ小窓と、ブラウザ内だけの重ねビューアー窓を、headless の Chrome で確かめる。
 // 画面を撮るときは、STAGE_F_SHOTS に置き場所のフォルダを渡す。
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
@@ -39,6 +39,9 @@ const LAYOUT = {
 
 let osName = "Darwin";
 let failOpenPath: string | null = null;
+let statGate: Promise<void> | null = null;
+/** 塊の読み（PIECE）を止めておき、Download の途中の様子を確かめる。 */
+let pieceGate: Promise<void> | null = null;
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 let terminalOutput = "";
 
@@ -74,6 +77,8 @@ const exec: FakeExec = async (params) => {
   if (program !== "sh" || !isOnDisk) {
     return { error: { code: -32602, message: "denied", data: { kind: "invalid_params", hint: "" } } };
   }
+  if (statGate && args[1]?.includes('[ -d "$1" ]')) await statGate;
+  if (pieceGate && args[1]?.includes("dd if=")) await pieceGate;
   const ran = spawnSync(program, args);
   return {
     result: {
@@ -136,9 +141,9 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     writeFileSync(onWork("docs/slides.md"), "---\nmarp: true\n---\n\n# Overlay Slide One\n\n---\n\n# Overlay Slide Two\n");
     writeFileSync(onHome("paper.pdf"), makePdf([{ lines: ["Overlay PDF Page 1"] }]));
     writeFileSync(onWork("main.rs"), 'fn main() { println!("hi"); }\n');
+    writeFileSync(onWork("broken.txt"), "broken\n");
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     core.layout.write(LAYOUT);
-    if (SHOTS) mkdirSync(SHOTS, { recursive: true });
   }, 60_000);
 
   afterAll(async () => {
@@ -151,6 +156,8 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
   beforeEach(() => {
     osName = "Darwin";
     failOpenPath = null;
+    statGate = null;
+    pieceGate = null;
     execs.length = 0;
     sockets.length = 0;
     problems = [];
@@ -162,6 +169,8 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       `./main.rs\r\n`,
       `./broken.txt\r\n`,
       `https://example.com/ignored.png\r\n`,
+      `tail-of-a-wrapped/path-fragment\r\n`,
+      `./docs\r\n`,
       `./docs/slides.md\r\n`,
       `$ `,
     ].join("");
@@ -181,7 +190,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
     await page.goto(bridge.url);
     await page.locator('[data-space="demo"]').click();
-    await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("broken.txt")');
+    await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("./docs")');
   }
 
   /** 端末の指定行（0-based 表示行）の指定文字位置の中心座標（px）。 */
@@ -242,11 +251,14 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.keyboard.type("ls");
     await until(() => sockets.some((s) => s.attaches.some((a) => s.typed(a.channel).includes("ls"))));
 
-    // 2. 画像パスを修飾クリック → 3 選択肢の小窓 → Enter で重ねビューアー → Esc で閉じて端末へフォーカス復帰
+    // 2. 画像パスを修飾クリック → 4 選択肢の小窓 → Enter で重ねビューアー → Esc で閉じて端末へフォーカス復帰
     await modClick(1, 5);
-    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(3)");
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(4)");
     const imageChoices = await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent));
-    expect(imageChoices).toEqual(["View here", "Open with the default app", "Reveal in Finder"]);
+    expect(imageChoices).toEqual(["View here", "Download", "Open", "Reveal in Finder"]);
+    // Open と Reveal は、どこで開くかがわかるようにマシンの名前を添える
+    const imageHints = await page.$$eval(".dialog.open-choice .choice-hint", (els) => els.map((e) => e.textContent));
+    expect(imageHints).toEqual(["Image View", "Save to this device", "on box", "on box"]);
     expect(await page.$eval(".dialog.open-choice h2", (el) => el.textContent)).toBe("shot.png");
     await shoot("pc-choice-image");
 
@@ -285,20 +297,20 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
 
-    // 5. その他のファイル（main.rs）→ 2 選択肢 → 2 キーで Reveal in Finder（open -R）
+    // 5. その他のファイル（main.rs）→ Download と Open と Reveal の 3 つ → 3 キーで Reveal in Finder（open -R）
     await modClick(4, 3);
-    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(3)");
     const otherChoices = await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent));
-    expect(otherChoices).toEqual(["Open with the default app", "Reveal in Finder"]);
-    await page.keyboard.press("2");
+    expect(otherChoices).toEqual(["Download", "Open", "Reveal in Finder"]);
+    await page.keyboard.press("3");
     await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
     expect(execs.some(({ argv }) => argv[0] === "open" && argv[1] === "-R" && argv[2] === onWork("main.rs"))).toBe(true);
 
-    // 6. open が失敗したら小窓にエラーが出て閉じない
+    // 6. open が失敗したら小窓にエラーが出て閉じない（2 キーが Open）
     failOpenPath = onWork("broken.txt");
     await modClick(5, 3);
-    await page.waitForSelector(".dialog.open-choice .choice-option");
-    await page.keyboard.press("1");
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
+    await page.keyboard.press("2");
     await page.waitForSelector(".dialog.open-choice .error");
     expect(await page.$eval(".dialog.open-choice .error", (el) => el.textContent)).toContain("does not exist");
     await page.keyboard.press("Escape");
@@ -309,7 +321,16 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await new Promise((r) => setTimeout(r, 150));
     expect(await page.$(".dialog.open-choice")).toBeNull();
 
-    // 8. Herdr アプリの文書は一切書き換えていない（doc.set なし）
+    // 8. フォルダ（./docs）は Download を出さず、Open と Reveal の 2 つだけ並べる
+    await modClick(8, 3);
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
+    const folderChoices = await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent));
+    expect(folderChoices).toEqual(["Open", "Reveal in Finder"]);
+    expect(await page.$eval(".dialog.open-choice .choice-path", (el) => el.textContent)).toBe(onWork("docs"));
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+
+    // 9. Herdr アプリの文書は一切書き換えていない（doc.set なし）
     expect(execs.filter(({ argv }) => argv[0] === "uname").length).toBe(1);
     expect(sockets.every((s) => !s.calls.includes("doc.set"))).toBe(true);
   });
@@ -323,7 +344,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
         "Overlay Slide Two",
       );
 
-    await modClick(7, 4);
+    await modClick(9, 4);
     await page.waitForSelector(".dialog.open-choice");
     expect(await page.$eval(".dialog.open-choice .choice-path", (el) => el.textContent)).toBe(onWork("docs/slides.md"));
     await page.keyboard.press("1");
@@ -344,7 +365,46 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
   });
 
-  test("PC（Linux マシン）: open / open -R を出さず、画像だけ View here、その他は案内を出す", async () => {
+  test("PC: マシンにないパス（改行で切れた切れ端など）では窓が出ず、machine.exec は存在確認の 1 回だけ", async () => {
+    await openPage(DEVICES.desktop);
+    execs.length = 0;
+
+    await modClick(7, 5);
+    await until(() => execs.length >= 1);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+    expect(execs.length).toBe(1);
+    expect(execs[0]?.argv[0]).toBe("sh");
+    expect(execs[0]?.argv[4]).toBe(onWork("tail-of-a-wrapped/path-fragment"));
+    // 端末にフォーカスが残ったまま打鍵も届く
+    await page.keyboard.type("pwd");
+    await until(() => sockets.some((s) => s.attaches.some((a) => s.typed(a.channel).includes("pwd"))));
+  });
+
+  test("PC: 存在を確かめている間に二重に押しても、確かめは 1 回だけで窓も 1 つしか出ない", async () => {
+    await openPage(DEVICES.desktop);
+    execs.length = 0;
+
+    let release!: () => void;
+    statGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await modClick(1, 5);
+    await until(() => execs.length === 1);
+    await modClick(1, 5);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(execs.length).toBe(1);
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+
+    release();
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(3)");
+    expect(await page.$$(".dialog.open-choice")).toHaveLength(1);
+    expect(execs.filter(({ argv }) => argv[0] === "sh").length).toBe(1);
+    await page.keyboard.press("Escape");
+  });
+
+  test("PC（Linux マシン）: open / open -R を出さず、ファイルは View here と Download、フォルダは案内を出す", async () => {
     osName = "Linux";
     await openPage(DEVICES.desktop);
 
@@ -352,15 +412,93 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.waitForSelector(".dialog.open-choice .choice-option");
     await until(async () => execs.some(({ argv }) => argv[0] === "uname"));
     const imgLabels = await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent));
-    expect(imgLabels).toEqual(["View here"]);
+    expect(imgLabels).toEqual(["View here", "Download"]);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
 
+    // ブラウザで開けないファイルでも、手元に保存する Download は残る
     await modClick(4, 3);
+    await page.waitForSelector(".dialog.open-choice .choice-option");
+    expect(await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent))).toEqual(["Download"]);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+
+    // フォルダは Download も出せないので、わけを出す
+    await modClick(8, 3);
     await page.waitForSelector(".dialog.open-choice .muted");
     expect(await page.$$(".dialog.open-choice .choice-option")).toEqual([]);
     expect(await page.$eval(".dialog.open-choice .muted", (el) => el.textContent)).toContain("non-macOS");
     await page.keyboard.press("Escape");
+  });
+
+  test("PC: Download を選ぶと、マシンのファイルがこの機器に本物と同じ中身で保存される", async () => {
+    await openPage(DEVICES.desktop);
+    const saved = join(DISK, "saved");
+    mkdirSync(saved, { recursive: true });
+    const cdp = await browser.target().createCDPSession();
+    await cdp.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: saved,
+      eventsEnabled: true,
+      ...(context.id ? { browserContextId: context.id } : {}),
+    });
+
+    // 画像は View here・Download・Open・Reveal の順なので、2 キーが Download
+    await modClick(1, 5);
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(4)");
+    await page.keyboard.press("2");
+
+    const want = readFileSync(onWork("shot.png"));
+    const file = join(saved, "shot.png");
+    await until(() => existsSync(file) && readFileSync(file).length === want.length);
+    expect(readFileSync(file).equals(want)).toBe(true);
+    // 保存したら小窓は畳む
+    await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+    await cdp.detach();
+  });
+
+  test("PC: Download の間は進み具合と Cancel を出し、Cancel で選択肢に戻る", async () => {
+    await openPage(DEVICES.desktop);
+    let release!: () => void;
+    pieceGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await modClick(1, 5);
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(4)");
+    await page.keyboard.press("2");
+
+    await page.waitForSelector(".dialog.open-choice .choice-saving progress");
+    expect(await page.$eval(".dialog.open-choice .choice-saving .choice-hint", (el) => el.textContent)).toContain("Downloading");
+    // 読んでいる間は選択肢を出さない
+    expect(await page.$$(".dialog.open-choice .choice-option")).toEqual([]);
+    await shoot("pc-choice-downloading");
+
+    await page.locator(".dialog.open-choice .choice-saving .actions button").click();
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(4)");
+    expect(await page.$(".dialog.open-choice .choice-saving")).toBeNull();
+    release();
+  });
+
+  test("iPad: Mac と名乗るが指だけの画面なので、Open と Reveal を出さない", async () => {
+    await openPage(DEVICES.ipad);
+
+    const { x, y } = await cellPoint(1, 5);
+    await page.evaluate(
+      ({ x, y }) => {
+        const target = document.querySelector(".xterm") as HTMLElement;
+        const touch = new Touch({ identifier: 1, target, clientX: x, clientY: y, pageX: x, pageY: y });
+        const of = (name: string, touches: Touch[]) =>
+          new TouchEvent(name, { touches, targetTouches: touches, changedTouches: [touch], bubbles: true, cancelable: true });
+        target.dispatchEvent(of("touchstart", [touch]));
+        target.dispatchEvent(of("touchend", []));
+      },
+      { x, y },
+    );
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
+    expect(await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent))).toEqual(["View here", "Download"]);
+    expect(await page.$$(".dialog.open-choice .choice-option")).toHaveLength(2);
+    await shoot("ipad-choice-sheet");
   });
 
   test("iPhone: パスをタップすると下からシートが出て、重ねビューアーを開いて閉じられる", async () => {
@@ -379,7 +517,9 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       },
       { x, y },
     );
-    await page.waitForSelector(".dialog.open-choice.sheet .choice-option:nth-child(3)");
+    await page.waitForSelector(".dialog.open-choice.sheet .choice-option:nth-child(2)");
+    // iPhone は Mac のブラウザではないので、マシンの画面で開く Open と Reveal は出さない
+    expect(await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent))).toEqual(["View here", "Download"]);
     await shoot("iphone-choice-sheet");
 
     await page.locator(".dialog.open-choice.sheet .choice-option:first-child").click();
@@ -391,5 +531,34 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
 
     await page.locator(".viewer-dialog.sheet-viewer .viewer-close").click();
     await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
+
+    // マシンにないパスの切れ端を長押ししてもシートは出ず、存在確認の 1 回だけ呼ばれる
+    const missingRow = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".xterm-rows > div")];
+      return rows.findIndex((el) => el.textContent?.includes("tail-of-a-wrapped"));
+    });
+    expect(missingRow).toBeGreaterThan(-1);
+    execs.length = 0;
+    const missingPoint = await cellPoint(missingRow, 4);
+    await page.evaluate(
+      ({ x, y }) => {
+        const target = document.querySelector(".xterm") as HTMLElement;
+        const touch = new Touch({ identifier: 2, target, clientX: x, clientY: y, pageX: x, pageY: y });
+        target.dispatchEvent(new TouchEvent("touchstart", { touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true }));
+      },
+      missingPoint,
+    );
+    await until(() => execs.length >= 1);
+    await page.evaluate(
+      ({ x, y }) => {
+        const target = document.querySelector(".xterm") as HTMLElement;
+        const touch = new Touch({ identifier: 2, target, clientX: x, clientY: y, pageX: x, pageY: y });
+        target.dispatchEvent(new TouchEvent("touchend", { touches: [], targetTouches: [], changedTouches: [touch], bubbles: true, cancelable: true }));
+      },
+      missingPoint,
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+    expect(execs.length).toBe(1);
   });
 });

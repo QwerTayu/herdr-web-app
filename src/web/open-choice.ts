@@ -1,10 +1,21 @@
-import { type AbsolutePath, type Call, FileError, type FileViewerKind, readAbsolutePath, run } from "../protocol/index.ts";
-import { callOn } from "./file-load.ts";
+import {
+  type AbsolutePath,
+  type Call,
+  FileError,
+  type FilePlace,
+  type FileViewerKind,
+  readAbsolutePath,
+  run,
+  stampOf,
+} from "../protocol/index.ts";
+import { callOn, type Files, FileLoad } from "./file-load.ts";
 import type { Machine } from "./machine.ts";
+import { resolveTerminalPath } from "./terminal-links.ts";
 import { HOME_ARGV } from "./worktrees.ts";
 
 // 端末に出たパスを押したときに出す選択肢と、選んだあとの実行。
-// Herdr アプリの open-choice（mods/open-choice/main.js）と同じ並びにする。
+// Herdr アプリの open-choice（mods/open-choice/main.js）と違い、ブラウザは遠くから見ていることがある。
+// 「View here」と「Download」は見ているこの機器で済み、「Open」と「Reveal in Finder」はマシンの画面で開く。
 
 /** ブラウザの重ねた窓で開ける拡張子。画像の拡張子は image-viewer と同じ。 */
 const VIEWER_RULES: readonly { readonly ext: RegExp; readonly kind: FileViewerKind; readonly label: string }[] = [
@@ -15,9 +26,68 @@ const VIEWER_RULES: readonly { readonly ext: RegExp; readonly kind: FileViewerKi
 
 export type OpenAction = "open" | "reveal";
 
+/** マシン上で確認できたパスの種類。 */
+export type PathKind = "file" | "folder";
+
 export type OpenOption =
+  /** ブラウザの重ね窓で見る。 */
   | { readonly kind: "view"; readonly viewerKind: FileViewerKind; readonly label: string; readonly hint: string }
+  /** ブラウザが動いているこの機器に保存する。 */
+  | { readonly kind: "download"; readonly label: string; readonly hint: string }
+  /** マシンの画面で開く。 */
   | { readonly kind: "exec"; readonly action: OpenAction; readonly label: string; readonly hint: string; readonly argv: readonly string[] };
+
+/** 小窓を出しているブラウザの様子。`thisBrowser` で読む。 */
+export type BrowserHere = {
+  /** `navigator.userAgentData.platform`。出さないブラウザ（Safari・Firefox）では空。 */
+  readonly platform: string;
+  readonly userAgent: string;
+  /** 指だけの画面。粗いポインタがあり、細かいポインタがない（NewMenu の fingersOnly と同じ決め方）。 */
+  readonly fingersOnly: boolean;
+};
+
+/**
+ * このブラウザが Mac の画面で動いているか。`open` と `open -R` はマシンの画面に窓を出すので、
+ * 同じ Mac を見ている見込みがあるときだけ出す。iPad は platform も userAgent も Mac と名乗るため、
+ * 指だけの画面は Mac とみなさない。
+ */
+export function isMacBrowser({ platform, userAgent, fingersOnly }: BrowserHere): boolean {
+  if (fingersOnly) return false;
+  return platform ? /^mac/i.test(platform) : /Macintosh|Mac OS X/.test(userAgent);
+}
+
+/** このページを見ているブラウザの様子を読む。 */
+export function thisBrowser(): BrowserHere {
+  const data = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+  return {
+    platform: data?.platform ?? "",
+    userAgent: navigator.userAgent,
+    fingersOnly: matchMedia("(any-pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches,
+  };
+}
+
+/** 小窓を出しているブラウザの側の事情。 */
+export type Here = {
+  /** ブラウザが Mac の画面で動いているか（`isMacBrowser`）。 */
+  readonly isMac: boolean;
+  /** Open と Reveal の行に添える、開く先のマシンの名前。 */
+  readonly machine: string;
+};
+
+/**
+ * Download で選んだファイルを読み始める。ビューアーと同じ部品で塊に分けて読み、上限も同じ 64 MiB。
+ * 読めたバイト列は、そのまま保存できる Blob にする。
+ */
+export function startDownload(files: Files, path: AbsolutePath): FileLoad<Blob> {
+  const load = new FileLoad<Blob>(
+    files,
+    path,
+    (bytes) => new Blob([bytes]),
+    () => {},
+  );
+  load.start();
+  return load;
+}
 
 /** パスの拡張子から、ブラウザの重ね窓で開けるビューアーの種類を返す。対応しなければ null。 */
 export function viewerKindForPath(path: AbsolutePath): { readonly kind: FileViewerKind; readonly label: string } | null {
@@ -37,23 +107,92 @@ export function openArgv(action: OpenAction, path: string): readonly string[] | 
 }
 
 /**
- * 小窓に並べる選択肢。
- * - 画像・PDF・Markdown は先頭に「View here」。
- * - macOS のマシンでは「Open with the default app」「Reveal in Finder」を続ける。
+ * 小窓に並べる選択肢。`isMac` はつないでいる先のマシンが macOS か、`here` は見ているブラウザの側。
+ * - 画像・PDF・Markdown のファイルは先頭に「View here」（フォルダには付けない）。
+ * - ファイルには「Download」を続ける。手元の機器に保存するので、どのマシン・どのブラウザでも出す。
+ * - マシンが macOS で、しかもブラウザも Mac の画面で動いているときだけ「Open」「Reveal in Finder」。
+ *   遠くのマシンの画面で開くので、どこで開くかを「on <マシン名>」で添える。
  */
-export function choicesFor(path: AbsolutePath, isMac: boolean): readonly OpenOption[] {
+export function choicesFor(path: AbsolutePath, isMac: boolean, kind: PathKind, here: Here): readonly OpenOption[] {
   const options: OpenOption[] = [];
-  const viewer = viewerKindForPath(path);
-  if (viewer) {
-    options.push({ kind: "view", viewerKind: viewer.kind, label: "View here", hint: viewer.label });
+  if (kind === "file") {
+    const viewer = viewerKindForPath(path);
+    if (viewer) options.push({ kind: "view", viewerKind: viewer.kind, label: "View here", hint: viewer.label });
+    options.push({ kind: "download", label: "Download", hint: "Save to this device" });
   }
-  if (isMac) {
+  if (isMac && here.isMac) {
     const open = openArgv("open", path);
     const reveal = openArgv("reveal", path);
-    if (open) options.push({ kind: "exec", action: "open", label: "Open with the default app", hint: "open", argv: open });
-    if (reveal) options.push({ kind: "exec", action: "reveal", label: "Reveal in Finder", hint: "open -R", argv: reveal });
+    const on = `on ${here.machine}`;
+    if (open) options.push({ kind: "exec", action: "open", label: "Open", hint: on, argv: open });
+    if (reveal) options.push({ kind: "exec", action: "reveal", label: "Reveal in Finder", hint: on, argv: reveal });
   }
   return options;
+}
+
+/**
+ * マシンにそのパスがあるかを `stampOf`（1 回の `machine.exec`）で確かめる。
+ * ふつうのファイル（読み取り権限がないものを含む）なら `"file"`、フォルダなら `"folder"`、
+ * ないパスや通信できないときは `null` を返す。
+ */
+export async function checkPathKind(call: Call, file: FilePlace): Promise<PathKind | null> {
+  try {
+    await stampOf(call, file);
+    return "file";
+  } catch (error) {
+    if (error instanceof FileError) {
+      if (error.problem === "folder") return "folder";
+      if (error.problem === "denied") return "file";
+    }
+    return null;
+  }
+}
+
+export type ResolvedTarget = {
+  readonly path: AbsolutePath;
+  readonly kind: PathKind;
+};
+
+/**
+ * 端末のパスを押したときに、ホーム解決・絶対パス化・存在確認を行う。
+ * 確かめている間に二重に押されても、`machine.exec` を重ねて呼ばず無視する。
+ */
+export class PathProbe {
+  #activeId: number | null = null;
+  #seq = 0;
+
+  get busy(): boolean {
+    return this.#activeId !== null;
+  }
+
+  cancel(): void {
+    this.#seq++;
+  }
+
+  async probe(
+    rawPath: string,
+    options: {
+      readonly cwd: string | null;
+      readonly on: string | null;
+      readonly call: Call;
+      readonly readHome: () => Promise<AbsolutePath | null>;
+    },
+  ): Promise<ResolvedTarget | null> {
+    if (this.#activeId !== null) return null;
+    const id = ++this.#seq;
+    this.#activeId = id;
+    try {
+      const home = rawPath.startsWith("~/") ? await options.readHome() : null;
+      if (this.#seq !== id) return null;
+      const resolved = resolveTerminalPath(rawPath, { cwd: options.cwd, home });
+      if (!resolved) return null;
+      const kind = await checkPathKind(options.call, { path: resolved, on: options.on });
+      if (this.#seq !== id || !kind) return null;
+      return { path: resolved, kind };
+    } finally {
+      if (this.#activeId === id) this.#activeId = null;
+    }
+  }
 }
 
 /** 端末の住所（`t7` または `server/t7`）から、core の先のマシン名を取り出す。直接の端末なら null。 */

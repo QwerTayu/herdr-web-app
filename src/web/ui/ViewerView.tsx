@@ -312,6 +312,11 @@ const PROBLEMS: Readonly<Record<LoadProblem, string>> = {
   offline: "Not connected to the machine. It will reload once connected.",
 };
 
+/** 読めなかったわけを、人に見せる文にする。`maxBytes` は、その読みで許した大きさの上限。 */
+export function problemText(problem: LoadProblem, maxBytes = MAX_READ_BYTES): string {
+  return problem === "tooBig" ? `Over ${formatBytes(maxBytes)}, so it won't be read.` : PROBLEMS[problem];
+}
+
 type LoadingProps = {
   readonly load: Exclude<LoadState<unknown>, { kind: "read" }>;
   readonly path: AbsolutePath;
@@ -325,8 +330,7 @@ type LoadingProps = {
 /** 読んでいる間と、読めなかったとき。 */
 export function Loading({ load, path, machine, retry, stop, maxBytes = MAX_READ_BYTES }: LoadingProps) {
   if (load.kind === "failed") {
-    const why = load.problem === "tooBig" ? `Over ${formatBytes(maxBytes)}, so it won't be read.` : PROBLEMS[load.problem];
-    return <Problem text={`Couldn't read it. ${why}`} path={path} machine={machine} retry={retry} />;
+    return <Problem text={`Couldn't read it. ${problemText(load.problem, maxBytes)}`} path={path} machine={machine} retry={retry} />;
   }
   if (load.kind === "stopped") return <Problem text="Stopped reading." path={path} machine={machine} retry={retry} />;
   const { received, total } = load;

@@ -136,6 +136,16 @@ On a touch screen, press and hold a character in the terminal and the word under
 
 On a PC a path is underlined when the mouse is over it, and Cmd (Ctrl on Windows and Linux) and a click bring up the window for how to open it. You select by dragging, as before. There are no grips and no Copy button.
 
+## Opening a path from the terminal
+
+Ctrl or Cmd and click a path the terminal printed, or tap it with a finger, and a small window offers what to do with it. The path can be absolute, relative to the terminal's folder, or start with `~/`, and a trailing line number such as `:12` is ignored. The machine is asked whether the path is there before the window opens, so nothing opens for a path that does not exist, such as a line the terminal wrapped. Press a row, or the number at its left, to pick it. Enter picks the first and Esc closes.
+
+- **View here** draws an image, a PDF or a Markdown file in a window over this page, with the same viewers as the mod panes. It is not offered for a folder, or for a kind no viewer reads.
+- **Download** reads the file from the machine and saves it to the device you are looking at, up to 64 MB, in small pieces so the terminals keep printing. While it reads there is progress and a Cancel button, and if it cannot read, it says why. It is not offered for a folder.
+- **Open** and **Reveal in Finder** open the path on the machine's own screen, so they are offered only when the machine runs macOS **and** this page is open on a Mac. Both rows say `on <machine>`, because the file opens there and not on the device in your hand. They are not offered on an iPhone, an iPad, or a Windows or Linux computer. An iPad reports itself as a Mac, so a screen with fingers only is not counted as one.
+
+A folder offers only Open and Reveal in Finder. Looking from anywhere else, there is nothing the browser can do with a folder, and the window says so.
+
 ## Sending files
 
 On a touch screen, press the paperclip, Files, at the right of the bar and pick. On a computer, paste into the terminal with Ctrl+V or Cmd+V, or drop onto it. There is no button on a computer. Either way the file is put on the machine the terminal is on, and its path is pasted into the terminal. No Enter is added, so you can keep typing. If the clipboard also has text, the text is pasted.
