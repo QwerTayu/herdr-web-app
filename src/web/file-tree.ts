@@ -205,8 +205,8 @@ export class FileTree {
     try {
       for (const path of ["", ...this.#open]) {
         if (this.#loop.disposed) return;
-        // 読んでいる間に畳まれたフォルダは、もう要らない。
-        if (path !== "" && !this.#open.has(path)) continue;
+        // 読んでいる間に畳まれたフォルダは、もう要らない。人が開いて読んでいる最中のものも、頼み直さない。
+        if (path !== "" && (!this.#open.has(path) || this.#reading.has(path))) continue;
         try {
           await this.#load(path);
         } catch (error) {

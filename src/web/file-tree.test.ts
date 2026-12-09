@@ -15,10 +15,14 @@ const listing = (entries: readonly FolderEntry[], limited = false): FolderListin
 class FakeFiles implements Files {
   readonly asked: AbsolutePath[] = [];
   readonly folders = new Map<AbsolutePath, FolderListing | Error>();
+  /** このフォルダは、`release` を呼ぶまで答えない。 */
+  hold: AbsolutePath | null = null;
+  #held: (() => void)[] = [];
   #online: (() => void)[] = [];
 
   async entries(folder: AbsolutePath): Promise<FolderListing> {
     this.asked.push(folder);
+    if (this.hold === folder) await new Promise<void>((resolve) => this.#held.push(resolve));
     const found = this.folders.get(folder);
     if (found instanceof Error) throw found;
     if (!found) throw new FileError("missing", folder);
@@ -35,6 +39,13 @@ class FakeFiles implements Files {
 
   async stamp(): Promise<string> {
     throw new Error("見ない");
+  }
+
+  /** 待たせていた答えを返す。 */
+  release(): void {
+    const waiting = this.#held;
+    this.#held = [];
+    for (const go of waiting) go();
   }
 
   whenOnline(then: () => void): () => void {
@@ -259,6 +270,30 @@ describe("files の木", () => {
     files.asked.length = 0;
     await vi.advanceTimersByTimeAsync(REFRESH_MS * 2);
     expect(files.asked).toEqual([]);
+    tree.dispose();
+  });
+
+  test("人が開いて読んでいる最中のフォルダは、5 秒ごとの読み直しで頼み直さない", async () => {
+    const files = treeFiles();
+    const tree = treeOf(files);
+    vi.useFakeTimers();
+    const stop = tree.open();
+    await vi.advanceTimersByTimeAsync(0);
+
+    files.hold = path("/srv/demo/src");
+    tree.toggle("src");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(files.asked.at(-1)).toBe(path("/srv/demo/src"));
+    files.asked.length = 0;
+
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(files.asked).toEqual([ROOT]);
+
+    files.hold = null;
+    files.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tree.state.get().rows.map(({ path }) => path)).toContain("src/app.ts");
+    stop();
     tree.dispose();
   });
 
