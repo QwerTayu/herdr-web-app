@@ -41,3 +41,14 @@ herdr-app (Apache-2.0) states the source of the line drawings in its mods in `de
 > Glyphs (terminal, bot, search, activity, ...), including icons in shipped mods: Lucide (https://lucide.dev), ISC, with MIT-licensed Feather-derived icons.
 
 `branch` and `check` are based on these Lucide drawings, so `LICENSE-Lucide.txt` serves as their ISC notice.
+
+## Diagrams in `docs/images`
+
+The PNG diagrams in `docs/images` (`overview-*.png`, `trust-boundaries-*.png`) were drawn as HTML with [stack-diagram](https://github.com/caru-ini/stack-diagram) and captured with headless Chrome. They carry these marks:
+
+| Mark | Source | Licence |
+|---|---|---|
+| The line icons: `monitor`, `smartphone`, `shield-check`, `cloud-cog`, `waypoints`, `network`, `cookie`, `lock-keyhole`, `door-open`, `square-terminal` | Lucide (`lucide-static`), copied unchanged except for the stroke colour | ISC ([LICENSE-Lucide.txt](LICENSE-Lucide.txt)) |
+| The Cloudflare logo | [svgl](https://svgl.app) | A trademark of Cloudflare, Inc., used only to name Cloudflare's services |
+
+The text in them is set in Geist and JetBrains Mono, both under the SIL Open Font License 1.1.
