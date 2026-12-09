@@ -118,7 +118,8 @@ export class TouchScreen {
     if (gesture.kind !== "press") return;
     const word = gesture.cell && wordSpanAt(this.#xterm.buffer.active, this.#xterm.cols, gesture.cell);
     if (!word) {
-      this.#gesture = { kind: "none" };
+      // 選ぶものがない。そのまま指を動かしたら、遡れるようにしておく。
+      this.#gesture = { kind: "scroll" };
       return;
     }
     this.#gesture = { kind: "extend", word };
@@ -146,6 +147,9 @@ export class TouchScreen {
     if (gesture.kind === "press" && Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > LONG_PRESS_MOVE_PX) {
       clearTimeout(this.#timer);
       this.#gesture = { kind: "scroll" };
+    } else if (gesture.kind !== "press" && gesture.kind !== "scroll") {
+      // 何もしない指。`#lastY` は前の指のもので、ここで遡ると画面が飛ぶ。
+      return;
     }
     event.preventDefault();
     this.#scroll(event, touch);

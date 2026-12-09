@@ -238,6 +238,36 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     expect((await copied())[1]).toBe(WORDS_LINE);
   });
 
+  test("iPhone: 2 本めの指で止めたあと、残った指を動かしても画面が飛ばない", async () => {
+    await openPage(DEVICES.iphone);
+    // いちばん下にいると、下向きの動きは何も起こさない。少し遡って、どちらにも動ける所にする。
+    const screen = await page.$eval(".xterm-screen", (node) => node.getBoundingClientRect().toJSON());
+    const middle = { x: screen.x + screen.width / 2, y: screen.y + screen.height / 2 };
+    const swipe = await page.touchscreen.touchStart(middle.x, middle.y);
+    for (let step = 1; step <= 4; step++) {
+      await swipe.move(middle.x, middle.y + step * 20);
+      await pause(40);
+    }
+    await swipe.end();
+    await pause(150);
+    const before = await page.evaluate('document.querySelector(".xterm-screen").textContent');
+
+    // 画面の上に 1 本、下に 2 本めを置くと、どちらの指も「何もしない指」になる。
+    const top = { x: middle.x, y: screen.y + screen.height * 0.15 };
+    const bottom = { x: middle.x, y: screen.y + screen.height * 0.85 };
+    const first = await page.touchscreen.touchStart(top.x, top.y);
+    const second = await page.touchscreen.touchStart(bottom.x, bottom.y);
+    await pause(60);
+    await first.end();
+    // 残った指を少し動かしても、前の指の場所から数えて画面が飛んではいけない。
+    for (const step of [4, 8, 12]) {
+      await second.move(bottom.x, bottom.y + step);
+      await pause(60);
+    }
+    await second.end();
+    expect(await page.evaluate('document.querySelector(".xterm-screen").textContent')).toBe(before);
+  });
+
   test("iPhone: パスのタップで開き方の窓が出て、パス以外のタップでは何も出ない。どちらもキーボードは出ない", async () => {
     await openPage(DEVICES.iphone);
     expect(await keyboardShown()).toBe("false");
