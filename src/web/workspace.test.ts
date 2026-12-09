@@ -608,7 +608,7 @@ test("画面が隠れて休んでいる間は、どの端末にもつながず�
   openTerminal("t2");
   await mount();
   const [machine] = workspace.machines;
-  machine?.pause();
+  machine?.pause("hidden");
   await vi.advanceTimersByTimeAsync(60 * 60_000);
   expect([socket.closedByPage, hub.latest]).toEqual([true, socket]);
   machine?.wake();

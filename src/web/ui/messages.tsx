@@ -1,6 +1,7 @@
 import { useEffect, useReducer } from "preact/hooks";
 import type { CloseReason } from "../../protocol/index.ts";
-import type { Machine, MachineState, StopReason } from "../machine.ts";
+import { IDLE_MS } from "../app.ts";
+import type { Machine, MachineState, RestReason, StopReason } from "../machine.ts";
 import { isOver, type Pane } from "../pane.ts";
 import { useStore } from "../store.ts";
 import { keepFocus, useFocusBack } from "./focus.ts";
@@ -10,6 +11,11 @@ const STOPPED: Record<StopReason, string> = {
   loginRefused: "SSH login was refused.",
   misconfigured: "The Hub is misconfigured. Check the SSH_KEY secret and vpc_networks in wrangler.jsonc.",
   unsupportedCore: "Can't connect: the herdr-core version doesn't match.",
+};
+
+const RESTING: Record<RestReason, string> = {
+  hidden: "The connection pauses while the screen is hidden.",
+  idle: `Paused after ${Math.round(IDLE_MS / 60_000)} minutes without activity. Touch or press any key to reconnect.`,
 };
 
 export const MACHINE_LABEL: Record<MachineState["kind"], string> = {
@@ -43,7 +49,7 @@ export function MachineNotice({ machine }: { machine: Machine }) {
         </p>
       );
     case "paused":
-      return <p class="notice">The connection pauses while the screen is hidden.</p>;
+      return <p class="notice">{RESTING[state.reason]}</p>;
     case "stopped":
       return (
         <p class="notice problem">

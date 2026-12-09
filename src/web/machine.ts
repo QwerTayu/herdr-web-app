@@ -19,10 +19,13 @@ export type MachineState =
   | { readonly kind: "online"; readonly connection: HcConnection }
   /** `retryAt`（1970 年からのミリ秒）に、自分でつなぎ直す。 */
   | { readonly kind: "waiting"; readonly retryAt: number; readonly reason: "unreachable" | "dropped" }
-  /** 画面が長く隠れているので、切ってある。見えたら、自分でつなぎ直す。 */
-  | { readonly kind: "paused" }
+  /** 画面が長く隠れているか、人の操作が長くないので、切ってある。人が戻ってきたら、自分でつなぎ直す。 */
+  | { readonly kind: "paused"; readonly reason: RestReason }
   /** 人が直すまで、自分ではつなぎ直さない。 */
   | { readonly kind: "stopped"; readonly reason: StopReason };
+
+/** 休ませたわけ。`hidden` は画面が隠れていたから、`idle` は人の操作がなかったから。 */
+export type RestReason = "hidden" | "idle";
 
 export type StopReason =
   | "hostKeyMismatch"
@@ -141,12 +144,12 @@ export class Machine {
     }, WAKE_LIMIT_MS);
   }
 
-  /** 画面が長く隠れている。見えるようになって `wake` が呼ばれるまで、つなぎ直しもしない。 */
-  pause(): void {
+  /** 誰も見ていない。人が戻ってきて `wake` が呼ばれるまで、つなぎ直しもしない。 */
+  pause(reason: RestReason): void {
     const { kind } = this.#state.get();
     if (kind === "paused" || kind === "stopped") return;
     this.#release();
-    this.#state.set({ kind: "paused" });
+    this.#state.set({ kind: "paused", reason });
   }
 
   dispose(): void {

@@ -192,7 +192,7 @@ describe("つなぎ直さない失敗", () => {
     hub.latest.drop(code);
     await settle();
     expect(machine.state.get()).toEqual({ kind: "stopped", reason });
-    machine.pause();
+    machine.pause("hidden");
     machine.wake();
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(hub.sockets).toHaveLength(1);

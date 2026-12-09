@@ -43,6 +43,12 @@ export type Attempt =
  */
 const CHECK_MS = 5 * 60_000;
 /**
+ * 人の操作がこれだけなければ、画面が見えていても、隠れたときと同じように接続を切る。見えている画面を
+ * 放置したり、いくつものタブで開いたままにしても、1 日の上限を使い切らないようにするため。
+ * ブラウザでの確かめだけが、画面を読み込む前に `herdrIdleMs` を置いて、短くする。
+ */
+export const IDLE_MS = (globalThis as { herdrIdleMs?: number }).herdrIdleMs ?? 30 * 60_000;
+/**
  * ファイルを送っているマシンは、送り終わるまで切らない。送れなくなっていても切れるように、隠れてから
  * この回数だけ調べたら（30 分）切る。1 日の上限の 2% ほどで、1 Mbps の回線でも 100 MB あまりを送れる。
  */
@@ -171,7 +177,7 @@ export class App {
     if (state.kind !== "ready" || document.visibilityState === "visible" || this.#checks === 0) return;
     const { machines, panes } = state.workspace;
     const inUse = this.#checks < MAX_CHECKS ? panes.sendingTo.get() : new Set();
-    for (const machine of machines) if (!inUse.has(machine)) machine.pause();
+    for (const machine of machines) if (!inUse.has(machine)) machine.pause("hidden");
   }
 
   /**
