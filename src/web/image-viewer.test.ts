@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { type AbsolutePath, DisconnectedError, FileError, readAbsolutePath } from "../protocol/index.ts";
+import { type AbsolutePath, DisconnectedError, FileError, type FolderListing, readAbsolutePath } from "../protocol/index.ts";
 import { FileLoad, type Files } from "./file-load.ts";
 import { fitScale, ImageViewer, keepPoint, scaleOf } from "./image-viewer.ts";
 
@@ -29,6 +29,10 @@ class FakeFiles implements Files {
     this.lists.push(folder);
     if (this.names instanceof Error) throw this.names;
     return this.names;
+  }
+
+  async entries(): Promise<FolderListing> {
+    return { entries: [], limited: false };
   }
 
   async stamp(): Promise<string> {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { type AbsolutePath, FileError, readAbsolutePath } from "../protocol/index.ts";
+import { type AbsolutePath, FileError, type FolderListing, readAbsolutePath } from "../protocol/index.ts";
 import type { Files } from "./file-load.ts";
 import { SETTLE_MS, WATCH_MS } from "./file-watch.ts";
 import type { Size } from "./image-viewer.ts";
@@ -36,6 +36,10 @@ class FakeFiles implements Files {
 
   async list(): Promise<string[]> {
     return [];
+  }
+
+  async entries(): Promise<FolderListing> {
+    return { entries: [], limited: false };
   }
 
   async stamp() {

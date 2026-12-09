@@ -1,0 +1,271 @@
+import { type AbsolutePath, DisconnectedError, FileError, type FilePlace, type FolderListing, inFolder } from "../protocol/index.ts";
+import type { Files, LoadProblem } from "./file-load.ts";
+import { RefreshLoop } from "./git-graph.ts";
+import { type Readable, Store } from "./store.ts";
+
+// Herdr アプリの files と同じに、space のフォルダの木を出す。開いたフォルダだけを読み、
+// ファイルを押すと、このブラウザだけの小窓（open-choice）で開く。ファイルもフォルダも書き換えない。
+
+/** 木に出す行の数の上限。アプリの files と同じ。 */
+export const MAX_TREE_ROWS = 5_000;
+/** これより深いフォルダは、開いても中を出さない。アプリの files と同じ。 */
+export const MAX_TREE_DEPTH = 40;
+
+/** 木の 1 行。`path` は、木の根からの相対パス。 */
+export type TreeRow = {
+  readonly path: string;
+  readonly name: string;
+  readonly dir: boolean;
+  readonly depth: number;
+  /** 開いているフォルダ。 */
+  readonly open: boolean;
+  /** 開いて、まだ中が届いていないフォルダ。 */
+  readonly reading: boolean;
+  /** 中を読めなかったフォルダのわけ。 */
+  readonly problem: LoadProblem | null;
+};
+
+/** 木の形を決めるもの。行を作る `rowsOf` は、これだけを見る。 */
+export type TreeData = {
+  /** フォルダの相対パスごとの中身。根は空文字。 */
+  readonly folders: ReadonlyMap<string, FolderListing>;
+  readonly open: ReadonlySet<string>;
+  readonly reading: ReadonlySet<string>;
+  readonly failed: ReadonlyMap<string, LoadProblem>;
+};
+
+/** 開いているフォルダだけをたどって、上から順に行を作る。`limited` は、どこかで切れた一覧があること。 */
+export function rowsOf({ folders, open, reading, failed }: TreeData): { readonly rows: readonly TreeRow[]; readonly limited: boolean } {
+  const rows: TreeRow[] = [];
+  let limited = false;
+  const walk = (prefix: string, depth: number): void => {
+    const listing = folders.get(prefix);
+    if (!listing) return;
+    if (listing.limited) limited = true;
+    for (const entry of listing.entries) {
+      if (rows.length >= MAX_TREE_ROWS) {
+        limited = true;
+        return;
+      }
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const isOpen = entry.dir && open.has(path);
+      rows.push({
+        path,
+        name: entry.name,
+        dir: entry.dir,
+        depth,
+        open: isOpen,
+        reading: entry.dir && reading.has(path),
+        problem: entry.dir ? (failed.get(path) ?? null) : null,
+      });
+      if (isOpen && depth < MAX_TREE_DEPTH) walk(path, depth + 1);
+    }
+  };
+  walk("", 0);
+  return { rows, limited };
+}
+
+export type FileTreeState = {
+  /** 木の根。 */
+  readonly folder: FilePlace;
+  readonly root: { readonly kind: "reading" } | { readonly kind: "read" } | { readonly kind: "failed"; readonly problem: LoadProblem };
+  readonly rows: readonly TreeRow[];
+  /** どこかの一覧が、件数か答えの大きさの上限で切れている。 */
+  readonly limited: boolean;
+  /** 最後の読み直しで、マシンにつながっていなかった。前に読んだものを出したまま。 */
+  readonly offline: boolean;
+  /** 人が最後に押した行。キーで動かす先でもある。 */
+  readonly picked: string | null;
+};
+
+/** files の場所 1 つ。読むのは、見せている間だけ。 */
+export class FileTree {
+  readonly kind = "files";
+  readonly #files: Files;
+  readonly #openFile: (path: AbsolutePath) => void;
+  readonly #state: Store<FileTreeState>;
+  readonly #loop: RefreshLoop;
+  readonly #folders = new Map<string, FolderListing>();
+  readonly #open = new Set<string>();
+  readonly #reading = new Set<string>();
+  readonly #failed = new Map<string, LoadProblem>();
+
+  constructor(files: Files, folder: FilePlace, openFile: (path: AbsolutePath) => void) {
+    this.#files = files;
+    this.#openFile = openFile;
+    this.#loop = new RefreshLoop(() => this.#read());
+    this.#state = new Store<FileTreeState>({ folder, root: { kind: "reading" }, rows: [], limited: false, offline: false, picked: null });
+  }
+
+  get state(): Readable<FileTreeState> {
+    return this.#state;
+  }
+
+  /** 見せ始めた。すぐ読み、見せている間は 5 秒ごとに読み直す。返した関数で、見せるのをやめる。 */
+  open(): () => void {
+    return this.#loop.open();
+  }
+
+  /** 人が頼んだ。読んでいる途中なら、読み終えてからもう一度読む。 */
+  refresh(): Promise<void> {
+    return this.#loop.run(true);
+  }
+
+  /** 木の相対パスを、マシンの絶対パスに直す。名前として通らないものがあれば null。 */
+  fileAt(path: string): AbsolutePath | null {
+    let at: AbsolutePath = this.#state.get().folder.path;
+    for (const name of path.split("/")) {
+      const next = inFolder(at, name);
+      if (!next) return null;
+      at = next;
+    }
+    return at;
+  }
+
+  /** 人が行を押した。フォルダは開け閉め、ファイルは小窓で開く。 */
+  press(path: string): void {
+    const row = this.#state.get().rows.find((row) => row.path === path);
+    if (!row) return;
+    this.#pick(path);
+    if (row.dir) {
+      this.toggle(path);
+      return;
+    }
+    const file = this.fileAt(path);
+    if (file) this.#openFile(file);
+  }
+
+  /** フォルダを開け閉めする。閉じると、その下で開いていたフォルダも畳み、読んだ中身も捨てる。 */
+  toggle(path: string): void {
+    if (this.#open.has(path)) {
+      for (const each of [...this.#open]) {
+        if (each !== path && !each.startsWith(`${path}/`)) continue;
+        this.#open.delete(each);
+        this.#folders.delete(each);
+        this.#failed.delete(each);
+      }
+      this.#publish();
+      return;
+    }
+    this.#open.add(path);
+    if (!this.#folders.has(path) && !this.#reading.has(path)) void this.#readOne(path);
+    this.#publish();
+  }
+
+  /** 行を選ぶだけ。押したことにはしない。 */
+  pick(path: string): void {
+    if (this.#state.get().rows.some((row) => row.path === path)) this.#pick(path);
+  }
+
+  /** 選んでいる行の、次（1）か前（-1）へ移る。選んでいなければ、上か下の端から。 */
+  step(delta: 1 | -1): void {
+    const { rows, picked } = this.#state.get();
+    if (rows.length === 0) return;
+    const at = picked === null ? -1 : rows.findIndex(({ path }) => path === picked);
+    const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : at + delta;
+    const target = rows[next];
+    if (target) this.#pick(target.path);
+  }
+
+  /** 選んでいるフォルダを開く。開いていれば、最初の子へ移る。 */
+  expand(): void {
+    const row = this.#pickedRow();
+    if (!row?.dir) return;
+    if (row.open) this.step(1);
+    else this.toggle(row.path);
+  }
+
+  /** 選んでいるフォルダを閉じる。閉じていれば、親のフォルダへ移る。 */
+  collapse(): void {
+    const row = this.#pickedRow();
+    if (!row) return;
+    if (row.dir && row.open) {
+      this.toggle(row.path);
+      return;
+    }
+    const slash = row.path.lastIndexOf("/");
+    if (slash > 0) this.#pick(row.path.slice(0, slash));
+  }
+
+  dispose(): void {
+    this.#loop.dispose();
+  }
+
+  #pickedRow(): TreeRow | null {
+    const { rows, picked } = this.#state.get();
+    return rows.find(({ path }) => path === picked) ?? null;
+  }
+
+  #pick(path: string): void {
+    this.#state.set({ ...this.#state.get(), picked: path });
+  }
+
+  /** 根と、開いているフォルダを、上から順に読み直す。 */
+  async #read(): Promise<void> {
+    try {
+      for (const path of ["", ...this.#open]) {
+        if (this.#loop.disposed) return;
+        // 読んでいる間に畳まれたフォルダは、もう要らない。
+        if (path !== "" && !this.#open.has(path)) continue;
+        try {
+          await this.#load(path);
+        } catch (error) {
+          if (path === "" || error instanceof DisconnectedError) throw error;
+          this.#fail(path, problemOf(error));
+        }
+      }
+      if (this.#loop.disposed) return;
+      this.#publish({ root: { kind: "read" }, offline: false });
+    } catch (error) {
+      if (this.#loop.disposed) return;
+      if (error instanceof DisconnectedError) {
+        // 前に読んだ木は出したままにする。1 度も読めていなければ、つながっていないことを出す。
+        const read = this.#folders.has("");
+        this.#publish(read ? { offline: true } : { offline: true, root: { kind: "failed", problem: "offline" } });
+        return;
+      }
+      this.#folders.clear();
+      this.#failed.clear();
+      this.#publish({ offline: false, root: { kind: "failed", problem: problemOf(error) } });
+    }
+  }
+
+  /** 人が開いたフォルダ 1 つを読む。5 秒ごとの読み直しを待たせない。 */
+  async #readOne(path: string): Promise<void> {
+    this.#reading.add(path);
+    try {
+      await this.#load(path);
+    } catch (error) {
+      if (this.#open.has(path)) this.#fail(path, problemOf(error));
+    } finally {
+      this.#reading.delete(path);
+      if (!this.#loop.disposed) this.#publish();
+    }
+  }
+
+  async #load(path: string): Promise<void> {
+    const { folder } = this.#state.get();
+    const at = path === "" ? folder.path : this.fileAt(path);
+    if (!at) throw new FileError("missing", path);
+    const listing = await this.#files.entries(at);
+    // 読んでいる間に畳まれていたら、捨てる。
+    if (path !== "" && !this.#open.has(path)) return;
+    this.#folders.set(path, listing);
+    this.#failed.delete(path);
+  }
+
+  #fail(path: string, problem: LoadProblem): void {
+    this.#failed.set(path, problem);
+    this.#folders.delete(path);
+  }
+
+  #publish(change: Partial<FileTreeState> = {}): void {
+    const { rows, limited } = rowsOf({ folders: this.#folders, open: this.#open, reading: this.#reading, failed: this.#failed });
+    this.#state.set({ ...this.#state.get(), ...change, rows, limited });
+  }
+}
+
+function problemOf(error: unknown): LoadProblem {
+  if (error instanceof DisconnectedError) return "offline";
+  return error instanceof FileError ? error.problem : "failed";
+}

@@ -5,7 +5,9 @@ import {
   FileError,
   type FileProblem,
   fetchRemoteFile,
+  type FolderListing,
   type HttpUrl,
+  listEntries,
   listFolder,
   readFile,
   stampOf,
@@ -27,6 +29,8 @@ export interface Files {
   ): Promise<Uint8Array<ArrayBuffer> | null>;
   /** フォルダの中の、ふつうのファイルの名前。 */
   list(folder: AbsolutePath): Promise<readonly string[]>;
+  /** フォルダの中のものを、フォルダかどうかを付けて。木に出すために使う。 */
+  entries(folder: AbsolutePath): Promise<FolderListing>;
   /** 大きさと書き換えた時刻。書き換わったかを比べるだけに使う。 */
   stamp(path: AbsolutePath): Promise<string>;
   /** 次にマシンとつながったら、1 度だけ `then` を呼ぶ。返した関数で取りやめる。 */
@@ -53,6 +57,7 @@ export function filesOn(machine: Machine, on: string | null = null): ViewerFiles
   return {
     read: (path, signal, onProgress, maxBytes) => readFile(call, { file: { path, on }, signal, onProgress, maxBytes }),
     list: (folder) => listFolder(call, { path: folder, on }),
+    entries: (folder) => listEntries(call, { path: folder, on }),
     stamp: (path) => stampOf(call, { path, on }),
     fetchRemote: (url) => fetchRemoteFile(call, url, on),
     whenOnline(then) {
