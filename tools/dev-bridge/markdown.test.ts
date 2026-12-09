@@ -7,7 +7,7 @@ import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport 
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Terminal } from "../../src/protocol/index.ts";
-import { MAX_HIGHLIGHTS } from "../../src/web/markdown-dom.ts";
+import { MAX_HIGHLIGHTS, MAX_MARKDOWN_IMAGES } from "../../src/web/markdown-dom.ts";
 import { MAX_MARP_SLIDES, MAX_MERMAID_CHARS, MAX_MERMAID_DIAGRAMS } from "../../src/web/markdown-frontmatter.ts";
 import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
@@ -883,6 +883,35 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(state.mermaid).toBe("failed");
     expect(state.error).toContain("External CSS references");
     expect(state.code).toContain("style A fill:url(https://evil.example/leak.png)");
+  });
+
+  test("手元から読む画像が多すぎるときは、決めた数までで読み、残りは枠と知らせを出す", async () => {
+    const extra = 3;
+    const pixel = stripes(2, 2, 200);
+    mkdirSync(onDisk("docs/many-img"), { recursive: true });
+    for (let at = 0; at < MAX_MARKDOWN_IMAGES + extra; at++) writeFileSync(onDisk(`docs/many-img/p${at}.png`), pixel);
+    const lines = Array.from({ length: MAX_MARKDOWN_IMAGES + extra }, (_, at) => `![pic ${at}](./many-img/p${at}.png)`);
+    writeFileSync(onDisk("docs/many-images.md"), `# 画像がたくさん\n\n${lines.join("\n\n")}\n`);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/many-images.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      return (root?.querySelectorAll(".md-local-image img") ?? []).length >= ${MAX_MARKDOWN_IMAGES};
+    })()`);
+
+    const summary = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      return {
+        drawn: root.querySelectorAll(".md-local-image img").length,
+        notes: [...root.querySelectorAll(".md-image-note")].map((el) => el.textContent ?? ""),
+      };
+    })()`)) as { drawn: number; notes: string[] };
+
+    expect(summary.drawn).toBe(MAX_MARKDOWN_IMAGES);
+    expect(summary.notes.length).toBe(extra);
+    expect(summary.notes[0]).toBe(`Image not loaded (limit ${MAX_MARKDOWN_IMAGES} images): pic ${MAX_MARKDOWN_IMAGES}`);
   });
 
   test("捨てた Markdown の Mermaid は、順番待ちのまま描き続けない", async () => {

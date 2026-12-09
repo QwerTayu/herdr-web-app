@@ -100,6 +100,9 @@ const ALLOWED_ATTR = [
 /** Shiki で色を付けるコードの塊の数。これより後は、色を付けずにそのまま出す。 */
 export const MAX_HIGHLIGHTS = 200;
 
+/** 手元から読む画像のファイル数。これより多い分は読まずに、知らせだけを出す。 */
+export const MAX_MARKDOWN_IMAGES = 200;
+
 const TAG_SET: ReadonlySet<string> = new Set(ALLOWED_TAGS);
 const ATTR_SET: ReadonlySet<string> = new Set(ALLOWED_ATTR);
 /** Markdown の側から持ち込んでよいクラス名。内部の UI クラスを偽装させない。 */
@@ -403,9 +406,18 @@ function replaceImages(
     if (target.kind === "local") {
       holder.className = "md-local-image";
       img.replaceWith(holder);
-      const list = localSlots.get(target.path) ?? [];
-      list.push({ holder, alt, label: alt || rawSrc, rendered: null });
-      localSlots.set(target.path, list);
+      const list = localSlots.get(target.path);
+      // ファイル数が上限を超えたら、読まない。同じファイルを何度も出す分は、読み直さないので数えない。
+      if (!list && localSlots.size >= MAX_MARKDOWN_IMAGES) {
+        const note = inertDoc.createElement("span");
+        note.className = "md-image-note";
+        note.textContent = `Image not loaded (limit ${MAX_MARKDOWN_IMAGES} images): ${alt || rawSrc}`;
+        holder.append(note);
+        continue;
+      }
+      const slots = list ?? [];
+      slots.push({ holder, alt, label: alt || rawSrc, rendered: null });
+      localSlots.set(target.path, slots);
     } else {
       holder.className = "md-remote-image";
       img.replaceWith(holder);
