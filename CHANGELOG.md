@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - unreleased
+
+### Added
+
+- Selecting terminal text with a finger. Press and hold a character to select the word under it, keep the finger down or drag a grip to widen the selection, and press the floating **Copy** button to copy it.
+- **Shift+Enter** in the bottom bar, which sends the same `\x1b\r` as Shift+Enter on a PC, with Ctrl or Alt held or not.
+- A `files` mod pane: the folder as a tree with the working tree's git marks, a read-only preview of a text file in the same place, and an image, a PDF or a Markdown file in that kind's viewer.
+- Status dots in the space list, showing the state of the agents inside each space.
+- Space groups. A space whose name starts with `├─ ` is shown inside the heading space above it, the group folds and unfolds, and the fold is remembered per browser. The Herdr app has no folders for spaces, so the name carries the group.
+- **View here** and **Download** in the window for a path the terminal printed. View here draws an image, a PDF or a Markdown file over the page, and Download saves the file to the device in front of you, up to 64 MB, with progress and a Cancel button.
+- The app's version at the bottom of the sidebar on a PC and of the list on an iPhone.
+
+### Changed
+
+- The window for a path asks the machine whether the path is there before it opens, so nothing opens for a path that does not exist, such as a line the terminal wrapped. Pressing twice while it asks still asks only once.
+- **Open** and **Reveal in Finder** appear only when the machine runs macOS and the page is open on a Mac. An iPad reports itself as a Mac, so a screen with fingers only is not counted as one. From anywhere else the window offers View here and Download.
+- The soft keyboard comes up only from the bar's **Keyboard** button, and touching a terminal never brings it up.
+- A right click on a PC goes back to the browser's own menu.
+- A tab started as an agent from "+" is left without a name, as the Herdr app does.
+- The upstream Herdr app version this repository was checked against is now v0.1.21.
+
+### Fixed
+
+- The number-key marks in the "+" menu no longer disappear on a screen with no pointing device.
+- A git failure in a worktree now shows git's own message instead of a generic one.
+- The changes list no longer turns into an error when too many files changed. It shows what it could read and says the list was cut.
+- Finding paths in a terminal line now takes time proportional to the line's length.
+- Markdown key presses reach the viewer drawn over the page, not only a mod pane.
+- **Copy** no longer finishes without saying anything when there is nothing to copy.
+- The soft keyboard no longer disappears when you switch terminals or come back from the input field.
+- A finger that does nothing no longer makes the screen jump.
+- A selection no longer starts from the second cell of a full-width character.
+- Redrawing the underline under a path no longer reads a wrapped line more than once.
+- Folding the window while Download is reading now stops the read.
+- Asking for the git marks again is no longer answered with another mod's reply.
+- A folder still being read is no longer asked for again by the 5-second refresh.
+
+### Security
+
+- Mermaid can no longer pass CSS through `%%{init}%%`.
+- Marp's CSS is taken as plain text, and `image-set` and `src` references to other hosts are dropped from it.
+- Links in Marp slides cannot be pressed. The destination is shown as text instead.
+- Mermaid in a Markdown file that was thrown away is skipped instead of drawn.
+- The number of images drawn in a Markdown preview has an upper bound.
+- `SECURITY.md` documents what the path window and a network image in a Markdown preview do.
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- Viewers for the mod panes the Herdr app opens: image-view, pdf-view, md-preview with Mermaid diagrams and Marp slides, git-graph, and the changes list.
+- A window for a path the terminal printed, reached with Ctrl or Cmd and a click.
+- The "+" menu for starting a terminal or an agent, with number keys for its rows.
+- "×" on a tab for closing it.
+- Unread marks on the list, the tab row and the pane headings.
+- The whole screen in English.
+- What a public repository needs: the licence, `SECURITY.md`, and example configuration with no values of our own in it.
