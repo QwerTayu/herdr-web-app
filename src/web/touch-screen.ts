@@ -96,13 +96,8 @@ export class TouchScreen {
       this.#gesture = { kind: "none" };
       return;
     }
-    const target = event.target instanceof Element ? event.target : null;
-    // Copy は、ふつうのボタンとして押させる。
-    if (target?.closest(".term-copy")) {
-      this.#gesture = { kind: "none" };
-      return;
-    }
-    const grip = target?.closest<HTMLElement>(".term-grip");
+    // Copy の上で始まった指は、ボタンが止めるので、ここには来ない。
+    const grip = event.target instanceof Element ? event.target.closest<HTMLElement>(".term-grip") : null;
     if (grip) {
       event.preventDefault();
       this.#gesture = { kind: "grip", edge: grip.dataset.edge === "from" ? "from" : "to" };
@@ -287,13 +282,15 @@ export class TouchScreen {
     copy.className = "term-copy";
     copy.textContent = "Copy";
     copy.hidden = true;
-    // 押した合図が xterm に届くと、写す前に選択が消える。
-    const hold = (event: Event) => {
+    // 押した合図が xterm に届くと、写す前に選択が消える。指のときは、ここで止めれば
+    // このボタンの click だけが残る（touchstart で preventDefault すると、その click も消える）。
+    const keep = (event: Event) => event.stopPropagation();
+    copy.addEventListener("touchstart", keep);
+    copy.addEventListener("touchend", keep);
+    copy.addEventListener("mousedown", (event) => {
       event.preventDefault();
       event.stopPropagation();
-    };
-    copy.addEventListener("mousedown", hold);
-    copy.addEventListener("touchstart", hold, { passive: false });
+    });
     copy.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();

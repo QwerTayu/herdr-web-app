@@ -181,6 +181,12 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     return finger;
   }
 
+  /** 浮かぶ Copy を指で押す。 */
+  async function tapCopy(): Promise<void> {
+    const box = await page.$eval(".term-touch .term-copy", (node) => node.getBoundingClientRect().toJSON());
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  }
+
   /** 帯のボタンを押す。 */
   async function pressKey(label: string): Promise<void> {
     const box = await page.$eval(`.keys [aria-label="${label}"]`, (node) => node.getBoundingClientRect().toJSON());
@@ -200,7 +206,7 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await finger.end();
     await shoot("iphone-word-selected");
 
-    await page.locator(".term-touch .term-copy").click();
+    await tapCopy();
     await until(async () => (await copied()).length === 1);
     expect(await copied()).toEqual(["select"]);
     // 写したら選択は消え、つまみも Copy も隠れる
@@ -221,7 +227,7 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await pull.end();
     await shoot("iphone-selection-extended");
 
-    await page.locator(".term-touch .term-copy").click();
+    await tapCopy();
     await until(async () => (await copied()).length === 2);
     expect((await copied())[1]).toBe(WORDS_LINE);
   });
@@ -253,7 +259,7 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await until(async () => (await selectionRows()) > 0);
     await finger.end();
     expect(await page.$(".dialog.open-choice")).toBeNull();
-    await page.locator(".term-touch .term-copy").click();
+    await tapCopy();
     await until(async () => (await copied()).length === 1);
     expect(await copied()).toEqual([PATH_LINE]);
 
@@ -305,7 +311,7 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     }
     await finger.end();
     expect(await page.evaluate('document.querySelector(".xterm-screen").textContent')).toBe(before);
-    await page.locator(".term-touch .term-copy").click();
+    await tapCopy();
     await until(async () => (await copied()).length === 1);
     expect((await copied())[0]?.startsWith("line 3")).toBe(true);
   });
@@ -351,7 +357,7 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await until(async () => (await selectionRows()) > 0);
     await finger.end();
     await shoot("ipad-word-selected");
-    await page.locator(".term-touch .term-copy").click();
+    await tapCopy();
     await until(async () => (await copied()).length === 1);
     expect(await copied()).toEqual(["me"]);
     expect(await keyboardShown()).toBe("false");
