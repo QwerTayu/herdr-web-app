@@ -210,6 +210,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
         {!writing && notice}
         <div class="fixed">
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
+          {!writing && <Key label="Shift+Enter" face={<ShiftEnter />} disabled={offline} press={() => keys.press("shiftEnter")} />}
           <Key
             label="Keyboard"
             face={<Icon name={typing && !writing ? "hideKeyboard" : "keyboard"} />}
@@ -247,6 +248,13 @@ const ShiftTab = () => (
   <span class="shift">
     <Icon name="shift" />
     Tab
+  </span>
+);
+
+const ShiftEnter = () => (
+  <span class="shift">
+    <Icon name="shift" />
+    <Icon name="enter" />
   </span>
 );
 

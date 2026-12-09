@@ -104,7 +104,7 @@ A keyboard attached to an iPad or an iPhone works like the Mac.
 
 ## The key bar for touch
 
-On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Keyboard and Files, the paperclip, on the right are always there.
+On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Shift+Enter, Keyboard and Files, the paperclip, on the right are always there. Shift+Enter sends the same new line as Shift+Enter on a computer, for Claude Code and the like.
 
 - **Ctrl and Alt** stay down and apply to the next key you press, or the next single letter you type. You can combine them. They do not apply to Japanese input or to Shift+Tab, and they come off unapplied. Alt sends an ESC first, so some programs read it as a press of Esc.
 - The bar's keys go to the pane with the blue border. Move to another pane and a held Ctrl or Alt comes off.

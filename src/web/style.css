@@ -1101,6 +1101,12 @@ small {
   --count: 3;
 }
 
+/* 固定のボタンが 4 つのとき、狭い画面でめくる所が狭くなりすぎないよう、ボタンを細くする。 */
+.keys:has(.fixed > :nth-child(4)) {
+  --key: clamp(28px, 8.6vw, 60px);
+  --count: 4;
+}
+
 .keys button {
   display: grid;
   place-items: center;

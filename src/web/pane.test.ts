@@ -568,6 +568,7 @@ describe("打つ", () => {
       { key: "tab", plain: "\t", ctrl: "\t", alt: "\x1b\t", both: "\x1b\t" },
       { key: "backtab", plain: "\x1b[Z", ctrl: "\x1b[Z", alt: "\x1b[Z", both: "\x1b[Z" },
       { key: "enter", plain: "\r", ctrl: "\r", alt: "\x1b\r", both: "\x1b\r" },
+      { key: "shiftEnter", plain: "\x1b\r", ctrl: "\x1b\r", alt: "\x1b\r", both: "\x1b\r" },
       { key: "up", plain: `${plainArrow}A`, ctrl: "\x1b[1;5A", alt: "\x1b[1;3A", both: "\x1b[1;7A" },
       { key: "down", plain: `${plainArrow}B`, ctrl: "\x1b[1;5B", alt: "\x1b[1;3B", both: "\x1b[1;7B" },
       { key: "right", plain: `${plainArrow}C`, ctrl: "\x1b[1;5C", alt: "\x1b[1;3C", both: "\x1b[1;7C" },

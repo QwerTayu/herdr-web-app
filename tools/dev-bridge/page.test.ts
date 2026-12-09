@@ -309,7 +309,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
             return { name: node.getAttribute("aria-label"), left, right, height, overflows: scrollWidth > clientWidth };
           }),
         );
-        expect(buttons).toHaveLength(9);
+        expect(buttons).toHaveLength(10);
         let edge = 0;
         for (const { name, left, right, height, overflows } of buttons) {
           expect({ name, height, overflows, apart: left >= edge }).toEqual({ name, height: 44, overflows: false, apart: true });
@@ -389,6 +389,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await press("PageUp");
       await press("PageDown");
       await until(() => line.typed(channel).endsWith("\x12\x1b[5~\x1b[6~"));
+    });
+
+    test("帯の Shift+Enter は、PC の Shift+Enter と同じ \\x1b\\r を送る。Ctrl や Alt を押してあっても同じ", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      await tap(".xterm-screen");
+      await press("Shift+Enter");
+      await until(() => line.typed(channel) === "\x1b\r");
+      await press("Ctrl");
+      await press("Shift+Enter");
+      await until(() => line.typed(channel) === "\x1b\r\x1b\r");
+      expect(await stateOf("Ctrl", "aria-pressed")).toBe("false");
     });
 
     test("端末で変換中に押すと、決まった文字のあとに届く。フォーカスは端末に残る", async () => {
@@ -731,7 +743,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         const labels = (selector: string) => page.$$eval(selector, (nodes) => nodes.map((node) => node.getAttribute("aria-label")));
         await openPage({ ...DEVICES.iphone, width: 320 });
         await choose("t1");
-        expect(await labels(".fixed button")).toEqual(["Enter", "Keyboard", "Files"]);
+        expect(await labels(".fixed button")).toEqual(["Enter", "Shift+Enter", "Keyboard", "Files"]);
         expect(await labels(".page:nth-child(2) button")).toEqual(["Paste", "Input", "Alt", "Ctrl+D", "PageUp", "PageDown"]);
         await press("Input");
         expect(await labels(".fixed button")).toEqual(["Keyboard", "Files"]);
