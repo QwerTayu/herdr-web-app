@@ -25,7 +25,7 @@ function loadMermaid(): Promise<MermaidApi> {
       suppressErrorRendering: true,
       maxTextSize: MAX_MERMAID_CHARS,
       maxEdges: MAX_MERMAID_EDGES,
-      // 図の中の %%{init: ...}%% から安全設定や themeCSS を上書きさせない。
+      // 図の中の %%{init: ...}%% から安全設定や、CSS の値になる設定を上書きさせない。
       secure: [
         "secure",
         "securityLevel",
@@ -33,6 +33,8 @@ function loadMermaid(): Promise<MermaidApi> {
         "maxTextSize",
         "themeCSS",
         "themeVariables",
+        "fontFamily",
+        "altFontFamily",
         "legacyMathML",
         "forceLegacyMathML",
       ],
@@ -141,13 +143,22 @@ function scrubMermaidSvg(root: Element): void {
   }
 }
 
+const STYLE_LINE = /^\s*(?:classDef|style|linkStyle)\b/i;
+/** `%%{init: ...}%%` の指示。`fontFamily` などで、CSS の値になる文字列を渡せる。 */
+const DIRECTIVE_OPEN = /^\s*%%\{/;
+const DIRECTIVE_CLOSE = /\}%%/;
+
 /**
- * `mermaid.render` が計測のために一時的にライブ DOM へ入れる前に、`style` / `classDef` / `linkStyle` に
- * 外を読む CSS（`url(https://...)`・`@import`・逃げ文字）が紛れていないかを確かめる。
+ * `mermaid.render` が計測のために一時的にライブ DOM へ入れる前に、`style` / `classDef` / `linkStyle` と
+ * `%%{...}%%` の指示に、外を読む CSS（`url(https://...)`・`@import`・逃げ文字）が紛れていないかを確かめる。
  */
 export function hasUnsafeMermaidStyle(code: string): boolean {
+  let inDirective = false;
   for (const line of code.split(/\r?\n/)) {
-    if (/^\s*(?:classDef|style|linkStyle)\b/i.test(line) && readsOutside(line)) return true;
+    const opens = DIRECTIVE_OPEN.test(line);
+    if ((inDirective || opens || STYLE_LINE.test(line)) && readsOutside(line)) return true;
+    if (opens) inDirective = true;
+    if (inDirective && DIRECTIVE_CLOSE.test(line)) inDirective = false;
   }
   return false;
 }

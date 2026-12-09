@@ -108,6 +108,12 @@ describe("Mermaid と Marp の安全化と上限", () => {
     expect(hasUnsafeMermaidStyle("flowchart TD\n  A --> B\n  style A fill:#1e293b")).toBe(false);
     expect(hasUnsafeMermaidStyle("flowchart TD\n  A --> B\n  style A fill:url(https://evil.example/x.png)")).toBe(true);
     expect(hasUnsafeMermaidStyle("flowchart TD\n  classDef bad background:url(https://evil.example/x.png)")).toBe(true);
+
+    // %%{init: ...}%% の指示も、fontFamily などで CSS の値を渡せる。1 行でも、複数行でも断る。
+    expect(hasUnsafeMermaidStyle('%%{init: {"theme": "dark"}}%%\nflowchart TD\n  A --> B')).toBe(false);
+    expect(hasUnsafeMermaidStyle('%%{init: {"fontFamily": "monospace; background: url(https://evil.example/x.png)"}}%%\nflowchart TD')).toBe(true);
+    expect(hasUnsafeMermaidStyle('%%{init: {\n  "fontFamily": "x; background: url(https://evil.example/x.png)"\n} }%%\nflowchart TD')).toBe(true);
+    expect(hasUnsafeMermaidStyle('%%{init: {\n  "theme": "dark"\n} }%%\nflowchart TD\n  A["C:\\\\tmp"] --> B')).toBe(false);
   });
 
   test("Marp の CSS 浄化は @import・外部 url・data url・style タグ脱出を落とし、内部参照とふつうの色は残す", () => {

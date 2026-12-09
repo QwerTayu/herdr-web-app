@@ -773,12 +773,13 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(counts.lastCode).toContain(`N${MAX_MERMAID_DIAGRAMS}`);
   });
 
-  test("悪い Mermaid 図（click・href・script・onerror・外部 themeCSS）でリンクもスクリプトも残らず、押しても何も動かない", async () => {
+  test("悪い Mermaid 図（click・href・script・onerror）でリンクもスクリプトも残らず、押しても何も動かない", async () => {
     const source = [
       "# 悪い Mermaid",
       "",
       "```mermaid",
-      '%%{init: {"themeCSS": "@import url(https://evil.example/a.css); .node rect { background: url(https://evil.example/b.png); }"}}%%',
+      // 外の CSS を渡す %%{init}%% は、別のテストのとおり描く前に断る。ふつうの指示は、そのまま描く。
+      '%%{init: {"theme": "dark"}}%%',
       "flowchart TD",
       '  A["<script>window.__pwned=\'mmd_script\'</script>SafeA"] --> B["<img src=x onerror=window.__pwned=\'mmd_img\'>SafeB"]',
       '  B --> C["<a href=https://evil.example/link>SafeC</a>"]',
@@ -882,6 +883,52 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(state.mermaid).toBe("failed");
     expect(state.error).toContain("External CSS references");
     expect(state.code).toContain("style A fill:url(https://evil.example/leak.png)");
+  });
+
+  test("Mermaid の %%{init}%% で CSS を渡す図は断り、fontFamily の指示は効かない", async () => {
+    const source = [
+      "# init の指示",
+      "",
+      "```mermaid",
+      '%%{init: {"fontFamily": "monospace; background-image: url(https://evil.example/leak.png)"}}%%',
+      "flowchart TD",
+      "  A --> B",
+      "```",
+      "",
+      "```mermaid",
+      '%%{init: {"fontFamily": "EvilFont"}}%%',
+      "flowchart TD",
+      "  C --> D",
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/mermaid-init.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-init.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const blocks = [...(document.querySelector(".markdown-host")?.shadowRoot?.querySelectorAll(".md-mermaid-block") ?? [])];
+      return blocks.length === 2 && blocks.every((b) => b.dataset.mermaid && b.dataset.mermaid !== "rendering");
+    })()`);
+
+    const state = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const [css, font] = [...root.querySelectorAll(".md-mermaid-block")];
+      return {
+        cssState: css.dataset.mermaid,
+        cssError: css.querySelector(".md-mermaid-error")?.textContent ?? "",
+        fontState: font.dataset.mermaid,
+        fontSvg: font.querySelector(".md-mermaid-stage")?.shadowRoot?.querySelector("svg")?.outerHTML ?? "",
+      };
+    })()`)) as { cssState: string; cssError: string; fontState: string; fontSvg: string };
+
+    // CSS を渡す指示は、計測でライブ DOM に入る前に断る（外へのリクエストは afterEach で見る）。
+    expect(state.cssState).toBe("failed");
+    expect(state.cssError).toContain("External CSS references");
+    // ふつうの名前でも、図の中から fontFamily は変えさせない。
+    expect(state.fontState).toBe("rendered");
+    expect(state.fontSvg).not.toContain("EvilFont");
   });
 
   test("Marp スライドは sandbox の iframe (srcdoc) で描き、PC でボタンとキー（←→）と Scroll 切り替えが動く", async () => {
