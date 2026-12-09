@@ -25,15 +25,25 @@ const ONLY_NUMBERS = /^\d+(?:\/\d+)+$/;
 /** 末尾から外す句読点・閉じ括弧（ただし開き括弧と釣り合うものは残す）。 */
 const TRAILING_PUNCT = /[.,;:!?'"`>）］｝、。・]/;
 const BRACKET_PAIRS: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{" };
+const BRACKETS = new Set([...Object.keys(BRACKET_PAIRS), ...Object.values(BRACKET_PAIRS)]);
 
 /**
- * 論理行からローカルのパス候補をすべて見つける。
+ * パス候補の長さの上限。これより長いものは、どのマシンでも開けない（Linux の PATH_MAX と同じ）ので見ない。
+ * 長い 1 行（JSON を二重に文字列にしたものなど）で、候補ごとの走査が積み上がらないようにもしている。
+ */
+const MAX_PATH_LENGTH = 4096;
+
+/**
+ * 論理行からローカルのパス候補をすべて見つける。行の長さに比例した時間で終わる。
  * - URL（`http://...`・`https://...`・`file://...` など）は対象外。
  * - 引用符（`'...'`・`"..."`）で囲まれた空白入りのパス、`\ ` でエスケープされた空白、日本語の名前を拾う。
  * - 末尾の `:12`・`:12:3` のような行番号・列番号は範囲に含めつつ、`path` からは外す。
+ * - `MAX_PATH_LENGTH` より長い候補は拾わない。
  */
 export function findPathsInLine(line: string): readonly FoundPath[] {
   const found: FoundPath[] = [];
+  // 引用符のある行だけ、閉じ引用符の位置を 1 回の走査で作る。
+  let closes: QuoteCloses | null = null;
   let i = 0;
 
   while (i < line.length) {
@@ -45,7 +55,8 @@ export function findPathsInLine(line: string): readonly FoundPath[] {
 
     // 引用符で囲まれたパス（空白入りを含む）
     if (ch === '"' || ch === "'") {
-      const close = findClosingQuote(line, i, ch);
+      closes ??= quoteCloses(line);
+      const close = closingQuote(closes, i, ch);
       if (close > i + 1) {
         const innerStart = i + 1;
         const inner = line.slice(innerStart, close);
@@ -100,15 +111,24 @@ function isSpace(ch: string): boolean {
   return ch === " " || ch === "\t" || ch === "\u3000";
 }
 
-function findClosingQuote(line: string, openAt: number, quote: string): number {
-  for (let i = openAt + 1; i < line.length; i++) {
-    if (line[i] === "\\" && quote === '"' && i + 1 < line.length) {
-      i++;
-      continue;
-    }
-    if (line[i] === quote) return i;
+/** 行の各位置から見て、最初に閉じになる引用符の位置（ないところは -1）。 */
+type QuoteCloses = { readonly double: Int32Array; readonly single: Int32Array };
+
+/** 閉じ引用符の位置を、行の後ろから 1 回だけ走査して作る。`"` の中では `\` が次の 1 文字を打ち消す。 */
+function quoteCloses(line: string): QuoteCloses {
+  const size = line.length + 2;
+  const double = new Int32Array(size).fill(-1);
+  const single = new Int32Array(size).fill(-1);
+  for (let at = line.length - 1; at >= 0; at--) {
+    const ch = line[at];
+    single[at] = ch === "'" ? at : (single[at + 1] ?? -1);
+    double[at] = ch === "\\" && at + 1 < line.length ? (double[at + 2] ?? -1) : ch === '"' ? at : (double[at + 1] ?? -1);
   }
-  return -1;
+  return { double, single };
+}
+
+function closingQuote({ double, single }: QuoteCloses, openAt: number, quote: string): number {
+  return (quote === '"' ? double : single)[openAt + 1] ?? -1;
 }
 
 function stripLeadingWrappers(token: string): { readonly offset: number; readonly rest: string } {
@@ -138,27 +158,21 @@ function extractFromToken(token: string): { readonly offset: number; readonly le
 }
 
 function parseCandidate(raw: string, quoted: boolean): { readonly offset: number; readonly length: number; readonly path: string } | null {
-  if (!raw || raw.includes("\0") || URL_HEAD.test(raw)) return null;
+  if (!raw || raw.length > MAX_PATH_LENGTH || raw.includes("\0") || URL_HEAD.test(raw)) return null;
 
-  // 末尾の句読点や釣り合わない閉じ括弧を剥がす（引用符内はそのまま）
+  // 末尾の句読点や釣り合わない閉じ括弧を剥がす（引用符内はそのまま）。括弧は 1 回だけ数え、剥がすたびに引く。
   let end = raw.length;
   if (!quoted) {
+    const counts = countBrackets(raw);
     while (end > 0) {
       const last = raw[end - 1] ?? "";
       const opener = BRACKET_PAIRS[last];
       if (opener) {
-        const body = raw.slice(0, end);
-        const opens = countChar(body, opener);
-        const closes = countChar(body, last);
-        if (closes > opens) {
-          end--;
-          continue;
-        }
-      } else if (TRAILING_PUNCT.test(last)) {
-        end--;
-        continue;
-      }
-      break;
+        const closes = counts.get(last) ?? 0;
+        if (closes <= (counts.get(opener) ?? 0)) break;
+        counts.set(last, closes - 1);
+      } else if (!TRAILING_PUNCT.test(last)) break;
+      end--;
     }
   }
 
@@ -177,10 +191,14 @@ function parseCandidate(raw: string, quoted: boolean): { readonly offset: number
   return { offset: 0, length: end, path: unescaped };
 }
 
-function countChar(text: string, target: string): number {
-  let count = 0;
-  for (let i = 0; i < text.length; i++) if (text[i] === target) count++;
-  return count;
+/** `(`・`[`・`{` とその閉じが、それぞれ何個あるか。 */
+function countBrackets(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let at = 0; at < text.length; at++) {
+    const ch = text[at] ?? "";
+    if (BRACKETS.has(ch)) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  return counts;
 }
 
 function isLikelyPath(path: string): boolean {
