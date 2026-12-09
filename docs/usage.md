@@ -104,13 +104,13 @@ A keyboard attached to an iPad or an iPhone works like the Mac.
 
 ## The key bar for touch
 
-On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Keyboard and Files, the paperclip, on the right are always there.
+On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Shift+Enter, Keyboard and Files, the paperclip, on the right are always there. Shift+Enter sends the same new line as Shift+Enter on a computer, for Claude Code and the like.
 
 - **Ctrl and Alt** stay down and apply to the next key you press, or the next single letter you type. You can combine them. They do not apply to Japanese input or to Shift+Tab, and they come off unapplied. Alt sends an ESC first, so some programs read it as a press of Esc.
 - The bar's keys go to the pane with the blue border. Move to another pane and a held Ctrl or Alt comes off.
 - **The arrows** open from the cross button. They stay open until you press it again, touch a terminal or an input, or move to another pane. Hold one down and it repeats.
 - **PgUp and PgDn** go straight to a full-screen program and to a program that uses the mouse. In an ordinary screen, a shell for instance, they show the previous lines, the same as a swipe, because a shell does not use these two. With Ctrl or Alt they always reach the program.
-- **Keyboard** brings up the soft keyboard, and hides it when you press it again. No other button either brings it up or hides it. While you pick files Safari hides it, and brings it back when you finish.
+- **Keyboard** brings up the soft keyboard, and hides it when you press it again. It is the only thing that brings it up: no other button, and no touch on a terminal, either brings it up or hides it. While you pick files Safari hides it, and brings it back when you finish.
 - **The input field**, the pencil on the second page, is where you write a long passage, converting and rewriting as you go. It is not there until you press the pencil. Press Keyboard, or touch a terminal, and it closes and you are typing into the terminal again. Press the pencil again to keep the field and hide only the soft keyboard.
   - The round button puts what you wrote into the terminal and presses no Enter. With an empty field it is an Enter, so press it twice to put the text in and run it. While the field is up, the bar's Enter moves into it.
   - If the connection drops before it can tell that the text arrived, it says so and puts the text back if the field is empty. If you have started the next passage, it is in the notice instead. It does not resend by itself, so you do not get it twice. Look at the terminal, and put it in again if it is not there. The notice is only on the pane you put the text into, and it is still there when you leave for another pane or tab and come back.
@@ -123,6 +123,18 @@ On a touch screen, a bar of the keys a soft keyboard does not have sits under th
   - If the connection drops while it reads the clipboard, it says so and pastes nothing. Press it again once you are connected.
   - If it cannot read the clipboard, the input field opens so you can paste there. An image you paste goes to the terminal, not the field.
 - For a Ctrl other than `^C` and `^D`, press Ctrl and then the letter. For `^R`, Ctrl and then R.
+
+## Selecting text with a finger
+
+On a touch screen, press and hold a character in the terminal and the word under your finger is selected.
+
+- Keep the finger down and move it to widen the selection. Once you lift it, drag either grip to widen it.
+- A **Copy** button floats next to the selection. Press it to copy the text and drop the selection.
+- A swipe still shows the previous lines. A swipe after a press and hold widens the selection instead of scrolling.
+- A file path on the screen is underlined. **Tap it and the window for how to open it comes up.** A press and hold on a path selects it, the same as any other text.
+- Touching a terminal never brings up the soft keyboard. Only the bar's Keyboard does.
+
+On a PC a path is underlined when the mouse is over it, and Cmd (Ctrl on Windows and Linux) and a click bring up the window for how to open it. You select by dragging, as before. There are no grips and no Copy button.
 
 ## Sending files
 

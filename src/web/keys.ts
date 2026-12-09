@@ -1,7 +1,7 @@
 export type Arrow = "up" | "down" | "right" | "left";
 
 /** 帯のボタンのうち、文字ではないもの。`backtab` は Shift+Tab。 */
-export type NamedKey = Arrow | "esc" | "tab" | "backtab" | "enter" | "pageUp" | "pageDown";
+export type NamedKey = Arrow | "esc" | "tab" | "backtab" | "enter" | "shiftEnter" | "pageUp" | "pageDown";
 
 /** キーに付けて押しているもの。 */
 export type Modifiers = { readonly ctrl: boolean; readonly alt: boolean };
@@ -19,6 +19,9 @@ export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCu
       return withAlt("\t", alt);
     case "enter":
       return withAlt("\r", alt);
+    case "shiftEnter":
+      // PC の Shift+Enter と同じ。xterm が \r で送る代わりに、Alt+Enter と同じ形にしている（screen.ts）。Alt や Ctrl は付けない。
+      return "\x1b\r";
     case "backtab":
       // Alt の付いた形は決まっていない。前に ESC を足すと、Esc を押したと読んで、仕事を止めるプログラムがある。
       return "\x1b[Z";

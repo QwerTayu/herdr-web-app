@@ -103,6 +103,7 @@ export class Pane {
   #wasChosen = false;
   #mounted = false;
   #focusesWhenMounted = false;
+  #opensKeyboardWhenMounted = false;
   #entered = 0;
 
   constructor(key: string, target: Target, { drafts, files, onFocus, onOpenPath }: Shared, createScreen = (input: ScreenInput) => new Screen(input)) {
@@ -171,14 +172,18 @@ export class Pane {
   mount(container: HTMLElement): () => void {
     const unmount = this.#screen.mount(container);
     this.#mounted = true;
-    if (this.#focusesWhenMounted) this.focus();
+    if (this.#focusesWhenMounted) this.focus(this.#opensKeyboardWhenMounted);
     return unmount;
   }
 
-  /** まだ置いていなければ、置いたときにフォーカスする。 */
-  focus(): void {
+  /**
+   * まだ置いていなければ、置いたときにフォーカスする。
+   * `opensKeyboard` は、指で使う画面でソフトキーボードも出すとき（帯のキーボードのボタンと、入力欄から戻るとき）だけ。
+   */
+  focus(opensKeyboard = false): void {
     this.#focusesWhenMounted = !this.#mounted;
-    this.#screen.focus();
+    this.#opensKeyboardWhenMounted = opensKeyboard;
+    this.#screen.focus(opensKeyboard);
   }
 
   /**

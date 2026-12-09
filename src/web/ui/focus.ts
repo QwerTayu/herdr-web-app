@@ -4,6 +4,12 @@ import type { Pane } from "../pane.ts";
 /** 指で使う端末では、ソフトキーボードが勝手に出ないように、人が端末を押すまでフォーカスしない。 */
 export const focusesTerminal = () => !matchMedia("(any-pointer: coarse)").matches;
 
+/**
+ * その欄にソフトキーボードが出ているか。端末の欄は、帯のキーボードのボタンで許されるまで `inputMode` が
+ * `none` で、フォーカスされてもキーボードが出ない（`Screen.focus`）。
+ */
+export const isTyping = (target: EventTarget | null) => target instanceof HTMLTextAreaElement && target.inputMode !== "none";
+
 /** ボタンを押しても端末からフォーカスを移さない。移ると、ソフトキーボードが閉じる。 */
 export const keepFocus = (event: Event) => event.preventDefault();
 

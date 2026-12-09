@@ -8,7 +8,7 @@ import type { ViewerModel } from "../viewers.ts";
 import { ArrowPad } from "./ArrowPad.tsx";
 import { takeEdgeTouch } from "./edge-touch.ts";
 import { useFilePicker } from "./Files.tsx";
-import { keepFocus } from "./focus.ts";
+import { isTyping, keepFocus } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { ViewerKeys } from "./ViewerView.tsx";
 import { WriteField } from "./WriteField.tsx";
@@ -70,8 +70,8 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
   /** 入力欄を閉じて、端末に打つほうに戻る。 */
   const closeField = async () => {
     // 先にフォーカスを移さないと、欄と一緒にソフトキーボードも消える。
-    await finishComposing(field.current, () => pane.focus());
-    pane.focus();
+    await finishComposing(field.current, () => pane.focus(true));
+    pane.focus(true);
     drafts.shown.set(false);
   };
 
@@ -210,11 +210,12 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
         {!writing && notice}
         <div class="fixed">
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
+          {!writing && <Key label="Shift+Enter" face={<ShiftEnter />} disabled={offline} press={() => keys.press("shiftEnter")} />}
           <Key
             label="Keyboard"
             face={<Icon name={typing && !writing ? "hideKeyboard" : "keyboard"} />}
             aria-pressed={typing && !writing}
-            press={writing ? closeField : () => toggleFocus(() => pane.focus())}
+            press={writing ? closeField : () => toggleFocus(() => pane.focus(true))}
           />
           <Key label="Files" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
         </div>
@@ -250,18 +251,25 @@ const ShiftTab = () => (
   </span>
 );
 
+const ShiftEnter = () => (
+  <span class="shift">
+    <Icon name="shift" />
+    <Icon name="enter" />
+  </span>
+);
+
 const isTextArea = (target: EventTarget | null) => target instanceof HTMLTextAreaElement;
 
 /**
- * 端末か入力欄に打てるか。指で使う端末では、その間、ソフトキーボードが出ている。
+ * ソフトキーボードが出ているか。帯のキーボードのボタンで出したときだけ、出ている。
  * iPhone の Safari は、ファイルを選ぶメニューを出している間、`document.activeElement` も `focusout` もそのままで、
  * `blur` だけを知らせてキーボードをしまう。
  */
 function useTyping(): boolean {
-  const [typing, setTyping] = useState(() => isTextArea(document.activeElement));
+  const [typing, setTyping] = useState(() => isTyping(document.activeElement));
   useEffect(() => {
-    const enter = ({ target }: FocusEvent) => setTyping(isTextArea(target));
-    const leave = ({ relatedTarget }: FocusEvent) => setTyping(isTextArea(relatedTarget));
+    const enter = ({ target }: FocusEvent) => setTyping(isTyping(target));
+    const leave = ({ relatedTarget }: FocusEvent) => setTyping(isTyping(relatedTarget));
     document.addEventListener("focus", enter, { capture: true });
     document.addEventListener("blur", leave, { capture: true });
     return () => {

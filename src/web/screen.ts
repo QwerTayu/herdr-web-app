@@ -6,7 +6,8 @@ import { pastedFiles } from "./clipboard.ts";
 import { afterComposing } from "./composition.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
-import { type BufferLink, findLinkAtCell, findLinksInBuffer } from "./terminal-links.ts";
+import { findLinksInBuffer } from "./terminal-links.ts";
+import { TouchScreen } from "./touch-screen.ts";
 import { takeTypedText } from "./typed-text.ts";
 
 export type Size = { readonly cols: number; readonly rows: number };
@@ -26,7 +27,7 @@ export interface ScreenInput {
   focused(focused: boolean): void;
   /** 今の表示の大きさに入る文字数が変わった。隠れていて測れなければ null。 */
   fitted(size: Size | null): void;
-  /** 端末に出たパスを Cmd/Ctrl+クリックするか、指で長押しした。 */
+  /** 端末に出たパスを Cmd/Ctrl+クリックするか、指でタップした。 */
   openPath?(rawPath: string): void;
 }
 
@@ -73,9 +74,9 @@ const FOCUS_REPORTS = ["\x1b[I", "\x1b[O"];
 
 /** 窓の端をつまんでいる間などは、大きさが落ち着くのを待つ。 */
 const FIT_DELAY_MS = 60;
-/** 指でパスを長押ししたとみなす時間と、指が動いてよい距離。 */
-const LONG_PRESS_MS = 500;
-const LONG_PRESS_MOVE_PX = 10;
+
+/** 指で使う画面か。ソフトキーボードは、帯のボタンからだけ出す。 */
+const byTouch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
 
 /** パスを開く修飾キーが押されているか。Mac は Cmd、ほかは Ctrl。 */
 export function isLinkModifier(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "altKey">, platform = globalThis.navigator?.platform ?? ""): boolean {
@@ -220,7 +221,17 @@ export class Screen {
     }
   }
 
-  focus(): void {
+  /**
+   * 打つ先をこの端末にする。`opensKeyboard` のときだけ、指で使う画面のソフトキーボードも出す。
+   * 端末を触って打つ先が移るときは、キーボードを出さない（`inputMode` の `none` が、出るのを止める）。
+   */
+  focus(opensKeyboard = false): void {
+    const { textarea } = this.#xterm;
+    if (textarea && opensKeyboard) {
+      // すでにこの欄にフォーカスがあると `focus()` は何も起こさず、iOS はキーボードを出し直さない。いったん離す。
+      if (textarea.inputMode === "none" && document.activeElement === textarea) textarea.blur();
+      textarea.inputMode = "";
+    }
     this.#xterm.focus();
   }
 
@@ -286,6 +297,13 @@ export class Screen {
     };
     textarea.addEventListener("focus", () => setFocused(true));
     textarea.addEventListener("blur", () => setFocused(false));
+    // 指で使う画面では、端末を触っただけではソフトキーボードを出さない。帯のボタンが `focus(true)` で許す。
+    if (byTouch()) {
+      textarea.inputMode = "none";
+      textarea.addEventListener("blur", () => {
+        textarea.inputMode = "none";
+      });
+    }
     element.addEventListener("keydown", correctKeyCode, { capture: true });
     // xterm は Shift+Enter を Enter と同じ \r で送るので、Claude Code などで改行できない。Alt+Enter と同じ \x1b\r にする。
     // 変換中の Enter は、IME が決めるのに使う。
@@ -333,7 +351,10 @@ export class Screen {
     element.addEventListener("paste", paste, { capture: true });
     // Mac・iPad・iPhone では、コピーと貼り付けは Cmd で、Ctrl は端末のもの。
     if (!/^(Mac|iP)/.test(navigator.platform)) this.#useCtrlForClipboard(element);
-    this.#scrollByTouch(element);
+    new TouchScreen(this.#xterm, {
+      scrollsItself: () => this.#scrollsItself,
+      openPath: (rawPath) => this.#input.openPath?.(rawPath),
+    }).watch(element);
   }
 
   /** Ctrl+V と、選んだ文字があるときの Ctrl+C を、打鍵にせずにブラウザに任せる。`^V` は Ctrl+Shift+V で送る。 */
@@ -355,99 +376,5 @@ export class Screen {
       return !copying;
     });
     element.addEventListener("copy", () => this.#xterm.clearSelection());
-  }
-
-  /** xterm 6 は、指でのスクロールを扱わない。あわせて、パス上の長押しで開き方の窓を出す。 */
-  #scrollByTouch(element: HTMLElement): void {
-    let lastY = 0;
-    let unscrolled = 0;
-    let pressTimer: ReturnType<typeof setTimeout> | undefined;
-    let pressOrigin: { readonly x: number; readonly y: number } | null = null;
-    let longPressed = false;
-    const cancelPress = () => {
-      clearTimeout(pressTimer);
-      pressTimer = undefined;
-      pressOrigin = null;
-    };
-    element.addEventListener(
-      "touchstart",
-      ({ touches }) => {
-        cancelPress();
-        longPressed = false;
-        const touch = touches[0];
-        lastY = touch?.clientY ?? 0;
-        unscrolled = 0;
-        if (touches.length !== 1 || !touch) return;
-        const { clientX, clientY } = touch;
-        pressOrigin = { x: clientX, y: clientY };
-        pressTimer = setTimeout(() => {
-          pressTimer = undefined;
-          pressOrigin = null;
-          const found = this.#linkAtPoint(clientX, clientY);
-          if (!found) return;
-          longPressed = true;
-          this.#input.openPath?.(found.path);
-        }, LONG_PRESS_MS);
-      },
-      { passive: true },
-    );
-    element.addEventListener(
-      "touchmove",
-      (event) => {
-        const touch = event.touches[0];
-        if (!touch || event.touches.length > 1) {
-          cancelPress();
-          return;
-        }
-        if (pressOrigin && Math.hypot(touch.clientX - pressOrigin.x, touch.clientY - pressOrigin.y) > LONG_PRESS_MOVE_PX) {
-          cancelPress();
-        }
-        if (longPressed) {
-          event.preventDefault();
-          return;
-        }
-        event.preventDefault();
-        const { clientX, clientY } = touch;
-        const rowHeight = element.clientHeight / this.#xterm.rows;
-        unscrolled += (lastY - clientY) / rowHeight;
-        lastY = clientY;
-        const lines = Math.trunc(unscrolled);
-        unscrolled -= lines;
-        if (lines === 0) return;
-
-        if (!this.#scrollsItself) {
-          this.#xterm.scrollLines(lines);
-          return;
-        }
-        // 全画面のプログラムには、ホイールとして渡す。矢印とマウスの報告のどちらにするかは xterm が選ぶ。
-        // xterm は、ピクセルで渡した小さな動きを 3 割に縮め、1 つのイベントから 1 行分しか送らない。
-        const deltaMode = WheelEvent.DOM_DELTA_LINE;
-        const wheel = { deltaY: Math.sign(lines), deltaMode, clientX, clientY, bubbles: true, cancelable: true };
-        for (let i = 0; i < Math.abs(lines); i++) event.target?.dispatchEvent(new WheelEvent("wheel", wheel));
-      },
-      { passive: false },
-    );
-    const endTouch = (event: TouchEvent) => {
-      cancelPress();
-      if (!longPressed) return;
-      event.preventDefault();
-      longPressed = false;
-    };
-    element.addEventListener("touchend", endTouch, { passive: false });
-    element.addEventListener("touchcancel", endTouch, { passive: false });
-    element.addEventListener("contextmenu", (event) => {
-      if (longPressed) event.preventDefault();
-    });
-  }
-
-  /** 画面上の座標（clientX, clientY）の下にあるパス候補。 */
-  #linkAtPoint(clientX: number, clientY: number): BufferLink | null {
-    const screen = this.#xterm.element?.querySelector(".xterm-screen") ?? this.#xterm.element;
-    const rect = screen?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-    const col = Math.floor(((clientX - rect.left) / rect.width) * this.#xterm.cols);
-    const row = Math.floor(((clientY - rect.top) / rect.height) * this.#xterm.rows);
-    if (col < 0 || col >= this.#xterm.cols || row < 0 || row >= this.#xterm.rows) return null;
-    return findLinkAtCell(this.#xterm.buffer.active, { x: col + 1, y: this.#xterm.buffer.active.viewportY + row + 1 });
   }
 }
