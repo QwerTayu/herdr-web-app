@@ -108,6 +108,12 @@ describe("Mermaid と Marp の安全化と上限", () => {
     expect(hasUnsafeMermaidStyle("flowchart TD\n  A --> B\n  style A fill:#1e293b")).toBe(false);
     expect(hasUnsafeMermaidStyle("flowchart TD\n  A --> B\n  style A fill:url(https://evil.example/x.png)")).toBe(true);
     expect(hasUnsafeMermaidStyle("flowchart TD\n  classDef bad background:url(https://evil.example/x.png)")).toBe(true);
+
+    // %%{init: ...}%% の指示も、fontFamily などで CSS の値を渡せる。1 行でも、複数行でも断る。
+    expect(hasUnsafeMermaidStyle('%%{init: {"theme": "dark"}}%%\nflowchart TD\n  A --> B')).toBe(false);
+    expect(hasUnsafeMermaidStyle('%%{init: {"fontFamily": "monospace; background: url(https://evil.example/x.png)"}}%%\nflowchart TD')).toBe(true);
+    expect(hasUnsafeMermaidStyle('%%{init: {\n  "fontFamily": "x; background: url(https://evil.example/x.png)"\n} }%%\nflowchart TD')).toBe(true);
+    expect(hasUnsafeMermaidStyle('%%{init: {\n  "theme": "dark"\n} }%%\nflowchart TD\n  A["C:\\\\tmp"] --> B')).toBe(false);
   });
 
   test("Marp の CSS 浄化は @import・外部 url・data url・style タグ脱出を落とし、内部参照とふつうの色は残す", () => {
@@ -126,6 +132,26 @@ describe("Mermaid と Marp の安全化と上限", () => {
     expect(cleaned).not.toContain("evil.example");
     expect(cleaned).not.toContain("data:image/svg+xml");
     expect(cleaned).not.toContain("</style");
+  });
+
+  test("Marp の CSS 浄化は、逃げ文字で隠した @import と image-set・src の文字列も落とす", () => {
+    const raw = [
+      '@\\69 mport "https://evil.example/leak.css";',
+      "section { background-image: image-set('https://evil.example/a.png' 1x, \"https://evil.example/b.png\" 2x); }",
+      "@font-face { font-family: X; src: src('https://evil.example/f.woff'); }",
+      "div { background: -webkit-image-set(url('https://evil.example/c.png') 1x); }",
+      "p { content: '\\201C'; color: #abcdef; }",
+      "svg path { fill: url(#grad-1); }",
+    ].join("\n");
+    const cleaned = sanitizeMarpCss(raw);
+    expect(cleaned).not.toContain("evil.example");
+    // 逃げ文字のある宣言・規則は丸ごと落とす。隣のふつうの宣言と、内部参照は残す。
+    expect(cleaned).not.toContain("201C");
+    expect(cleaned).not.toContain("\\");
+    expect(cleaned).toContain("#abcdef");
+    expect(cleaned).toContain("url(#grad-1)");
+    // 落としたあとも `{` と `}` の数は合う。
+    expect([...cleaned].filter((ch) => ch === "{").length).toBe([...cleaned].filter((ch) => ch === "}").length);
   });
 
   test("Marp スライドの縦横比を viewBox から取り出し、取れないときは 16:9 にする", () => {

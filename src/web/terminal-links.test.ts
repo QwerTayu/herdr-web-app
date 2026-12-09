@@ -53,6 +53,40 @@ describe("findPathsInLine", () => {
     const line = "See (/tmp/a(1).png), --out=./out/pic.png and /tmp/notes.md.";
     expect(findPathsInLine(line).map((f) => f.path)).toEqual(["/tmp/a(1).png", "./out/pic.png", "/tmp/notes.md"]);
   });
+
+  test("4096 文字を超える候補は、パスとして拾わない", () => {
+    const long = `/tmp/${"a".repeat(4096)}.md`;
+    expect(findPathsInLine(long)).toEqual([]);
+    const fits = `/tmp/${"a".repeat(4000)}.md`;
+    expect(findPathsInLine(fits).map((f) => f.path)).toEqual([fits]);
+  });
+});
+
+describe("長い行でも、パスを探すのに時間をかけすぎない", () => {
+  // 行の長さの 2 乗でかかっていたころは、この 3 つが 1.3s・3.9s・2.0s（この Mac での実測）かかっていた。
+  // 直したあとは 32ms 未満。CI の揺れで落ちないように、どちらからも離した値にしてある。
+  const BUDGET_MS = 200;
+
+  const tookMs = (line: string): number => {
+    const at = performance.now();
+    findPathsInLine(line);
+    return performance.now() - at;
+  };
+
+  test("JSON を二重に文字列にした 9 万文字の行", () => {
+    const obj = Object.fromEntries(Array.from({ length: 2800 }, (_, i) => [`key${i}`, `value number ${i}`]));
+    const line = JSON.stringify(JSON.stringify(obj));
+    expect(line.length).toBeGreaterThan(90_000);
+    expect(tookMs(line)).toBeLessThan(BUDGET_MS);
+  });
+
+  test("閉じ括弧が 4 万個続く行", () => {
+    expect(tookMs(`/a${")".repeat(40_000)}`)).toBeLessThan(BUDGET_MS);
+  });
+
+  test("引用符とバックスラッシュが 4 万組続く行", () => {
+    expect(tookMs('"\\'.repeat(40_000))).toBeLessThan(BUDGET_MS);
+  });
 });
 
 describe("resolveTerminalPath", () => {

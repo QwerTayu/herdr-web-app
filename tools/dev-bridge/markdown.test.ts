@@ -7,7 +7,7 @@ import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport 
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Terminal } from "../../src/protocol/index.ts";
-import { MAX_HIGHLIGHTS } from "../../src/web/markdown-dom.ts";
+import { MAX_HIGHLIGHTS, MAX_MARKDOWN_IMAGES } from "../../src/web/markdown-dom.ts";
 import { MAX_MARP_SLIDES, MAX_MERMAID_CHARS, MAX_MERMAID_DIAGRAMS } from "../../src/web/markdown-frontmatter.ts";
 import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
@@ -773,12 +773,13 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(counts.lastCode).toContain(`N${MAX_MERMAID_DIAGRAMS}`);
   });
 
-  test("悪い Mermaid 図（click・href・script・onerror・外部 themeCSS）でリンクもスクリプトも残らず、押しても何も動かない", async () => {
+  test("悪い Mermaid 図（click・href・script・onerror）でリンクもスクリプトも残らず、押しても何も動かない", async () => {
     const source = [
       "# 悪い Mermaid",
       "",
       "```mermaid",
-      '%%{init: {"themeCSS": "@import url(https://evil.example/a.css); .node rect { background: url(https://evil.example/b.png); }"}}%%',
+      // 外の CSS を渡す %%{init}%% は、別のテストのとおり描く前に断る。ふつうの指示は、そのまま描く。
+      '%%{init: {"theme": "dark"}}%%',
       "flowchart TD",
       '  A["<script>window.__pwned=\'mmd_script\'</script>SafeA"] --> B["<img src=x onerror=window.__pwned=\'mmd_img\'>SafeB"]',
       '  B --> C["<a href=https://evil.example/link>SafeC</a>"]',
@@ -882,6 +883,124 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(state.mermaid).toBe("failed");
     expect(state.error).toContain("External CSS references");
     expect(state.code).toContain("style A fill:url(https://evil.example/leak.png)");
+  });
+
+  test("手元から読む画像が多すぎるときは、決めた数までで読み、残りは枠と知らせを出す", async () => {
+    const extra = 3;
+    const pixel = stripes(2, 2, 200);
+    mkdirSync(onDisk("docs/many-img"), { recursive: true });
+    for (let at = 0; at < MAX_MARKDOWN_IMAGES + extra; at++) writeFileSync(onDisk(`docs/many-img/p${at}.png`), pixel);
+    const lines = Array.from({ length: MAX_MARKDOWN_IMAGES + extra }, (_, at) => `![pic ${at}](./many-img/p${at}.png)`);
+    writeFileSync(onDisk("docs/many-images.md"), `# 画像がたくさん\n\n${lines.join("\n\n")}\n`);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/many-images.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      return (root?.querySelectorAll(".md-local-image img") ?? []).length >= ${MAX_MARKDOWN_IMAGES};
+    })()`);
+
+    const summary = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      return {
+        drawn: root.querySelectorAll(".md-local-image img").length,
+        notes: [...root.querySelectorAll(".md-image-note")].map((el) => el.textContent ?? ""),
+      };
+    })()`)) as { drawn: number; notes: string[] };
+
+    expect(summary.drawn).toBe(MAX_MARKDOWN_IMAGES);
+    expect(summary.notes.length).toBe(extra);
+    expect(summary.notes[0]).toBe(`Image not loaded (limit ${MAX_MARKDOWN_IMAGES} images): pic ${MAX_MARKDOWN_IMAGES}`);
+  });
+
+  test("捨てた Markdown の Mermaid は、順番待ちのまま描き続けない", async () => {
+    const blocks = Array.from({ length: MAX_MERMAID_DIAGRAMS }, (_, at) => ["```mermaid", "flowchart TD", `  A${at} --> B${at}`, "```"].join("\n"));
+    const file = onDisk("docs/mermaid-queue.md");
+    writeFileSync(file, `# たくさんの図\n\n${blocks.join("\n\n")}\n`);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-queue.md")));
+
+    // 計測用の仮の箱（.mermaid-measure）が body に入った回数を数える。描いた図の数と同じだけ増える。
+    await openSpace(
+      DEVICES.desktop,
+      `const realSetInterval = setInterval; setInterval = (fn, ms, ...rest) => realSetInterval(fn, ms === 5000 ? 250 : ms, ...rest);
+      window.__measured = 0;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType === 1 && node.classList.contains("mermaid-measure")) window.__measured++;
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });`,
+    );
+    await untilMarkdown();
+    // 1 枚目が描けた時点では、残りはまだ順番待ち。
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      return Boolean(root?.querySelector('.md-mermaid-block[data-mermaid="rendered"]'));
+    })()`);
+
+    // 図のない内容に書き換えると、前の本文（と順番待ちの図）は捨てられる。
+    writeFileSync(file, "# 書き換えた\n");
+    const later = Date.now() / 1000 + 60;
+    utimesSync(file, later, later);
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      return Boolean(root?.querySelector("article.md")?.textContent?.includes("書き換えた"));
+    })()`);
+
+    const measuredAtSwap = (await page.evaluate("window.__measured")) as number;
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    const measuredAfter = (await page.evaluate("window.__measured")) as number;
+    // 走っていた 1 件が終わるだけで、捨てた図は描かない。
+    expect(measuredAfter - measuredAtSwap).toBeLessThanOrEqual(1);
+    expect(measuredAfter).toBeLessThan(blocks.length);
+  });
+
+  test("Mermaid の %%{init}%% で CSS を渡す図は断り、fontFamily の指示は効かない", async () => {
+    const source = [
+      "# init の指示",
+      "",
+      "```mermaid",
+      '%%{init: {"fontFamily": "monospace; background-image: url(https://evil.example/leak.png)"}}%%',
+      "flowchart TD",
+      "  A --> B",
+      "```",
+      "",
+      "```mermaid",
+      '%%{init: {"fontFamily": "EvilFont"}}%%',
+      "flowchart TD",
+      "  C --> D",
+      "```",
+      "",
+    ].join("\n");
+    writeFileSync(onDisk("docs/mermaid-init.md"), source);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-init.md")));
+
+    await openSpace(DEVICES.desktop);
+    await untilMarkdown();
+    await page.waitForFunction(`(() => {
+      const blocks = [...(document.querySelector(".markdown-host")?.shadowRoot?.querySelectorAll(".md-mermaid-block") ?? [])];
+      return blocks.length === 2 && blocks.every((b) => b.dataset.mermaid && b.dataset.mermaid !== "rendering");
+    })()`);
+
+    const state = (await page.evaluate(`(() => {
+      const root = document.querySelector(".markdown-host").shadowRoot;
+      const [css, font] = [...root.querySelectorAll(".md-mermaid-block")];
+      return {
+        cssState: css.dataset.mermaid,
+        cssError: css.querySelector(".md-mermaid-error")?.textContent ?? "",
+        fontState: font.dataset.mermaid,
+        fontSvg: font.querySelector(".md-mermaid-stage")?.shadowRoot?.querySelector("svg")?.outerHTML ?? "",
+      };
+    })()`)) as { cssState: string; cssError: string; fontState: string; fontSvg: string };
+
+    // CSS を渡す指示は、計測でライブ DOM に入る前に断る（外へのリクエストは afterEach で見る）。
+    expect(state.cssState).toBe("failed");
+    expect(state.cssError).toContain("External CSS references");
+    // ふつうの名前でも、図の中から fontFamily は変えさせない。
+    expect(state.fontState).toBe("rendered");
+    expect(state.fontSvg).not.toContain("EvilFont");
   });
 
   test("Marp スライドは sandbox の iframe (srcdoc) で描き、PC でボタンとキー（←→）と Scroll 切り替えが動く", async () => {
@@ -1048,6 +1167,28 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     for (const bad of ["<script", "marp_script", "marp_onerror", "marp_click", "marp_breakout", "onerror", "onclick", "evil.example", "@import", "<iframe", "javascript:"]) {
       expect(audit.srcdoc).not.toContain(bad);
     }
+  });
+
+  test("Marp スライドのリンクは押せず、行き先を文字で見せる（スライドが消えない）", async () => {
+    const deck = ["---", "marp: true", "---", "# リンクのスライド", "", "[例のページ](https://example.com/page)", ""].join("\n");
+    writeFileSync(onDisk("docs/marp-link.md"), deck);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/marp-link.md")));
+
+    await openSpace(DEVICES.desktop);
+    await page.waitForSelector(".marp-view iframe.marp-iframe");
+    const srcdoc = await page.$eval("iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "");
+    expect(srcdoc).toContain("リンクのスライド");
+    // 行き先は、押せない文字と title で見せる。href は残さない。
+    expect(srcdoc).toContain("例のページ (https://example.com/page)");
+    expect(srcdoc).toContain('title="https://example.com/page"');
+    expect(srcdoc).not.toContain("<a href");
+
+    // 押しても、iframe はどこへも動かず、スライドのまま（外へのリクエストと CSP 違反は afterEach で見る）。
+    const frame = await (await page.$(".marp-view iframe.marp-iframe"))?.contentFrame();
+    expect(await frame?.$eval("a", (el) => el.getAttribute("href"))).toBeNull();
+    await frame?.click("a");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await frame?.$eval("h1", (el) => el.textContent)).toBe("リンクのスライド");
   });
 
   test("Marp スライドが上限を超えるときは先頭だけを描き、枚数の上限を知らせる", async () => {

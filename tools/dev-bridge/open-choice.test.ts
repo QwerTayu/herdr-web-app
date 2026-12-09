@@ -133,6 +133,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       makePng(240, 140, (x, y) => [Math.round((x * 255) / 240), Math.round((y * 255) / 140), 190, 255]),
     );
     writeFileSync(onWork("docs/notes.md"), "# Open Choice Test\n\nOpened in browser overlay.\n");
+    writeFileSync(onWork("docs/slides.md"), "---\nmarp: true\n---\n\n# Overlay Slide One\n\n---\n\n# Overlay Slide Two\n");
     writeFileSync(onHome("paper.pdf"), makePdf([{ lines: ["Overlay PDF Page 1"] }]));
     writeFileSync(onWork("main.rs"), 'fn main() { println!("hi"); }\n');
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -161,6 +162,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       `./main.rs\r\n`,
       `./broken.txt\r\n`,
       `https://example.com/ignored.png\r\n`,
+      `./docs/slides.md\r\n`,
       `$ `,
     ].join("");
   });
@@ -310,6 +312,36 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     // 8. Herdr アプリの文書は一切書き換えていない（doc.set なし）
     expect(execs.filter(({ argv }) => argv[0] === "uname").length).toBe(1);
     expect(sockets.every((s) => !s.calls.includes("doc.set"))).toBe(true);
+  });
+
+  test("PC: 重ねビューアーで開いた Marp スライドは、矢印キーでめくれる", async () => {
+    await openPage(DEVICES.desktop);
+    const shown = () =>
+      page.waitForFunction(
+        (text: string) => (document.querySelector(".viewer-dialog iframe.marp-iframe")?.getAttribute("srcdoc") ?? "").includes(text),
+        {},
+        "Overlay Slide Two",
+      );
+
+    await modClick(7, 4);
+    await page.waitForSelector(".dialog.open-choice");
+    expect(await page.$eval(".dialog.open-choice .choice-path", (el) => el.textContent)).toBe(onWork("docs/slides.md"));
+    await page.keyboard.press("1");
+    await page.waitForSelector(".viewer-dialog .marp-view iframe.marp-iframe");
+    expect(await page.$eval(".viewer-dialog iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "")).toContain("Overlay Slide One");
+
+    // ViewerView と同じく、矢印キーが Markdown ビューアーに届く。
+    await page.keyboard.press("ArrowRight");
+    await shown();
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(() =>
+      (document.querySelector(".viewer-dialog iframe.marp-iframe")?.getAttribute("srcdoc") ?? "").includes("Overlay Slide One"),
+    );
+    await page.keyboard.press("End");
+    await shown();
+
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
   });
 
   test("PC（Linux マシン）: open / open -R を出さず、画像だけ View here、その他は案内を出す", async () => {

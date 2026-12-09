@@ -56,6 +56,7 @@ export {
   readWorkHead,
   type RefName,
   type Tips,
+  type Work,
   type WorkHead,
   type WorkStatus,
 } from "./git.ts";

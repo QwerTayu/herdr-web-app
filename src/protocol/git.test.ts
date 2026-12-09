@@ -144,7 +144,7 @@ describe("5 秒ごとに見るもの", () => {
       expect(tips.current).toBe("refs/heads/main");
       expect(tips.refs.map(({ name }) => name)).toEqual(["refs/heads/feature", "refs/heads/main", "refs/tags/v1"]);
       // 名前を変えたものは、元の名前も続くが、1 つと数える。
-      expect(tips.status).toEqual({ count: 4, untracked: ["new/one.txt", "new/two.txt"] });
+      expect(tips.status).toEqual({ count: 4, untracked: ["new/one.txt", "new/two.txt"], limited: false });
       expect(core.calls.map(({ argv }) => argv.slice(FIXED.length + 1, FIXED.length + 2))).toEqual([["for-each-ref"], ["rev-parse"], ["status"]]);
     } finally {
       git("mv", "bee.txt", "b.txt");
@@ -164,7 +164,7 @@ describe("5 秒ごとに見るもの", () => {
     const empty = place(join(base, "empty"));
     mkdirSync(empty.path);
     execFileSync("git", ["-C", empty.path, "init", "-q"], { env: ENV });
-    expect(await readTips(core.call, empty)).toEqual({ head: null, current: null, refs: [], status: { count: 0, untracked: [] } });
+    expect(await readTips(core.call, empty)).toEqual({ head: null, current: null, refs: [], status: { count: 0, untracked: [], limited: false } });
     expect(await readLog(core.call, empty, null)).toEqual([]);
   });
 
@@ -173,11 +173,33 @@ describe("5 秒ごとに見るもの", () => {
     write("fresh.txt", "hi\n");
     try {
       const work = await readWorkHead(core.call, repo);
-      expect(work).toEqual({ head: merge, status: { count: 1, untracked: ["fresh.txt"] } });
+      expect(work).toEqual({ head: merge, status: { count: 1, untracked: ["fresh.txt"], limited: false } });
       expect(core.calls.map(({ argv }) => argv.slice(FIXED.length + 1, FIXED.length + 2))).toEqual([["rev-parse"], ["status"]]);
     } finally {
       rmSync(join(repo.path, "fresh.txt"));
     }
+  });
+
+  test("未追跡ファイルが多くて status が切れても、読めた分と limited を返す", async () => {
+    // 256 KiB を超えるだけの未追跡ファイルを置く（.gitignore の前の node_modules を模す）。
+    const crowded = place(join(base, "crowded"));
+    mkdirSync(join(crowded.path, "pkg"), { recursive: true });
+    execFileSync("git", ["-C", crowded.path, "init", "-q", "-b", "main"], { env: ENV });
+    const name = "d".repeat(70);
+    for (let i = 0; i < 4000; i++) writeFileSync(join(crowded.path, "pkg", `${name}-${String(i).padStart(4, "0")}.txt`), "x");
+    const core = coreHere();
+
+    const { head, status } = await readWorkHead(core.call, crowded);
+    expect(head).toBeNull();
+    expect(core.answers[1]).toBe(MAX_EXEC_BYTES + 1);
+    expect(status.limited).toBe(true);
+    // 読めた分だけ。途中で切れた最後の 1 件は捨てるので、残りはどれもちゃんとしたパス。
+    expect(status.untracked.length).toBeGreaterThan(1000);
+    expect(status.untracked.length).toBeLessThan(4000);
+    expect(status.untracked.every((path) => path.startsWith("pkg/") && path.endsWith(".txt"))).toBe(true);
+    expect(status.count).toBe(status.untracked.length);
+    // git-graph が 5 秒ごとに読む status も同じ。
+    expect((await readTips(core.call, crowded)).status.limited).toBe(true);
   });
 
   test("index を書き換えない。リポジトリの設定の fsmonitor も動かさない", async () => {
@@ -290,7 +312,7 @@ describe("コミットの中身と差分", () => {
     try {
       const { status } = await readTips(core.call, repo);
       expect(status.untracked).toEqual(["inner/", "loose.txt"]);
-      const changes = await readWork(core.call, repo, status.untracked);
+      const { changes } = await readWork(core.call, repo, status.untracked);
       expect(changes).toEqual([
         { status: "M", path: "a.txt", lines: { added: 1, deleted: 0 } },
         { status: "?", path: "inner/", lines: null },
@@ -397,10 +419,12 @@ describe("コミットの中身と差分", () => {
     expect(diff).toEqual({ kind: "lines", lines: ["@@ -0,0 +1 @@", "+huge"], cut: true });
   });
 
-  test("8 MB で切れた履歴と一覧は、読み違えないように断る", async () => {
+  test("切れた履歴は読み違えないように断る。切れた変更の一覧は、読めた分と limited を返す", async () => {
     const cut = coreCut("deadbeef\0").call;
     expect(await readLog(cut, repo, null).catch(problemOf)).toBe("failed");
-    expect(await readWork(cut, repo, []).catch(problemOf)).toBe("failed");
+    // 最後の 1 件は途中で切れているので捨てる。
+    const raw = ":100644 100644 1111111 2222222 M\0a.txt\0:100644 100644 3333333 4444444 M\0b.t";
+    expect(await readWork(coreCut(raw).call, repo, [])).toEqual({ changes: [{ status: "M", path: "a.txt", lines: null }], limited: true });
   });
 
   test("名前の変更は --no-renames で削除と追加に分かれ、どちらも差分を読める", async () => {
@@ -408,7 +432,7 @@ describe("コミットの中身と差分", () => {
     git("mv", "b.txt", "moved.txt");
     try {
       const { status } = await readWorkHead(core.call, repo);
-      const changes = await readWork(core.call, repo, status.untracked);
+      const { changes } = await readWork(core.call, repo, status.untracked);
       expect(changes).toEqual([
         { status: "D", path: "b.txt", lines: { added: 0, deleted: 1 } },
         { status: "A", path: "moved.txt", lines: { added: 1, deleted: 0 } },
@@ -432,7 +456,7 @@ describe("コミットの中身と差分", () => {
     const core = coreHere();
     const { head, status } = await readWorkHead(core.call, fresh);
     expect(head).toBeNull();
-    const changes = await readWork(core.call, fresh, status.untracked, false);
+    const { changes } = await readWork(core.call, fresh, status.untracked, false);
     expect(changes).toEqual([
       { status: "A", path: "staged.txt", lines: { added: 2, deleted: 0 } },
       { status: "?", path: "untracked.txt", lines: null },

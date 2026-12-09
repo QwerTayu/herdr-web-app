@@ -100,6 +100,9 @@ const ALLOWED_ATTR = [
 /** Shiki で色を付けるコードの塊の数。これより後は、色を付けずにそのまま出す。 */
 export const MAX_HIGHLIGHTS = 200;
 
+/** 手元から読む画像のファイル数。これより多い分は読まずに、知らせだけを出す。 */
+export const MAX_MARKDOWN_IMAGES = 200;
+
 const TAG_SET: ReadonlySet<string> = new Set(ALLOWED_TAGS);
 const ATTR_SET: ReadonlySet<string> = new Set(ALLOWED_ATTR);
 /** Markdown の側から持ち込んでよいクラス名。内部の UI クラスを偽装させない。 */
@@ -204,7 +207,8 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     if (!safe) event.preventDefault();
   });
 
-  let disposed = false;
+  // 捨てたときに、順番待ちの Mermaid と、あとから返る処理をまとめて止める。
+  const aborter = new AbortController();
   let highlights = 0;
   let mermaids = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -236,7 +240,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
       copyButton.textContent = "Copied";
       const timer = setTimeout(() => {
         timers.delete(timer);
-        if (!disposed) copyButton.textContent = "Copy";
+        if (!aborter.signal.aborted) copyButton.textContent = "Copy";
       }, 1_500);
       timers.add(timer);
     });
@@ -258,10 +262,10 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
         pre.hidden = true;
         wrapper.insertBefore(status, pre);
         void import("./markdown-mermaid.ts")
-          .then(({ renderMermaidDiagram }) => renderMermaidDiagram(rawCode, doc))
+          .then(({ renderMermaidDiagram }) => renderMermaidDiagram(rawCode, doc, aborter.signal))
           .then(
             (result) => {
-              if (disposed) return;
+              if (aborter.signal.aborted) return;
               if (result.ok) {
                 status.remove();
                 pre.remove();
@@ -279,7 +283,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
               }
             },
             () => {
-              if (disposed) return;
+              if (aborter.signal.aborted) return;
               status.remove();
               pre.hidden = false;
               showMermaidNote(doc, wrapper, pre, "Couldn't load the Mermaid renderer.", "failed");
@@ -293,7 +297,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
       highlights++;
       const trailingNewline = rawCode.endsWith("\n");
       void highlightCodeTokens(rawCode, lang).then((lines) => {
-        if (disposed || !lines) return;
+        if (aborter.signal.aborted || !lines) return;
         applyHighlightedTokens(doc, code, lines, lang, trailingNewline);
       });
     }
@@ -335,7 +339,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     localImagePaths: [...localSlots.keys()],
     updateImages,
     dispose() {
-      disposed = true;
+      aborter.abort();
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
     },
@@ -402,9 +406,18 @@ function replaceImages(
     if (target.kind === "local") {
       holder.className = "md-local-image";
       img.replaceWith(holder);
-      const list = localSlots.get(target.path) ?? [];
-      list.push({ holder, alt, label: alt || rawSrc, rendered: null });
-      localSlots.set(target.path, list);
+      const list = localSlots.get(target.path);
+      // ファイル数が上限を超えたら、読まない。同じファイルを何度も出す分は、読み直さないので数えない。
+      if (!list && localSlots.size >= MAX_MARKDOWN_IMAGES) {
+        const note = inertDoc.createElement("span");
+        note.className = "md-image-note";
+        note.textContent = `Image not loaded (limit ${MAX_MARKDOWN_IMAGES} images): ${alt || rawSrc}`;
+        holder.append(note);
+        continue;
+      }
+      const slots = list ?? [];
+      slots.push({ holder, alt, label: alt || rawSrc, rendered: null });
+      localSlots.set(target.path, slots);
     } else {
       holder.className = "md-remote-image";
       img.replaceWith(holder);

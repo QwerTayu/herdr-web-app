@@ -12,7 +12,7 @@ import { PdfViewer } from "../pdf-viewer.ts";
 import { useStore } from "../store.ts";
 import { resolveTerminalPath } from "../terminal-links.ts";
 import type { Workspace } from "../workspace.ts";
-import { MarkdownBody, MarkdownHead } from "./MarkdownView.tsx";
+import { MarkdownBody, MarkdownHead, pressMarkdownKey } from "./MarkdownView.tsx";
 import { PdfBody, PdfHead, pressPdfKey } from "./PdfView.tsx";
 import { formatBytes, ImageBody, ImageHead, Loading, pressImageKey, shortFolder, ViewerIcon, ViewerKeys } from "./ViewerView.tsx";
 
@@ -283,6 +283,7 @@ function OverlayViewer({ state: { machine, on, path, viewerKind }, sheet, onClos
       return onClose();
     }
     if (model.kind === "pdf") pressPdfKey(model, event);
+    else if (model.kind === "markdown") pressMarkdownKey(model, event);
     else if (model.kind === "image") pressImageKey(model, event);
   };
 
