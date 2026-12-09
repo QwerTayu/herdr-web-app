@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import "../file-tree.css";
 import type { LoadProblem } from "../file-load.ts";
-import { type FileTree, MAX_TREE_ROWS, type TreeRow } from "../file-tree.ts";
+import { type FileTree, MAX_PREVIEW_BYTES, MAX_PREVIEW_CHARS, MAX_TREE_ROWS, type Previewing, type TreeRow } from "../file-tree.ts";
 import { MAX_FOLDER_ENTRIES } from "../../protocol/index.ts";
+import type { StyledSpan } from "../markdown-parse.ts";
 import { useStore } from "../store.ts";
 import { homeOf } from "./GitGraphView.tsx";
 import { Icon } from "./Icon.tsx";
@@ -34,13 +35,18 @@ const SHORT: Partial<Record<LoadProblem, string>> = {
   unreachable: "unreachable",
 };
 
-/** 広い画面の見出し。 */
+/** 広い画面の見出し。ファイルを見ている間は、木に戻る ← を左に出す（アプリの files と同じ）。 */
 export function FileTreeHead({ model }: { readonly model: FileTree }) {
-  const { folder } = useStore(model.state);
+  const { folder, preview } = useStore(model.state);
   return (
     <>
-      <span class="name">Files</span>
-      <small>{homeOf(folder.path)}</small>
+      {preview && (
+        <button type="button" class="hb file-back" aria-label="Back to the tree" onClick={() => model.back()}>
+          ←
+        </button>
+      )}
+      <span class="name">{preview ? preview.name : "Files"}</span>
+      <small>{preview ? preview.path : homeOf(folder.path)}</small>
       <span class="tools">
         <button type="button" class="hb" aria-label="Reload" onClick={() => void model.refresh()}>
           ↻
@@ -52,7 +58,22 @@ export function FileTreeHead({ model }: { readonly model: FileTree }) {
 
 /** 指で使う画面の下の帯に、端末のキーの代わりに出す。 */
 export function FileTreeKeys({ model }: { readonly model: FileTree }) {
-  const { rows, picked } = useStore(model.state);
+  const { rows, picked, preview } = useStore(model.state);
+  if (preview) {
+    return (
+      <div class="keys viewer-keys file-tree-keys" role="toolbar" aria-label="Viewer controls" onMouseDown={(event) => event.preventDefault()}>
+        <div class="grow">
+          <button type="button" class="back" onClick={() => model.back()}>
+            ← Files
+          </button>
+          <span class="num">{preview.name}</span>
+          <button type="button" class="reload" aria-label="Reload" onClick={() => void model.refresh()}>
+            ↻
+          </button>
+        </div>
+      </div>
+    );
+  }
   const at = picked === null ? -1 : rows.findIndex(({ path }) => path === picked);
   const row = at < 0 ? null : rows[at];
   return (
@@ -81,9 +102,15 @@ export function FileTreeKeys({ model }: { readonly model: FileTree }) {
   );
 }
 
-/** ↓ j で下、↑ k で上、→ l でフォルダを開く、← h で閉じる、Enter で押す。 */
+/** 木では ↓ j で下、↑ k で上、→ l で開く、← h で閉じる、Enter で見る。ファイルを見ている間は、Esc で木に戻る。 */
 export function pressFileTreeKey(model: FileTree, event: KeyboardEvent): void {
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (model.state.get().preview) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    model.back();
+    return;
+  }
   const act = KEYS[event.key];
   if (!act) return;
   event.preventDefault();
@@ -107,9 +134,31 @@ const KEYS: Readonly<Record<string, (model: FileTree) => void>> = {
 
 /** 木の中身。`showPath` は、見出しのない狭い画面で、どのフォルダかを上に出す。 */
 export function FileTreeBody({ model, machine, showPath }: { readonly model: FileTree; readonly machine: string; readonly showPath: boolean }) {
+  const { folder, preview } = useStore(model.state);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => model.open(), [model]);
+
+  // 押した行は、木とプレビューを入れ替えるときに消える。キー（Esc など）が迷子にならないように、受け取り先を残す。
+  const previewing = preview?.path ?? null;
+  useLayoutEffect(() => {
+    const here = body.current;
+    if (here && !here.contains(document.activeElement)) here.focus({ preventScroll: true });
+  }, [previewing]);
+
+  return (
+    <div class="file-tree-body" ref={body} tabIndex={-1}>
+      {preview ? (
+        <PreviewBody preview={preview} machine={folder.on ?? machine} showPath={showPath} retry={() => void model.refresh()} />
+      ) : (
+        <TreeBody model={model} machine={machine} showPath={showPath} />
+      )}
+    </div>
+  );
+}
+
+function TreeBody({ model, machine, showPath }: { readonly model: FileTree; readonly machine: string; readonly showPath: boolean }) {
   const { folder, root, rows, limited, offline, picked } = useStore(model.state);
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => model.open(), [model]);
 
   useLayoutEffect(() => {
     if (picked === null) return;
@@ -159,6 +208,81 @@ export function FileTreeBody({ model, machine, showPath }: { readonly model: Fil
       )}
       {limited && <div class="git-note">Showing the first {MAX_FOLDER_ENTRIES} entries per folder and {MAX_TREE_ROWS.toLocaleString("en")} in all</div>}
     </div>
+  );
+}
+
+/** 読み取りだけの文字のプレビュー。書き換えはできない。 */
+function PreviewBody({
+  preview,
+  machine,
+  showPath,
+  retry,
+}: {
+  readonly preview: Previewing;
+  readonly machine: string;
+  readonly showPath: boolean;
+  readonly retry: () => void;
+}) {
+  const { load, lines, name, path } = preview;
+  if (load.kind === "failed") {
+    const why =
+      load.problem === "notText"
+        ? "Binary file · no text preview"
+        : load.problem === "tooBig"
+          ? `Over ${Math.round(MAX_PREVIEW_BYTES / 1024)} KB, so it won't be read.`
+          : (PROBLEMS[load.problem] ?? "The machine couldn't read it.");
+    return (
+      <div class="state">
+        <div class="box">
+          <span class="err">{why}</span>
+          <code>{path}</code>
+          <span>Machine: {machine}</span>
+          <button type="button" class="btn" onClick={retry}>
+            Read again
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (load.kind !== "read") {
+    return (
+      <div class="state" role="status">
+        <div class="box">
+          <span>{load.kind === "stopped" ? "Stopped reading." : `Reading ${name}…`}</span>
+        </div>
+      </div>
+    );
+  }
+  const { text, cut } = load.value;
+  return (
+    <div class="file-preview">
+      {showPath && <div class="file-tree-path">{path}</div>}
+      <pre class="file-code">
+        {lines ? lines.map((line, at) => <Line key={at} line={line} />) : text}
+      </pre>
+      {cut && <div class="git-note">Showing the first {MAX_PREVIEW_CHARS.toLocaleString("en")} characters</div>}
+    </div>
+  );
+}
+
+function Line({ line }: { readonly line: readonly StyledSpan[] }) {
+  return (
+    <>
+      {line.map((span, at) => (
+        <span
+          key={at}
+          style={{
+            color: span.color ?? undefined,
+            fontStyle: span.italic ? "italic" : undefined,
+            fontWeight: span.bold ? "bold" : undefined,
+            textDecoration: span.underline ? "underline" : span.strike ? "line-through" : undefined,
+          }}
+        >
+          {span.content}
+        </span>
+      ))}
+      {"\n"}
+    </>
   );
 }
 

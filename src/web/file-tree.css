@@ -134,3 +134,42 @@
   flex: none;
   width: 48px;
 }
+
+/* 読み取りだけの文字のプレビュー。アプリの files と同じく、同じ場所に出す。 */
+.file-preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+.file-preview .file-code {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  font: 12px/1.5 var(--mono);
+  color: var(--fg);
+  tab-size: 2;
+  white-space: pre;
+}
+
+.file-tree-keys .back {
+  flex: none;
+  width: 88px;
+}
+
+.head .file-back {
+  flex: none;
+}
+
+/* 木とプレビューの入れ替わりで、キーの受け取り先が消えないようにする。 */
+.file-tree-body {
+  position: absolute;
+  inset: 0;
+  outline: none;
+}

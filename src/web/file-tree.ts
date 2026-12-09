@@ -7,8 +7,9 @@ import {
   inFolder,
   type Mark,
 } from "../protocol/index.ts";
-import type { Files, LoadProblem } from "./file-load.ts";
-import { type ChangesSource, RefreshLoop } from "./git-graph.ts";
+import { FileLoad, type Files, type LoadProblem, type LoadState } from "./file-load.ts";
+import { type ChangesSource, Generation, RefreshLoop } from "./git-graph.ts";
+import type { StyledSpan } from "./markdown-parse.ts";
 import { type Readable, Store } from "./store.ts";
 import type { SharedWorkHead } from "./work-status.ts";
 
@@ -19,6 +20,70 @@ import type { SharedWorkHead } from "./work-status.ts";
 export const MAX_TREE_ROWS = 5_000;
 /** これより深いフォルダは、開いても中を出さない。アプリの files と同じ。 */
 export const MAX_TREE_DEPTH = 40;
+/** プレビューで読むファイルの大きさ。アプリの mod の `readTextFile` と同じ。 */
+export const MAX_PREVIEW_BYTES = 1024 * 1024;
+/** プレビューの本文を切る長さ。アプリの files と同じ。 */
+export const MAX_PREVIEW_CHARS = 400_000;
+/** これより長い本文は、色を付けない。長いファイルで画面が固まらないようにする。 */
+export const MAX_HIGHLIGHT_CHARS = 100_000;
+
+/** 拡張子から色付けの言語を決める、アプリの files と同じ読み替え。 */
+const LANGS: Readonly<Record<string, string>> = {
+  ts: "js",
+  tsx: "js",
+  mts: "js",
+  cts: "js",
+  jsx: "js",
+  mjs: "js",
+  toml: "yaml",
+  jsonc: "json",
+  svelte: "html",
+  vue: "html",
+};
+
+/** ファイルの名前から、色付けの言語を決める。拡張子がなければ `txt`。 */
+export function langOf(name: string): string {
+  const ext = name.includes(".") ? (name.split(".").pop() ?? "") : "txt";
+  return LANGS[ext] ?? ext;
+}
+
+/** 読み取りだけのプレビュー。 */
+export type Preview = {
+  /** `MAX_PREVIEW_CHARS` で切ったあとの本文。 */
+  readonly text: string;
+  /** 長すぎて切った。 */
+  readonly cut: boolean;
+  readonly lang: string;
+};
+
+/** 見ているファイル。 */
+export type Previewing = {
+  /** 木の根からの相対パス。 */
+  readonly path: string;
+  readonly name: string;
+  readonly load: LoadState<Preview>;
+  /** 色付きのトークン。まだ色を付けていないか、色を付けられない種類なら null。 */
+  readonly lines: readonly (readonly StyledSpan[])[] | null;
+};
+
+/** 本文に色を付ける。Shiki は、プレビューを開いたときに初めて読む。 */
+export type Highlight = (code: string, lang: string) => Promise<readonly (readonly StyledSpan[])[] | null>;
+
+const shikiHighlight: Highlight = async (code, lang) => (await import("./markdown-parse.ts")).highlightCodeTokens(code, lang);
+
+/** 読んだバイト列を、プレビューにする。テキストでなければ FileError。 */
+export function readPreview(bytes: Uint8Array<ArrayBuffer>, lang: string): Preview {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new FileError("notText");
+  }
+  // アプリの files と同じに、NUL があればバイナリとみなす。
+  if (text.includes("\0")) throw new FileError("notText");
+  const cut = text.length > MAX_PREVIEW_CHARS;
+  return { text: cut ? text.slice(0, MAX_PREVIEW_CHARS) : text, cut, lang };
+}
 
 /** 木の 1 行。`path` は、木の根からの相対パス。 */
 export type TreeRow = {
@@ -90,6 +155,8 @@ export type FileTreeState = {
   readonly offline: boolean;
   /** 人が最後に押した行。キーで動かす先でもある。 */
   readonly picked: string | null;
+  /** 見ているファイル。木に戻っていれば null。 */
+  readonly preview: Previewing | null;
 };
 
 /** 木の根が、リポジトリのどこにあるか。印のパスを木のパスに直すのに使う。 */
@@ -101,7 +168,8 @@ export class FileTree {
   readonly #files: Files;
   readonly #git: ChangesSource;
   readonly #work: SharedWorkHead;
-  readonly #openFile: (path: AbsolutePath) => void;
+  readonly #highlight: Highlight;
+  readonly #colouring = new Generation();
   readonly #state: Store<FileTreeState>;
   readonly #loop: RefreshLoop;
   readonly #folders = new Map<string, FolderListing>();
@@ -113,14 +181,24 @@ export class FileTree {
   #place: RepoPlace | null = null;
   /** リポジトリの中ではなかった。人が読み直しを頼むまで、もう探さない。 */
   #outside = false;
+  /** 見ているファイルの読み込み。 */
+  #reader: { readonly path: string; readonly load: FileLoad<Preview>; readonly stop: () => void } | null = null;
 
-  constructor(files: Files, git: ChangesSource, work: SharedWorkHead, folder: FilePlace, openFile: (path: AbsolutePath) => void) {
+  constructor(files: Files, git: ChangesSource, work: SharedWorkHead, folder: FilePlace, highlight: Highlight = shikiHighlight) {
     this.#files = files;
     this.#git = git;
     this.#work = work;
-    this.#openFile = openFile;
+    this.#highlight = highlight;
     this.#loop = new RefreshLoop(() => this.#read());
-    this.#state = new Store<FileTreeState>({ folder, root: { kind: "reading" }, rows: [], limited: false, offline: false, picked: null });
+    this.#state = new Store<FileTreeState>({
+      folder,
+      root: { kind: "reading" },
+      rows: [],
+      limited: false,
+      offline: false,
+      picked: null,
+      preview: null,
+    });
   }
 
   get state(): Readable<FileTreeState> {
@@ -132,9 +210,10 @@ export class FileTree {
     return this.#loop.open();
   }
 
-  /** 人が頼んだ。読んでいる途中なら、読み終えてからもう一度読む。リポジトリも探し直す。 */
+  /** 人が頼んだ。読んでいる途中なら、読み終えてからもう一度読む。リポジトリも探し直し、見ているファイルも読み直す。 */
   refresh(): Promise<void> {
     this.#outside = false;
+    this.#reader?.load.retry();
     return this.#loop.run(true);
   }
 
@@ -149,17 +228,44 @@ export class FileTree {
     return at;
   }
 
-  /** 人が行を押した。フォルダは開け閉め、ファイルは小窓で開く。 */
+  /** 人が行を押した。フォルダは開け閉め、ファイルは同じ場所のプレビュー。 */
   press(path: string): void {
     const row = this.#state.get().rows.find((row) => row.path === path);
     if (!row) return;
     this.#pick(path);
-    if (row.dir) {
-      this.toggle(path);
-      return;
-    }
+    if (row.dir) this.toggle(path);
+    else this.show(path);
+  }
+
+  /** ファイルのプレビューを開く。読めるのは `MAX_PREVIEW_BYTES` まで。 */
+  show(path: string): void {
     const file = this.fileAt(path);
-    if (file) this.#openFile(file);
+    if (!file) return;
+    this.back();
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const lang = langOf(name);
+    const load = new FileLoad<Preview>(
+      this.#files,
+      file,
+      (bytes) => readPreview(bytes, lang),
+      () => {},
+      MAX_PREVIEW_BYTES,
+    );
+    const stop = load.state.subscribe((state) => this.#showing(path, name, state));
+    this.#reader = { path, load, stop };
+    this.#showing(path, name, load.state.get());
+    load.start();
+  }
+
+  /** プレビューを閉じて、木に戻る。 */
+  back(): void {
+    const reader = this.#reader;
+    if (!reader) return;
+    this.#reader = null;
+    this.#colouring.cancel();
+    reader.stop();
+    reader.load.dispose();
+    this.#publish({ preview: null });
   }
 
   /** フォルダを開け閉めする。閉じると、その下で開いていたフォルダも畳み、読んだ中身も捨てる。 */
@@ -215,7 +321,28 @@ export class FileTree {
   }
 
   dispose(): void {
+    this.back();
     this.#loop.dispose();
+  }
+
+  /** 読み込みの様子が変わった。読めたら、そこで初めて色を付ける。 */
+  #showing(path: string, name: string, load: LoadState<Preview>): void {
+    if (this.#reader?.path !== path) return;
+    const before = this.#state.get().preview;
+    const lines = before?.path === path && before.load.kind === "read" && load.kind === "read" ? before.lines : null;
+    this.#publish({ preview: { path, name, load, lines } });
+    if (load.kind !== "read" || lines !== null) return;
+    const at = this.#colouring.next();
+    void this.#colour(path, load.value, at);
+  }
+
+  async #colour(path: string, preview: Preview, at: number): Promise<void> {
+    if (!preview.lang || preview.text.length > MAX_HIGHLIGHT_CHARS) return;
+    const lines = await this.#highlight(preview.text, preview.lang).catch(() => null);
+    if (!lines || !this.#colouring.isCurrent(at) || this.#reader?.path !== path) return;
+    const now = this.#state.get().preview;
+    if (now?.path !== path || now.load.kind !== "read") return;
+    this.#publish({ preview: { ...now, lines } });
   }
 
   #pickedRow(): TreeRow | null {

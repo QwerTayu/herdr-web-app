@@ -116,7 +116,7 @@ export class Changes {
     try {
       this.#repo ??= await this.#git.findRepo(this.#state.get().folder);
       const repo = this.#repo;
-      const { head, status } = await this.#work.read(this.#git, repo);
+      const { head, status } = await this.#work.reread(this.#git, repo);
       if (this.#loop.disposed) return;
       const hasHead = head !== null;
       this.#hasHead = hasHead;

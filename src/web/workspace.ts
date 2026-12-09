@@ -4,7 +4,7 @@ import { placePanes, seenTurn, terminalsOf, visibleTerminalsOf } from "./layout.
 import type { Machine } from "./machine.ts";
 import { type Made, Maker } from "./maker.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
-import { HostInfoCache, OpenRequests } from "./open-choice.ts";
+import { HostInfoCache } from "./open-choice.ts";
 import { type ListedTerminal, type Source, sourceOf, type TabPlace, terminalKey } from "./overview.ts";
 import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
@@ -47,9 +47,7 @@ const CLOSED_MS = 1_000;
 export class Workspace {
   readonly machines: readonly Machine[];
   readonly panes: Panes;
-  /** files の木から、このブラウザだけの小窓でファイルを開く頼み。 */
-  readonly openFiles = new OpenRequests();
-  readonly viewers = new Viewers((request) => this.openFiles.ask(request));
+  readonly viewers = new Viewers();
   /** 分けて並べる広さがある。 */
   readonly wide: Readable<boolean>;
   /** 「+」のメニューで選んだものを足す。 */

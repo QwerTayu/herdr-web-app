@@ -63,9 +63,6 @@ const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
 /** 出力を上限で切る包み。中の argv を見るときは、これを外す。 */
 const WRAPPER = capped([]);
 const inside = (argv: readonly string[]): readonly string[] => (WRAPPER.every((word, at) => argv[at] === word) ? argv.slice(WRAPPER.length) : argv);
-/** `open` と `open -R` に渡されたパス。 */
-const opened = () => execs.map(({ argv }) => inside(argv)).filter((argv) => argv[0] === "open");
-
 const okResult = (stdout: string) => ({
   result: { code: 0, signal: null, stdout: Buffer.from(stdout).toString("base64"), stderr: "", truncated: false, timed_out: false, ms: 1 },
 });
@@ -329,77 +326,56 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       expect((await names()).filter((name) => name.startsWith("f0") || name.startsWith("f1")).length).toBeGreaterThan(100);
     });
 
-    test("画像・Markdown・PDF は View、ほかは Open と Reveal。アプリの文書は書き換えない", async () => {
+    test("ファイルを押すと、同じ場所に読み取りだけのプレビューが出る。アプリの文書は書き換えない", async () => {
       await openPage(DEVICES.desktop);
       await page.waitForSelector(".file-row");
 
-      // 画像 → View here で重ねビューアーに描かれ、Esc で閉じる。
-      await pressRow("shot.png");
-      await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(3)");
-      expect(await texts(".dialog.open-choice .choice-label")).toEqual(["View here", "Open with the default app", "Reveal in Finder"]);
-      expect(await textOf(".dialog.open-choice h2")).toBe("shot.png");
-      expect(await textOf(".dialog.open-choice .choice-path")).toBe(onWork("shot.png"));
-      await shoot("pc-choice-image");
-      await page.locator(".dialog.open-choice .choice-option:nth-child(1)").click();
-      await page.waitForFunction(() => {
-        const img = document.querySelector(".viewer-dialog .picture img") as HTMLImageElement | null;
-        return Boolean(img && img.complete && img.naturalWidth === 240);
-      });
-      await shoot("pc-viewer-image");
-      await page.keyboard.press("Escape");
-      await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
+      // テキストは中身が出て、色も付く。見出しはファイルの名前とパスに替わる。
+      await pressRow("main.rs");
+      await page.waitForSelector(".file-preview .file-code");
+      await page.waitForFunction('document.querySelectorAll(".file-code span").length > 0');
+      expect(await rawTextOf(".file-preview .file-code")).toBe('fn main() { println!("hi"); }\n');
+      expect(await textOf(".viewer .head .name")).toBe("main.rs");
+      expect(await textOf(".viewer .head small")).toBe("main.rs");
+      await shoot("pc-preview-text");
 
-      // Markdown → View here で本文が描かれる。
+      // ← で木に戻る。
+      await page.locator('.viewer [aria-label="Back to the tree"]').click();
+      await page.waitForSelector(".file-row");
+      expect(await textOf(".viewer .head .name")).toBe("Files");
+
+      // Markdown も、アプリと同じに文字として出す。
       await pressRow("README.md");
-      await page.waitForSelector(".dialog.open-choice");
-      expect((await texts(".dialog.open-choice .choice-label"))[0]).toBe("View here");
-      expect(await textOf(".dialog.open-choice .choice-hint")).toBe("Markdown Preview");
-      await page.locator(".dialog.open-choice .choice-option:nth-child(1)").click();
-      await page.waitForFunction('Boolean(document.querySelector(".viewer-dialog .markdown-host")?.shadowRoot?.querySelector("article.md h1"))');
-      await shoot("pc-viewer-markdown");
+      await page.waitForSelector(".file-preview .file-code");
+      expect(await textOf(".file-preview .file-code")).toContain("The tree opens this in the browser.");
       await page.keyboard.press("Escape");
-      await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
+      await page.waitForSelector(".file-row");
 
-      // PDF → View here で 1 ページめが描かれる。
-      await pressRow("paper.pdf");
-      await page.waitForSelector(".dialog.open-choice");
-      expect(await textOf(".dialog.open-choice .choice-hint")).toBe("PDF View");
-      await page.locator(".dialog.open-choice .choice-option:nth-child(1)").click();
-      await page.waitForSelector('.viewer-dialog .page[data-page="1"] canvas');
-      await shoot("pc-viewer-pdf");
-      await page.keyboard.press("Escape");
-      await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
+      // 画像と PDF は、アプリと同じに「バイナリ」と出す。
+      for (const name of ["shot.png", "paper.pdf"]) {
+        await pressRow(name);
+        await page.waitForSelector(".viewer .state .err");
+        expect(await textOf(".viewer .state .err")).toBe("Binary file · no text preview");
+        await page.locator('.viewer [aria-label="Back to the tree"]').click();
+        await page.waitForSelector(".file-row");
+      }
+      await shoot("pc-preview-binary");
 
-      // ほかの種類は View なし。Open を押すと、マシンの open が動く。
-      await pressRow("main.rs");
-      await page.waitForSelector(".dialog.open-choice .choice-option");
-      expect(await texts(".dialog.open-choice .choice-label")).toEqual(["Open with the default app", "Reveal in Finder"]);
-      await shoot("pc-choice-other");
-      await page.locator(".dialog.open-choice .choice-option:nth-child(1)").click();
-      await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
-      expect(opened()).toEqual([["open", onWork("main.rs")]]);
-
-      // Reveal も、同じパスで -R 付き。
-      await pressRow("main.rs");
-      await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
-      await page.locator(".dialog.open-choice .choice-option:nth-child(2)").click();
-      await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
-      expect(opened().at(-1)).toEqual(["open", "-R", onWork("main.rs")]);
-
-      // 名前に空白・改行・日本語・- があっても、そのままのパスで開く。
+      // 名前に空白・改行・日本語・- があっても、そのままのパスで読める。
       for (const name of ODD_NAMES) {
         await pressRow(name);
-        await page.waitForSelector(".dialog.open-choice h2");
-        expect(await rawTextOf(".dialog.open-choice .choice-path")).toBe(onWork(name));
-        await page.keyboard.press("Escape");
-        await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+        await page.waitForSelector(".file-preview .file-code");
+        expect(await rawTextOf(".file-preview .file-code")).toBe(`${name}\n`);
+        await page.locator('.viewer [aria-label="Back to the tree"]').click();
+        await page.waitForSelector(".file-row");
       }
 
-      // どこでも、アプリの並びの文書は書き換えていない。
+      // 開き方の小窓は出さず、アプリの並びの文書も書き換えていない。
+      expect(await page.$(".dialog.open-choice")).toBeNull();
       expect(sockets.every((socket) => !socket.calls.includes("doc.set"))).toBe(true);
     });
 
-    test("キーボードで木をたどり、Enter で開く", async () => {
+    test("キーボードで木をたどり、Enter で見る", async () => {
       await openPage(DEVICES.desktop);
       await page.waitForSelector(".file-row");
       await page.locator(".viewer .head .name").click();
@@ -412,12 +388,12 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await until(async () => (await names()).includes("usage.md"));
       await page.keyboard.press("ArrowRight");
       await page.waitForFunction('document.querySelector(\'.file-row[aria-selected="true"] .file-name\')?.textContent === "usage.md"');
-      // Enter で小窓が出る。
+      // Enter でプレビューが出て、Esc で木に戻る。
       await page.keyboard.press("Enter");
-      await page.waitForSelector(".dialog.open-choice h2");
-      expect(await textOf(".dialog.open-choice h2")).toBe("usage.md");
+      await page.waitForSelector(".file-preview .file-code");
+      expect(await textOf(".viewer .head .name")).toBe("usage.md");
       await page.keyboard.press("Escape");
-      await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+      await page.waitForSelector(".file-row");
       // ← で親へ戻り、もう一度 ← で畳む。
       await page.keyboard.press("ArrowLeft");
       await page.waitForFunction('document.querySelector(\'.file-row[aria-selected="true"] .file-name\')?.textContent === "docs"');
@@ -505,19 +481,24 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await tap(".file-tree-keys .open");
       await page.waitForFunction('document.querySelector(".file-tree-keys .open")?.textContent === "Open"');
 
-      // ファイルの行まで下げて Open を押すと、下から出るシートで小窓が出る。
+      // ファイルの行まで下げて Open を押すと、同じ場所にプレビューが出る。
       const target = (await names()).indexOf("shot.png");
       for (let i = 1; i <= target; i++) await tap('.file-tree-keys [aria-label="Next row"]');
       await page.waitForFunction('document.querySelector(\'.file-row[aria-selected="true"] .file-name\')?.textContent === "shot.png"');
       await tap(".file-tree-keys .open");
-      await page.waitForSelector(".dialog.open-choice.sheet");
-      await shoot("iphone-choice");
-      await page.locator(".dialog.open-choice .choice-option:nth-child(1)").click();
-      await page.waitForFunction(() => {
-        const img = document.querySelector(".viewer-dialog .picture img") as HTMLImageElement | null;
-        return Boolean(img && img.complete && img.naturalWidth === 240);
-      });
-      await shoot("iphone-viewer-image");
+      await page.waitForSelector(".viewer .state .err");
+      expect(await textOf(".viewer .state .err")).toBe("Binary file · no text preview");
+      // 下の帯が、木に戻る操作に替わる。
+      expect(await textOf(".file-tree-keys .back")).toBe("← Files");
+      await shoot("iphone-preview-binary");
+      await tap(".file-tree-keys .back");
+      await page.waitForSelector(".file-row");
+
+      // 文字のファイルを指で押すと、同じ場所に中身が出る。
+      await tap(`.file-row:nth-child(${(await names()).indexOf("main.rs") + 1})`);
+      await page.waitForSelector(".file-preview .file-code");
+      expect(await textOf(".file-tree-path")).toBe("main.rs");
+      await shoot("iphone-preview-text");
       expect(await page.evaluate("visualViewport.scale")).toBe(1);
     });
   });

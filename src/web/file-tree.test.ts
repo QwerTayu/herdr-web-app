@@ -14,7 +14,16 @@ import {
   type WorkHead,
 } from "../protocol/index.ts";
 import type { Files } from "./file-load.ts";
-import { FileTree, MAX_TREE_DEPTH, MAX_TREE_ROWS, placeOf, rowsOf, type TreeData, treeMarks } from "./file-tree.ts";
+import {
+  FileTree,
+  MAX_PREVIEW_CHARS,
+  MAX_TREE_DEPTH,
+  MAX_TREE_ROWS,
+  placeOf,
+  rowsOf,
+  type TreeData,
+  treeMarks,
+} from "./file-tree.ts";
 import { type ChangesSource, REFRESH_MS } from "./git-graph.ts";
 import { SharedWorkHead } from "./work-status.ts";
 
@@ -43,8 +52,24 @@ class FakeFiles implements Files {
     return found;
   }
 
-  read(): Promise<Uint8Array<ArrayBuffer> | null> {
-    throw new Error("見ない");
+  /** パスごとの中身。置いていなければ missing。 */
+  readonly bytes = new Map<AbsolutePath, Uint8Array<ArrayBuffer> | Error>();
+  readonly reads: AbsolutePath[] = [];
+
+  async read(file: AbsolutePath): Promise<Uint8Array<ArrayBuffer> | null> {
+    this.reads.push(file);
+    const found = this.bytes.get(file);
+    if (found instanceof Error) throw found;
+    if (!found) throw new FileError("missing", file);
+    return found;
+  }
+
+  /** テキストを置く。 */
+  write(file: AbsolutePath, text: string): void {
+    const raw = new TextEncoder().encode(text);
+    const copy = new Uint8Array(new ArrayBuffer(raw.length));
+    copy.set(raw);
+    this.bytes.set(file, copy);
   }
 
   async list(): Promise<readonly string[]> {
@@ -105,11 +130,20 @@ class FakeGit implements ChangesSource {
   }
 }
 
-const opened: AbsolutePath[] = [];
+/** 色付けを頼まれた本文と言語。本物の Shiki は読み込まない。 */
+const coloured: [string, string][] = [];
+const fakeHighlight = async (code: string, lang: string) => {
+  coloured.push([code, lang]);
+  return [[{ content: code, color: "#ff0000", italic: false, bold: false, underline: false, strike: false }]];
+};
+
 function treeOf(files: Files = treeFiles(), git: ChangesSource = new FakeGit(), work = new SharedWorkHead()): FileTree {
-  opened.length = 0;
-  return new FileTree(files, git, work, { path: ROOT, on: null }, (file) => void opened.push(file));
+  coloured.length = 0;
+  return new FileTree(files, git, work, { path: ROOT, on: null }, fakeHighlight);
 }
+
+/** プレビューが読み終わるまで待つ。 */
+const untilRead = (tree: FileTree) => vi.waitUntil(() => tree.state.get().preview?.load.kind === "read");
 
 const shown = (tree: FileTree) => tree.state.get().rows.map(({ path, depth, dir, open }) => [path, depth, dir ? (open ? "open" : "shut") : "file"]);
 
@@ -300,23 +334,89 @@ describe("files の木", () => {
     tree.dispose();
   });
 
-  test("ファイルを押すと、そのマシンの絶対パスで開くよう頼む", async () => {
-    const tree = treeOf();
+  test("ファイルを押すと、同じ場所に中身を出し、色も付ける。← で木に戻る", async () => {
+    const files = treeFiles();
+    files.write(path("/srv/demo/README.md"), "# Demo\n");
+    const tree = treeOf(files);
     await tree.refresh();
     tree.press("README.md");
-    expect(opened).toEqual([path("/srv/demo/README.md")]);
     expect(tree.state.get().picked).toBe("README.md");
+    await untilRead(tree);
+    expect(files.reads).toEqual([path("/srv/demo/README.md")]);
+    const preview = tree.state.get().preview;
+    expect([preview?.path, preview?.name]).toEqual(["README.md", "README.md"]);
+    expect(preview?.load).toEqual({ kind: "read", value: { text: "# Demo\n", cut: false, lang: "md" }, bytes: 7 });
+
+    await vi.waitUntil(() => tree.state.get().preview?.lines !== null);
+    expect(coloured).toEqual([["# Demo\n", "md"]]);
+
+    tree.back();
+    expect(tree.state.get().preview).toBeNull();
+    expect(tree.state.get().rows.length).toBe(3);
     tree.dispose();
   });
 
-  test("名前に空白・改行・日本語・- 始まりがあっても、そのままのパスで開く", async () => {
+  test("拡張子から言語を決める。アプリと同じ読み替えをし、拡張子がなければ txt", async () => {
+    const files = new FakeFiles();
+    const names = ["a.tsx", "b.toml", "c.jsonc", "d.vue", "e.py", "Makefile"];
+    files.folders.set(ROOT, listing(names.map(file)));
+    for (const name of names) files.write(path(`/srv/demo/${name}`), "x\n");
+    const tree = treeOf(files);
+    await tree.refresh();
+    const langs: (string | undefined)[] = [];
+    for (const name of names) {
+      tree.press(name);
+      await untilRead(tree);
+      const load = tree.state.get().preview?.load;
+      langs.push(load?.kind === "read" ? load.value.lang : undefined);
+    }
+    expect(langs).toEqual(["js", "yaml", "json", "html", "py", "txt"]);
+    tree.dispose();
+  });
+
+  test("名前に空白・改行・日本語・- 始まりがあっても、そのままのパスで読む", async () => {
     const files = new FakeFiles();
     const names = ["-dash.ts", "空白 の 名前.md", "改行\nの名前.md"];
     files.folders.set(ROOT, listing(names.map(file)));
+    for (const name of names) files.write(path(`/srv/demo/${name}`), name);
     const tree = treeOf(files);
     await tree.refresh();
-    for (const name of names) tree.press(name);
-    expect(opened).toEqual(names.map((name) => path(`/srv/demo/${name}`)));
+    for (const name of names) {
+      tree.press(name);
+      await untilRead(tree);
+    }
+    expect(files.reads).toEqual(names.map((name) => path(`/srv/demo/${name}`)));
+    tree.dispose();
+  });
+
+  test("テキストでなければ、アプリと同じく「バイナリ」として断る", async () => {
+    const files = treeFiles();
+    // UTF-8 として読めないバイト列と、NUL を含む「読めるが文字でない」中身。
+    files.bytes.set(path("/srv/demo/README.md"), Uint8Array.from([0xff, 0xfe, 0x41]) as Uint8Array<ArrayBuffer>);
+    const tree = treeOf(files);
+    await tree.refresh();
+    tree.press("README.md");
+    await vi.waitUntil(() => tree.state.get().preview?.load.kind === "failed");
+    expect(tree.state.get().preview?.load).toEqual({ kind: "failed", problem: "notText" });
+
+    files.write(path("/srv/demo/README.md"), "ok\0still\n");
+    tree.press("docs");
+    tree.press("README.md");
+    await vi.waitUntil(() => tree.state.get().preview?.load.kind === "failed");
+    expect(tree.state.get().preview?.load).toEqual({ kind: "failed", problem: "notText" });
+    tree.dispose();
+  });
+
+  test("長すぎる本文は切って、切ったことを伝える。色は付けない", async () => {
+    const files = treeFiles();
+    files.write(path("/srv/demo/README.md"), "a".repeat(MAX_PREVIEW_CHARS + 10));
+    const tree = treeOf(files);
+    await tree.refresh();
+    tree.press("README.md");
+    await untilRead(tree);
+    const load = tree.state.get().preview?.load;
+    expect(load?.kind === "read" && [load.value.text.length, load.value.cut]).toEqual([MAX_PREVIEW_CHARS, true]);
+    expect(coloured).toEqual([]);
     tree.dispose();
   });
 
