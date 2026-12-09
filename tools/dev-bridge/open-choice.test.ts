@@ -331,27 +331,23 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.keyboard.press("Escape");
   });
 
-  test("iPhone: パスを長押しすると下からシートが出て、重ねビューアーを開いて閉じられる", async () => {
+  test("iPhone: パスをタップすると下からシートが出て、重ねビューアーを開いて閉じられる", async () => {
     await openPage(DEVICES.iphone);
 
+    // 開き方の窓は、パスのタップで出す（長押しは、ほかの文字と同じく選ぶ。touch-select.test.ts）。
     const { x, y } = await cellPoint(1, 5);
     await page.evaluate(
       ({ x, y }) => {
         const target = document.querySelector(".xterm") as HTMLElement;
         const touch = new Touch({ identifier: 1, target, clientX: x, clientY: y, pageX: x, pageY: y });
-        target.dispatchEvent(new TouchEvent("touchstart", { touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true }));
+        const of = (name: string, touches: Touch[]) =>
+          new TouchEvent(name, { touches, targetTouches: touches, changedTouches: [touch], bubbles: true, cancelable: true });
+        target.dispatchEvent(of("touchstart", [touch]));
+        target.dispatchEvent(of("touchend", []));
       },
       { x, y },
     );
     await page.waitForSelector(".dialog.open-choice.sheet .choice-option:nth-child(3)");
-    await page.evaluate(
-      ({ x, y }) => {
-        const target = document.querySelector(".xterm") as HTMLElement;
-        const touch = new Touch({ identifier: 1, target, clientX: x, clientY: y, pageX: x, pageY: y });
-        target.dispatchEvent(new TouchEvent("touchend", { touches: [], targetTouches: [], changedTouches: [touch], bubbles: true, cancelable: true }));
-      },
-      { x, y },
-    );
     await shoot("iphone-choice-sheet");
 
     await page.locator(".dialog.open-choice.sheet .choice-option:first-child").click();

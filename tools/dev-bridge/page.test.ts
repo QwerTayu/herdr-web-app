@@ -616,14 +616,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
         expect(await focusAfter("Keyboard")).toBe("BODY");
         await page.waitForSelector(`${key("Keyboard")}[aria-pressed=false]`);
+        // 端末を触っても出ない。打つ先になるだけ（フォーカスは移るが、キーボードは出ない）。
         await tap(".xterm-screen");
+        await pause(200);
+        expect(await stateOf("Keyboard", "aria-pressed")).toBe("false");
+        await press("Keyboard");
         await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
       });
 
       test("OS がキーボードをしまっただけで、欄がフォーカスされたままでも、状態が合い、1 度で出る", async () => {
         await openPage(DEVICES.iphone);
         await choose("t1");
-        await tap(".xterm-screen");
+        await press("Keyboard");
         await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
         // iPhone の Safari が、ファイルを選ぶメニューを出したときの知らせ。
         await page.$eval(TERMINAL, (node) => node.dispatchEvent(new (node.ownerDocument as any).defaultView.FocusEvent("blur")));
@@ -1026,6 +1030,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await openPage(DEVICES.ipad);
       await choose("t1");
       await tap(".xterm-screen");
+      await press("Keyboard");
       const notify = (type: string) =>
         page.$eval(
           TERMINAL,
