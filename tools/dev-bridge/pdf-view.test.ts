@@ -220,7 +220,11 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       expect(await texts(".slot .head .name")).toEqual(["claude", "ja.pdf"]);
       expect(await textOf(".viewer .head small")).toMatch(new RegExp(`^${DISK}　1 page　1 KB$`));
       // 3 行目（日本語だけの行）の帯に、字が描かれている。行の頭は、上から 120 + 36 * 2 pt。
-      expect(await inkIn(1, (120 + 72 - 26) / 842, (120 + 72 + 6) / 842)).toBeGreaterThan(300);
+      // PDF にフォントを埋めていないので、どの字形で描くかはマシンが持つ日本語のフォントで決まり、
+      // 黒い画素の数も変わる（macOS で 639、Linux で 282 から 635）。数そのものではなく、
+      // 12 字ぶんが確かに塗られていること（1 字あたり 8 画素）と、字のない帯が白いことで見る。
+      expect(await inkIn(1, (120 + 72 + 40) / 842, (120 + 72 + 100) / 842)).toBe(0);
+      expect(await inkIn(1, (120 + 72 - 26) / 842, (120 + 72 + 6) / 842)).toBeGreaterThan(12 * 8);
       const pdfjs = served.filter(([url]) => url.startsWith("/pdfjs/"));
       expect(pdfjs).toContainEqual([`/pdfjs/${PDFJS_VERSION}/cmaps/UniJIS-UCS2-H.bcmap`, 200]);
       expect(served.filter(([, status]) => status !== 200)).toEqual([]);

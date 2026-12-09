@@ -46,6 +46,12 @@ export type NewMenuControl = {
 /** 指で押す画面（iPhone・iPad）。ソフトキーボードに Esc がないので、押してClose・作るボタンを出す。 */
 const touch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
 
+/**
+ * 指だけの画面。指でもマウスでも押せる画面（タッチのノート PC）は、ここには入らない。
+ * ポインタを 1 つも持たない画面（キーボードだけ）も、指だけの画面ではない。
+ */
+const fingersOnly = (): boolean => touch() && !matchMedia("(any-pointer: fine)").matches;
+
 /** Cmd+T と Cmd+N を受ける窓か。開いている間は変わらないので、初めに 1 度だけ調べる。 */
 let appKeysCache: boolean | null = null;
 const appKeys = (): boolean => (appKeysCache ??= takesAppKeys(thisWindow()));
@@ -179,7 +185,7 @@ function Menu({ workspace, target, anchor, sheet, close, actions }: MenuProps) {
   const { sources } = useStore(workspace.state);
   const root = useRef<HTMLDivElement>(null);
   const check = target ? (checks.get(target.machine) ?? { installed: null, checking: false, failed: false }) : { installed: null, checking: false, failed: false };
-  const digits = !sheet && matchMedia("(any-pointer: fine)").matches;
+  const digits = !sheet && !fingersOnly();
   const machines = sources.map(({ name, online }) => ({ name, online }));
   const rows = menuRows({ machine: target?.machine ?? null, check, machines, appKeys: appKeys(), digits });
 

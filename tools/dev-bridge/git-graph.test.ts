@@ -151,6 +151,17 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
     const { x, y, width, height } = await rectOf(selector);
     await page.touchscreen.tap(x + width / 2, y + height / 2);
   };
+  /**
+   * 指で 1 回なぞって、上へ送る。`Input.synthesizeScrollGesture` は、Linux の headless の Chrome
+   * では指の入力を作れず、1 画素も動かないので、ほかのテストと同じく touch の出来事を送る。
+   */
+  const swipeUp = async (selector: string, distance: number) => {
+    const { x, y, width, height } = await rectOf(selector);
+    const from = y + height * 0.85;
+    await page.touchscreen.touchStart(Math.round(x + width / 2), Math.round(from));
+    for (let moved = 20; moved <= distance; moved += 20) await page.touchscreen.touchMove(Math.round(x + width / 2), Math.round(from - moved));
+    await page.touchscreen.touchEnd();
+  };
   const logs = () => gitCommands().filter((command) => command === "log").length;
   const shoot = async (name: string) => {
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) as `${string}.png` });
@@ -363,17 +374,9 @@ describe.skipIf(!existsSync(CHROME))("git-graph", { timeout: 40_000 }, () => {
         };
         requestAnimationFrame(frame);
       })()`);
-      const { x, y, width, height } = await rectOf(".git-list");
+      const { height } = await rectOf(".git-list");
       const bottom = () => page.$eval(".git-list", (list) => list.scrollTop + list.clientHeight >= list.scrollHeight - 2);
-      for (let swipe = 0; swipe < 60 && !(await bottom()); swipe++) {
-        await cdp.send("Input.synthesizeScrollGesture", {
-          x: Math.round(x + width / 2),
-          y: Math.round(y + height * 0.85),
-          yDistance: -Math.round(height * 0.7),
-          speed: 3000,
-          gestureSourceType: "touch",
-        });
-      }
+      for (let swipe = 0; swipe < 60 && !(await bottom()); swipe++) await swipeUp(".git-list", Math.round(height * 0.7));
       expect(await bottom()).toBe(true);
       const seen = (await page.evaluate(`(() => { window.seen.done = true; return window.seen; })()`)) as { gaps: number[]; tasks: number[]; rows: number };
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
