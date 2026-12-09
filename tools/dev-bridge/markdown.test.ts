@@ -1050,6 +1050,28 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     }
   });
 
+  test("Marp スライドのリンクは押せず、行き先を文字で見せる（スライドが消えない）", async () => {
+    const deck = ["---", "marp: true", "---", "# リンクのスライド", "", "[例のページ](https://example.com/page)", ""].join("\n");
+    writeFileSync(onDisk("docs/marp-link.md"), deck);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/marp-link.md")));
+
+    await openSpace(DEVICES.desktop);
+    await page.waitForSelector(".marp-view iframe.marp-iframe");
+    const srcdoc = await page.$eval("iframe.marp-iframe", (el) => el.getAttribute("srcdoc") ?? "");
+    expect(srcdoc).toContain("リンクのスライド");
+    // 行き先は、押せない文字と title で見せる。href は残さない。
+    expect(srcdoc).toContain("例のページ (https://example.com/page)");
+    expect(srcdoc).toContain('title="https://example.com/page"');
+    expect(srcdoc).not.toContain("<a href");
+
+    // 押しても、iframe はどこへも動かず、スライドのまま（外へのリクエストと CSP 違反は afterEach で見る）。
+    const frame = await (await page.$(".marp-view iframe.marp-iframe"))?.contentFrame();
+    expect(await frame?.$eval("a", (el) => el.getAttribute("href"))).toBeNull();
+    await frame?.click("a");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await frame?.$eval("h1", (el) => el.textContent)).toBe("リンクのスライド");
+  });
+
   test("Marp スライドが上限を超えるときは先頭だけを描き、枚数の上限を知らせる", async () => {
     const manySlides = `---\nmarp: true\n---\n${Array.from({ length: MAX_MARP_SLIDES + 5 }, (_, i) => `# Slide ${i + 1}`).join("\n---\n")}`;
     writeFileSync(onDisk("docs/marp-many.md"), manySlides);

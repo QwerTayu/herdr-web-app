@@ -244,13 +244,17 @@ export function sanitizeMarpSlideHtml(slideHtml: string): string {
       }
       if (lower === "href") {
         const val = attr.value.trim();
-        const isAnchor = tag === "a";
-        if (isAnchor) {
-          if (!/^https?:\/\//i.test(val)) {
-            element.removeAttributeNS(attr.namespaceURI, attr.localName);
-          }
-        } else if (!val.startsWith("#")) {
-          element.removeAttributeNS(attr.namespaceURI, attr.localName);
+        if (tag !== "a") {
+          if (!val.startsWith("#")) element.removeAttributeNS(attr.namespaceURI, attr.localName);
+          continue;
+        }
+        // リンクは押せないようにする。sandbox の iframe が自分を移ろうとして親の CSP に止められ、
+        // スライドがブラウザのエラー画面に置き換わる（CSP がなければ、外のページが iframe に開く）。
+        // 代わりに、行き先を title と文字で見せる。
+        element.removeAttributeNS(attr.namespaceURI, attr.localName);
+        if (/^https?:\/\//i.test(val)) {
+          element.setAttribute("title", val);
+          element.append(parsed.createTextNode(` (${val})`));
         }
         continue;
       }
