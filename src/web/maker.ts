@@ -69,7 +69,7 @@ export function doArgv(command: "tab.new" | "space.new" | "tab.close", args: Rea
 
 /**
  * アプリにタブを閉じてもらうコマンド。`id` は、`tab.new` の `space` と同じく、アプリでのそのタブの呼び名。
- * 引数の形は herdr-app v0.1.18 の docs/commands.md（`id` と `confirmed`）と src/window.rs で確かめた。
+ * 引数の形は herdr-app v0.1.21 の docs/commands.md（`id` と `confirmed`）と src/window.rs で確かめた。
  *
  * `confirmed` を付ける。その space の最後のタブだと、アプリは `space.close` に回し、`herdr-app do`（人ではない）
  * には `confirmed: true` を求めて断るため。Mac のアプリは人に聞くが、ブラウザからは聞けない。
@@ -81,15 +81,19 @@ export function closeCommand(tab: string, { prefix }: AppRoute): readonly string
 /**
  * アプリに渡すコマンド。`route.prefix` は、アプリでの `wanted.machine` の呼び名と `/`。
  *
- * `focus` は渡さない。アプリは、渡されなければ `true` として、足したものを Mac の画面にも出す
- * （herdr-app v0.1.18 の src/window.rs の `focus`）。アプリ自身のメニュー（`defaults/mods/new-menu/main.js`）も
- * 渡していないので、ブラウザから足しても、アプリで足したときと同じになる。
+ * `name` と `focus` は渡さない。アプリ自身のメニュー（`defaults/mods/new-menu/main.js`）も渡していないので、
+ * ブラウザから足しても、アプリで足したときと同じになる。
+ *
+ * エージェントのタブに名前を付けないのは、名前のないタブの帯が、動いているプログラムに従うため。エージェントが
+ * 終わると、またシェルの名前に戻る（herdr-app v0.1.21 の defaults/AGENTS.md と defaults/mods/new-menu/main.js）。
+ * `focus` は、渡されなければアプリが `true` として、足したものを Mac の画面にも出す
+ * （herdr-app v0.1.21 の src/window.rs の `focus`）。
  */
 export function appCommand(wanted: Wanted, { prefix }: AppRoute): readonly string[] {
   const folder = wanted.folder === null ? {} : { folder: wanted.folder };
   if (wanted.kind === "space") return doArgv("space.new", { machine: prefix.slice(0, -1), ...folder });
   const { space, agent } = wanted;
-  const program = agent ? { name: agent.name, argv: agent.argv } : {};
+  const program = agent ? { argv: agent.argv } : {};
   return doArgv("tab.new", { space: `${prefix}${space.id}`, ...program, ...folder });
 }
 

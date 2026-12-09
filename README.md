@@ -13,7 +13,7 @@ The versions below are the upstream versions this repository was checked against
 | Upstream | Verified version | What it is |
 |---|---|---|
 | [herdr-core](https://github.com/herdrdev/herdr-core) | `v0.1.23` | The terminal server on each machine. The Hub runs `hc connect` over SSH |
-| [Herdr app](https://github.com/herdrdev/herdr-app) | `v0.1.18` | The desktop app that owns the spaces, tabs and splits, and the program icon table that `src/web/programs.json` copies |
+| [Herdr app](https://github.com/herdrdev/herdr-app) | `v0.1.21` | The desktop app that owns the spaces, tabs and splits, and the program icon table that `src/web/programs.json` copies |
 
 You also need:
 

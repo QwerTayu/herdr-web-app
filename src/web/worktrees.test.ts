@@ -39,7 +39,37 @@ describe("リポジトリ", () => {
     expect(readRepo(cut("/home/me/wt/x\n"), ok("/home/me/code/app/.git\n"))).toBeNull();
     expect(readRepo(ok("/home/me/wt/x\n"), cut("/home/me/code/app/.git\n"))).toBeNull();
   });
+
+  test("git の外ではない失敗（safe.directory など）は、git の言葉のまま伝える", () => {
+    const dubious = { ...failed, stderr: "fatal: detected dubious ownership in repository at '/code/app'" };
+    expect(thrownBy(() => readRepo(dubious, dubious))).toBe("fatal: detected dubious ownership in repository at '/code/app'");
+    const noWorkTree = { ...failed, stderr: "fatal: this operation must be run in a work tree" };
+    expect(thrownBy(() => readRepo(ok("/code/app\n"), noWorkTree))).toBe("fatal: this operation must be run in a work tree");
+  });
+
+  test("何も言わずに失敗したら、動かした git を伝える", () => {
+    const quiet = { ...failed, stderr: "" };
+    expect(thrownBy(() => readRepo(quiet, quiet))).toBe("git rev-parse --show-toplevel failed.");
+    expect(thrownBy(() => readRepo(ok("/code/app\n"), quiet))).toBe("git rev-parse --git-common-dir failed.");
+  });
+
+  test("長すぎる言葉は切って伝える", () => {
+    const long = { ...failed, stderr: `fatal: ${"x".repeat(500)}` };
+    const message = thrownBy(() => readRepo(long, long));
+    expect(message).toHaveLength(301);
+    expect(message.endsWith("…")).toBe(true);
+  });
 });
+
+/** `run` が投げた言葉。投げなければ落とす。 */
+function thrownBy(run: () => unknown): string {
+  try {
+    run();
+  } catch (thrown) {
+    return thrown instanceof Error ? thrown.message : String(thrown);
+  }
+  throw new Error("投げるはずのものが、投げなかった。");
+}
 
 describe("ブランチの名前", () => {
   test("空と、- で始まる名前は、git に渡す前に断る", () => {
@@ -185,6 +215,30 @@ describe("worktree を作る", () => {
   test("一覧の出力が途中で切れていたら、切れた一覧を出さずに空にする", async () => {
     const cut = fakeExec({ worktree: { stdout: "worktree /code/app\nbranch refs/heads/ma", truncated: true } });
     expect(await listCheckouts(cut.exec, REPO)).toEqual([]);
+  });
+
+  test("git worktree list の失敗（safe.directory など）は、git の言葉のまま伝える", async () => {
+    const failing = fakeExec({ worktree: { code: 128, stderr: "fatal: detected dubious ownership in repository at '/code/app'\n" } });
+    await expect(listCheckouts(failing.exec, REPO)).rejects.toThrow("fatal: detected dubious ownership in repository at '/code/app'");
+    const quiet = fakeExec({ worktree: { code: 128 } });
+    await expect(listCheckouts(quiet.exec, REPO)).rejects.toThrow("git worktree list failed.");
+  });
+
+  test("ブランチの時刻だけが読めなければ、一覧は出す", async () => {
+    const half = fakeExec({ worktree: { stdout: "worktree /code/app\nbranch refs/heads/main" }, "for-each-ref": { code: 128, stderr: "fatal: oops" } });
+    expect(await listCheckouts(half.exec, REPO)).toEqual([{ path: "/code/app", branch: "main", main: true, at: 0 }]);
+  });
+
+  test("一覧とブランチの時刻は、並べて問い合わせる", async () => {
+    const order: string[] = [];
+    const exec: Exec = async (argv) => {
+      order.push(`始 ${argv[1]}`);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      order.push(`終 ${argv[1]}`);
+      return { code: 0, stdout: "", stderr: "", timedOut: false, truncated: false };
+    };
+    await listCheckouts(exec, REPO);
+    expect(order).toEqual(["始 worktree", "始 for-each-ref", "終 worktree", "終 for-each-ref"]);
   });
 
   test("git worktree add の失敗は、git の言葉のまま出す。時間切れは、そう出す", async () => {

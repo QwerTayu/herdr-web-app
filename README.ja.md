@@ -13,7 +13,7 @@
 | 上流 | 確かめた版 | 何か |
 |---|---|---|
 | [herdr-core](https://github.com/herdrdev/herdr-core) | `v0.1.23` | 各マシンの端末のサーバー。Hub が SSH の先で `hc connect` を動かす |
-| [Herdr アプリ](https://github.com/herdrdev/herdr-app) | `v0.1.18` | space・タブ・分割を持つデスクトップアプリ。`src/web/programs.json` が写しているプログラムの表も、このアプリのもの |
+| [Herdr アプリ](https://github.com/herdrdev/herdr-app) | `v0.1.21` | space・タブ・分割を持つデスクトップアプリ。`src/web/programs.json` が写しているプログラムの表も、このアプリのもの |
 
 ほかに要るもの:
 
