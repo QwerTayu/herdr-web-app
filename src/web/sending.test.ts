@@ -537,7 +537,7 @@ describe("選んでいる間に", () => {
   test("画面が 5 分より長く隠れて接続を休んでも、戻ったら、選んだ端末に送る", async () => {
     await open("t1");
     // カメラなどが画面を覆っている。
-    machine.pause();
+    machine.pause("hidden");
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     pane.files.send([text("photo.txt")]);
     expect(state()).toEqual({ kind: "waiting", total: 1 });

@@ -72,7 +72,8 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(problems).toEqual([]);
   });
 
-  async function openPage(viewport: Viewport, platform = "MacIntel"): Promise<void> {
+  /** `idleMs` は、人の操作がないときに休ませるまでの時間。渡したときだけ、本物の 30 分より短くする。 */
+  async function openPage(viewport: Viewport, platform = "MacIntel", idleMs?: number): Promise<void> {
     page = await (await browser.createBrowserContext()).newPage();
     page.setDefaultTimeout(10_000);
     problems = [];
@@ -84,6 +85,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await page.setViewport(viewport);
     await page.setUserAgent({ platform });
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
+    if (idleMs) await page.evaluateOnNewDocument(`globalThis.herdrIdleMs = ${idleMs}`);
     await page.goto(bridge.url);
   }
 
@@ -2105,6 +2107,45 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(() => line.typed(channel) === "/state/files/t1/a.txt ");
         expect(await page.evaluate("document.activeElement === document.body")).toBe(true);
       });
+    });
+  });
+
+  describe("人の操作がない間", () => {
+    /** 休ませるまでの時間。Chrome が込み合っても、操作と操作の間には届かない長さ。 */
+    const IDLE = 5_000;
+    // 分の数だけは、縮めた時間から出る（本番は 30）。
+    const NOTICE = 'document.body.innerText.includes("minutes without activity. Touch or press any key to reconnect.")';
+
+    /** 休むまで待って、そのあと `act` で起こす。戻った先の端末のチャネルを返す。 */
+    async function restThenWake(act: () => unknown): Promise<number> {
+      await page.waitForFunction(NOTICE, { timeout: IDLE + 10_000 });
+      const before = line;
+      await act();
+      await until(() => line !== before && line.attaches.length > 0);
+      expect(line.attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+      const channel = await accept("t1");
+      await page.waitForFunction(`!(${NOTICE})`);
+      return channel;
+    }
+
+    test("操作がないと休んで知らせが出る。キーで戻り、そのキーは端末に送らない", async () => {
+      await openPage(DEVICES.desktop, "MacIntel", IDLE);
+      const channel = await choose("t1");
+      await page.keyboard.type("ls");
+      await until(() => line.typed(channel) === "ls");
+
+      const next = await restThenWake(() => page.keyboard.press("x"));
+      // 起こしたキーが端末に届いていれば、ここで "xy" になる。
+      await page.keyboard.type("y");
+      await until(() => line.typed(next) === "y");
+      await pause(300);
+      expect(line.typed(next)).toBe("y");
+    });
+
+    test("タップでも戻る", async () => {
+      await openPage(DEVICES.iphone, "MacIntel", IDLE);
+      await choose("t1");
+      await restThenWake(() => tap(".stage"));
     });
   });
 });

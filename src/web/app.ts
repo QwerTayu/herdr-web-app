@@ -1,6 +1,6 @@
 import { forgetAgentChecks } from "./agents.ts";
 import { type Barred, type Browsers, fetchMachines, registerBrowser, signOut, unregisterBrowsers } from "./hub.ts";
-import { Machine, retryDelay } from "./machine.ts";
+import { Machine, type RestReason, retryDelay } from "./machine.ts";
 import { currentSelection, forgetLast, forgetSelection, resumeLast } from "./navigation.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
@@ -43,10 +43,21 @@ export type Attempt =
  */
 const CHECK_MS = 5 * 60_000;
 /**
- * ファイルを送っているマシンは、送り終わるまで切らない。送れなくなっていても切れるように、隠れてから
- * この回数だけ調べたら（30 分）切る。1 日の上限の 2% ほどで、1 Mbps の回線でも 100 MB あまりを送れる。
+ * 人の操作がこれだけなければ、画面が見えていても、隠れたときと同じように接続を切る。見えている画面を
+ * 放置したり、いくつものタブで開いたままにしても、1 日の上限を使い切らないようにするため。
+ * ブラウザでの確かめだけが、画面を読み込む前に `herdrIdleMs` を置いて、短くする。
  */
-const MAX_CHECKS = 6;
+export const IDLE_MS = (globalThis as { herdrIdleMs?: number }).herdrIdleMs ?? 30 * 60_000;
+/**
+ * ファイルを送っているマシンは、送り終わるまで切らない。送れなくなっていても切れるように、休ませ始めてから
+ * これだけたったら切る。1 日の上限の 2% ほどで、1 Mbps の回線でも 100 MB あまりを送れる。
+ */
+const SENDING_MS = 30 * 60_000;
+/**
+ * 人がこのページを触ったと数える出来事。端末の出力、git-graph や files の読み直し、合図は入らない。
+ * window で捕まえるので、端末やボタンに届く前に見える。
+ */
+const TOUCHES = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"] as const;
 
 /** 人が頼んだ、登録を外すこと。 */
 type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
@@ -62,6 +73,9 @@ export class App {
   /** 画面が隠れるか、見えるたびに、数え直す。 */
   #checking: ReturnType<typeof setInterval> | undefined;
   #checks = 0;
+  /** 最後に人がこのページを触った時刻。画面が見えるようになったのも、触ったと数える。 */
+  #touchedAt = Date.now();
+  #idling: ReturnType<typeof setTimeout> | undefined;
   /** 外せたかどうかが、まだわからないもの。答えが届かなくても、Hub では外れていることがある。ページを開き直すと忘れる。 */
   #unregistering: Unregistering | null = null;
 
@@ -75,6 +89,7 @@ export class App {
     addEventListener("popstate", () => this.#follow(false));
     addEventListener("online", () => this.wake());
     addEventListener("pageshow", () => this.wake());
+    for (const type of TOUCHES) addEventListener(type, (event) => this.#operate(event), { capture: true });
     document.addEventListener("visibilitychange", () => this.#followVisibility());
     this.#followVisibility();
     void this.#load();
@@ -145,8 +160,50 @@ export class App {
     const state = this.#state.get();
     // つなぎ直す前に聞く。つなぎ直しを断られてからでは、前の中身がその分長く見える。
     void this.#confirm();
-    if (state.kind === "ready") for (const machine of state.workspace.machines) machine.wake();
+    // 操作がなくて休んでいる間は、ネットワークが戻っただけではつなぎ直さない。人が触るまで待つ。
+    if (state.kind === "ready" && !this.#isIdle()) for (const machine of state.workspace.machines) machine.wake();
     if (state.kind === "unreachable") void this.#load();
+  }
+
+  /** 人がこのページを触った。休んでいたら、すぐにつなぎ直す。 */
+  #operate(event: Event): void {
+    if (!this.#touched()) return;
+    // つなぎ直すきっかけになったキーは、端末に送らない。打った文字が、つなぎ直しの途中で消えたり、
+    // 二重になったりしないように。打つ先が切れていなければ、そのまま使えるので送る。
+    if (event.type === "keydown" && this.#isTypingToPaused()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    this.wake();
+  }
+
+  /** 今打っている端末のマシンを、切ってあるか。ファイルを送っていて休ませられなかったマシンは、つながったまま。 */
+  #isTypingToPaused(): boolean {
+    const state = this.#state.get();
+    if (state.kind !== "ready") return false;
+    return state.workspace.panes.active?.target.machine.state.get().kind === "paused";
+  }
+
+  /** 人がこのページを触った。それまで休ませていたなら true。 */
+  #touched(): boolean {
+    const resting = this.#isIdle();
+    this.#touchedAt = Date.now();
+    this.#watchIdle();
+    return resting;
+  }
+
+  /** 操作がないまま `IDLE_MS` たったら休ませる。たっていなければ、たつころにもう一度見る。 */
+  #watchIdle(): void {
+    clearTimeout(this.#idling);
+    const left = this.#touchedAt + IDLE_MS - Date.now();
+    // 一覧をまだ読めていなければ、切る接続もない。そのあとは `CHECK_MS` ごとの調べが引き受ける。
+    if (left <= 0) return this.#rest();
+    this.#idling = setTimeout(() => this.#watchIdle(), left);
+  }
+
+  /** 人の操作がないまま、休ませる時間がたったか。 */
+  #isIdle(): boolean {
+    return Date.now() - this.#touchedAt >= IDLE_MS;
   }
 
   #followVisibility(): void {
@@ -158,20 +215,30 @@ export class App {
       void this.#confirm();
     }, CHECK_MS);
     if (document.visibilityState !== "visible") return;
+    // 画面が見えるようになったのは、人がこのページに戻ってきたということ。
+    this.#touched();
     this.wake();
     // 隠れている間は、見ていないので既読にしない。戻ってきたら、見えているものを既読にする。
     const state = this.#state.get();
     if (state.kind === "ready") state.workspace.markSeen();
   }
 
-  /** 5 分より長く隠れていれば、使っていない接続を切る。 */
+  /** 画面が 5 分より長く隠れているか、人の操作が 30 分ないなら、使っていない接続を切る。 */
   #rest(): void {
     const state = this.#state.get();
-    // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
-    if (state.kind !== "ready" || document.visibilityState === "visible" || this.#checks === 0) return;
+    const reason = this.#restReason();
+    if (state.kind !== "ready" || !reason) return;
     const { machines, panes } = state.workspace;
-    const inUse = this.#checks < MAX_CHECKS ? panes.sendingTo.get() : new Set();
-    for (const machine of machines) if (!inUse.has(machine)) machine.pause();
+    const restingFor = reason === "hidden" ? this.#checks * CHECK_MS : Date.now() - this.#touchedAt - IDLE_MS;
+    const inUse = restingFor < SENDING_MS ? panes.sendingTo.get() : new Set();
+    for (const machine of machines) if (!inUse.has(machine)) machine.pause(reason);
+  }
+
+  /** 休ませるわけ。まだ休ませないなら null。隠れているほうが早く切るので、そちらを先に見る。 */
+  #restReason(): RestReason | null {
+    // 止まっていたページでは、遅れたタイマーが、見えるようになった知らせより先に動くことがある。
+    if (document.visibilityState !== "visible") return this.#checks === 0 ? null : "hidden";
+    return this.#isIdle() ? "idle" : null;
   }
 
   /**

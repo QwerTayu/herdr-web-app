@@ -117,6 +117,11 @@ const setVisibility = (visibility: "visible" | "hidden") => {
   browserDocument.visibilityState = visibility;
   browserDocument.dispatchEvent(new Event("visibilitychange"));
 };
+/** 人がこのページを触った。既定は、画面を押したとき。 */
+const touch = (event: Event = new Event("pointerdown", { cancelable: true })) => {
+  page.dispatchEvent(event);
+  return event;
+};
 
 describe("マシンの一覧", () => {
   test("Hub にある全部のマシンに、別々につなぐ", async () => {
@@ -599,7 +604,11 @@ describe("Hub に入れてもらえなくなったら", () => {
         asked++;
         return { ok: false, status: 401 };
       };
-      await vi.advanceTimersByTimeAsync(60 * MINUTE);
+      // 人が触っている間は、つながったまま。
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(20 * MINUTE);
+        touch();
+      }
       expect(asked).toBe(0);
     });
   });
@@ -720,13 +729,6 @@ describe("画面が隠れている間", () => {
     expect(boxSocket.closedByPage).toBe(false);
   });
 
-  // 24 時間分のタイマーを動かすので、込み合ったマシンでは 5 秒を超える。
-  test("見えている間は、使っていなくても切らない", { timeout: 60_000 }, async () => {
-    const { boxSocket } = await startReady();
-    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
-    expect(boxSocket.closedByPage).toBe(false);
-  });
-
   test("止まっていたページで、見えた知らせより先に遅れたタイマーが動いても、切らない", async () => {
     const { boxSocket } = await startReady();
     setVisibility("hidden");
@@ -752,6 +754,160 @@ describe("画面が隠れている間", () => {
     expect(hub.sockets).toHaveLength(2);
     setVisibility("visible");
     expect(openSockets()).toBe(2);
+  });
+});
+
+describe("人の操作がない間", () => {
+  const IDLE = 30 * MINUTE;
+
+  /** 端末を 1 つ開き、core が答えたところ。 */
+  async function watching() {
+    const started = await startReady();
+    const pane = await started.choose("t1");
+    const attach = started.boxSocket.attaches[0];
+    attach?.accept();
+    await settle();
+    return { ...started, pane, channel: attach?.channel ?? 0 };
+  }
+
+  test("操作がないまま 30 分たったら、見えていても休ませる", async () => {
+    const { box, asleep, boxSocket } = await startReady();
+    await vi.advanceTimersByTimeAsync(IDLE - 1);
+    expect(boxSocket.closedByPage).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([box, asleep].map(({ state }) => state.get())).toEqual([
+      { kind: "paused", reason: "idle" },
+      { kind: "paused", reason: "idle" },
+    ]);
+    expect(boxSocket.closedByPage).toBe(true);
+  });
+
+  test("30 分たつ前に操作があれば、そこから数え直す", async () => {
+    const { box, boxSocket } = await startReady();
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(IDLE - MINUTE);
+      touch();
+    }
+    expect([boxSocket.closedByPage, box.state.get().kind]).toEqual([false, "online"]);
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(box.state.get()).toEqual({ kind: "paused", reason: "idle" });
+  });
+
+  test.each(["keydown", "pointerdown", "pointermove", "wheel", "touchstart"])("%s は、操作に数える", async (type) => {
+    const { box } = await startReady();
+    await vi.advanceTimersByTimeAsync(IDLE - MINUTE);
+    touch(new Event(type, { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(box.state.get().kind).toBe("online");
+  });
+
+  // 24 時間分のタイマーを動かすので、込み合ったマシンでは 5 秒を超える。
+  test("ときどき触っていれば、1 日たっても切らない", { timeout: 60_000 }, async () => {
+    const { boxSocket } = await startReady();
+    for (let i = 0; i < 50; i++) {
+      await vi.advanceTimersByTimeAsync(IDLE - MINUTE);
+      touch();
+    }
+    expect(boxSocket.closedByPage).toBe(false);
+  });
+
+  test("端末の出力と、30 秒の合図では、休むのを延ばさない", async () => {
+    const { box, boxSocket, channel } = await watching();
+    for (let i = 0; i < 29; i++) {
+      boxSocket.data(channel, "x");
+      await vi.advanceTimersByTimeAsync(MINUTE);
+    }
+    expect(box.state.get().kind).toBe("online");
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(box.state.get()).toEqual({ kind: "paused", reason: "idle" });
+  });
+
+  test("休んだあと、操作でつなぎ直して、見ていた端末に resumed で戻る", async () => {
+    const { pane, box } = await watching();
+    await vi.advanceTimersByTimeAsync(IDLE);
+    expect(box.state.get()).toEqual({ kind: "paused", reason: "idle" });
+
+    // ネットワークが戻っただけでは、つなぎ直さない。
+    const before = hub.sockets.length;
+    page.dispatchEvent(new Event("online"));
+    await settle();
+    expect(hub.sockets).toHaveLength(before);
+
+    touch();
+    const socket = hub.sockets[before];
+    socket?.open();
+    await settle();
+    expect(socket?.attaches).toMatchObject([{ terminal: "t1", resumed: true }]);
+    socket?.attaches[0]?.accept();
+    await settle();
+    expect(pane.state.get()).toMatchObject({ kind: "open" });
+    expect(box.state.get().kind).toBe("online");
+  });
+
+  test("つなぎ直すきっかけになったキーは、端末に送らない", async () => {
+    await watching();
+    const reached: string[] = [];
+    // 端末の画面もボタンも、window より内側で受け取る。
+    page.addEventListener("keydown", () => reached.push("key"), { capture: true });
+
+    await vi.advanceTimersByTimeAsync(IDLE);
+    const key = touch(new Event("keydown", { cancelable: true }));
+    expect([key.defaultPrevented, reached]).toEqual([true, []]);
+
+    const socket = hub.latest;
+    socket.open();
+    await settle();
+    socket.attaches[0]?.accept();
+    await settle();
+    expect(socket.typed(socket.attaches[0]?.channel ?? 0)).toBe("");
+  });
+
+  test("休んでいないときのキーは、そのまま端末に届く", async () => {
+    await watching();
+    const reached: string[] = [];
+    page.addEventListener("keydown", () => reached.push("key"), { capture: true });
+    const key = touch(new Event("keydown", { cancelable: true }));
+    expect([key.defaultPrevented, reached]).toEqual([false, ["key"]]);
+  });
+
+  describe("ファイルを送っていれば", () => {
+    /** 送り始めてから、誰も触らなくなった。core は、届いたかたまりに答えていない。 */
+    async function sendThenLeave() {
+      const { pane, box, boxSocket, channel } = await watching();
+      hub.files.holding = true;
+      pane.files.send([{ file: new File(["x"], "a.txt"), isFolder: false }]);
+      await vi.waitUntil(() => hub.files.received > 0);
+      return { pane, box, boxSocket, channel };
+    }
+
+    test("そのマシンだけは 30 分たっても切らず、送り終えたら、すぐに切る", async () => {
+      const { box, boxSocket, channel } = await sendThenLeave();
+      await vi.advanceTimersByTimeAsync(IDLE + 5 * MINUTE);
+      expect(box.state.get().kind).toBe("online");
+      hub.files.release();
+      await settle();
+      expect(boxSocket.typed(channel)).toBe("/state/files/t1/a.txt ");
+      expect(box.state.get()).toEqual({ kind: "paused", reason: "idle" });
+    });
+
+    test("切れていないので、30 分すぎに押したキーは、そのまま端末に届く", async () => {
+      const { boxSocket } = await sendThenLeave();
+      await vi.advanceTimersByTimeAsync(IDLE + 5 * MINUTE);
+      const reached: string[] = [];
+      page.addEventListener("keydown", () => reached.push("key"), { capture: true });
+      const key = touch(new Event("keydown", { cancelable: true }));
+      expect([key.defaultPrevented, reached]).toEqual([false, ["key"]]);
+      expect(boxSocket.closedByPage).toBe(false);
+    });
+
+    test("送れないまま 30 分たったら切る", async () => {
+      const { pane, box } = await sendThenLeave();
+      await vi.advanceTimersByTimeAsync(IDLE + 25 * MINUTE);
+      expect(box.state.get().kind).toBe("online");
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      expect(box.state.get()).toEqual({ kind: "paused", reason: "idle" });
+      expect(pane.files.state.get()).toMatchObject({ kind: "failed", failures: [{ name: "a.txt", why: "disconnected" }] });
+    });
   });
 });
 

@@ -284,7 +284,7 @@ describe("足して開く", () => {
   });
 
   test("足す先のマシンとつながっていなければ、何も頼まずに知らせる", async () => {
-    machines[1]?.pause();
+    machines[1]?.pause("hidden");
     expect(await maker.make(claudeTab("server"))).toBe(false);
     expect(hub.exec.calls).toEqual([]);
     expect(maker.state.get()).toEqual({ kind: "failed", message: "Can't add: not connected to server." });
@@ -351,7 +351,7 @@ describe("足して開く", () => {
     });
 
     test("つながっていなければ、何も頼まずに知らせる", async () => {
-      machines[1]?.pause();
+      machines[1]?.pause("hidden");
       expect(await maker.closeTab("server", "tbdev")).toBe(false);
       expect(hub.exec.calls).toEqual([]);
       expect(maker.state.get()).toEqual({ kind: "failed", message: "Can't close: not connected to server." });
