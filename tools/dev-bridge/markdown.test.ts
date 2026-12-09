@@ -885,6 +885,49 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(state.code).toContain("style A fill:url(https://evil.example/leak.png)");
   });
 
+  test("捨てた Markdown の Mermaid は、順番待ちのまま描き続けない", async () => {
+    const blocks = Array.from({ length: MAX_MERMAID_DIAGRAMS }, (_, at) => ["```mermaid", "flowchart TD", `  A${at} --> B${at}`, "```"].join("\n"));
+    const file = onDisk("docs/mermaid-queue.md");
+    writeFileSync(file, `# たくさんの図\n\n${blocks.join("\n\n")}\n`);
+    core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-queue.md")));
+
+    // 計測用の仮の箱（.mermaid-measure）が body に入った回数を数える。描いた図の数と同じだけ増える。
+    await openSpace(
+      DEVICES.desktop,
+      `const realSetInterval = setInterval; setInterval = (fn, ms, ...rest) => realSetInterval(fn, ms === 5000 ? 250 : ms, ...rest);
+      window.__measured = 0;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType === 1 && node.classList.contains("mermaid-measure")) window.__measured++;
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });`,
+    );
+    await untilMarkdown();
+    // 1 枚目が描けた時点では、残りはまだ順番待ち。
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      return Boolean(root?.querySelector('.md-mermaid-block[data-mermaid="rendered"]'));
+    })()`);
+
+    // 図のない内容に書き換えると、前の本文（と順番待ちの図）は捨てられる。
+    writeFileSync(file, "# 書き換えた\n");
+    const later = Date.now() / 1000 + 60;
+    utimesSync(file, later, later);
+    await page.waitForFunction(`(() => {
+      const root = document.querySelector(".markdown-host")?.shadowRoot;
+      return Boolean(root?.querySelector("article.md")?.textContent?.includes("書き換えた"));
+    })()`);
+
+    const measuredAtSwap = (await page.evaluate("window.__measured")) as number;
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    const measuredAfter = (await page.evaluate("window.__measured")) as number;
+    // 走っていた 1 件が終わるだけで、捨てた図は描かない。
+    expect(measuredAfter - measuredAtSwap).toBeLessThanOrEqual(1);
+    expect(measuredAfter).toBeLessThan(blocks.length);
+  });
+
   test("Mermaid の %%{init}%% で CSS を渡す図は断り、fontFamily の指示は効かない", async () => {
     const source = [
       "# init の指示",

@@ -204,7 +204,8 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     if (!safe) event.preventDefault();
   });
 
-  let disposed = false;
+  // 捨てたときに、順番待ちの Mermaid と、あとから返る処理をまとめて止める。
+  const aborter = new AbortController();
   let highlights = 0;
   let mermaids = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -236,7 +237,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
       copyButton.textContent = "Copied";
       const timer = setTimeout(() => {
         timers.delete(timer);
-        if (!disposed) copyButton.textContent = "Copy";
+        if (!aborter.signal.aborted) copyButton.textContent = "Copy";
       }, 1_500);
       timers.add(timer);
     });
@@ -258,10 +259,10 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
         pre.hidden = true;
         wrapper.insertBefore(status, pre);
         void import("./markdown-mermaid.ts")
-          .then(({ renderMermaidDiagram }) => renderMermaidDiagram(rawCode, doc))
+          .then(({ renderMermaidDiagram }) => renderMermaidDiagram(rawCode, doc, aborter.signal))
           .then(
             (result) => {
-              if (disposed) return;
+              if (aborter.signal.aborted) return;
               if (result.ok) {
                 status.remove();
                 pre.remove();
@@ -279,7 +280,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
               }
             },
             () => {
-              if (disposed) return;
+              if (aborter.signal.aborted) return;
               status.remove();
               pre.hidden = false;
               showMermaidNote(doc, wrapper, pre, "Couldn't load the Mermaid renderer.", "failed");
@@ -293,7 +294,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
       highlights++;
       const trailingNewline = rawCode.endsWith("\n");
       void highlightCodeTokens(rawCode, lang).then((lines) => {
-        if (disposed || !lines) return;
+        if (aborter.signal.aborted || !lines) return;
         applyHighlightedTokens(doc, code, lines, lang, trailingNewline);
       });
     }
@@ -335,7 +336,7 @@ export function buildMarkdownDom({ doc, source, markdownPath, copyText, requestR
     localImagePaths: [...localSlots.keys()],
     updateImages,
     dispose() {
-      disposed = true;
+      aborter.abort();
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
     },

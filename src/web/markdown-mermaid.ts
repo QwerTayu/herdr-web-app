@@ -55,8 +55,9 @@ export type MermaidResult =
 /**
  * Mermaid のコードを SVG 要素にして返す。
  * 失敗したときは、わけを文字列で返す。図の中のクリックやリンクの動作（`bindFunctions`）は使わない。
+ * `signal` が中止になっていたら描かない。描画は 1 つずつ順に進むので、捨てた図で後ろをつかえさせない。
  */
-export function renderMermaidDiagram(code: string, doc: Document): Promise<MermaidResult> {
+export function renderMermaidDiagram(code: string, doc: Document, signal: AbortSignal): Promise<MermaidResult> {
   const trimmed = code.trim();
   if (trimmed === "") return Promise.resolve({ ok: false, reason: "Empty diagram." });
   if (code.length > MAX_MERMAID_CHARS) {
@@ -66,6 +67,7 @@ export function renderMermaidDiagram(code: string, doc: Document): Promise<Merma
     return Promise.resolve({ ok: false, reason: "External CSS references in Mermaid styles are not allowed." });
   }
   const run = async (): Promise<MermaidResult> => {
+    if (signal.aborted) return { ok: false, reason: "Diagram was discarded." };
     const id = `herdr-mermaid-${++nextDiagramId}`;
     // アプリの .row などが Mermaid の計測用 `<tspan class="row">` に当たらないよう、
     // style.css の `.mermaid-measure * { all: revert; }` で既定に戻した仮の箱で計測する。
