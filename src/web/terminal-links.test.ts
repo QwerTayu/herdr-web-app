@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type BufferLike, collectLogicalLine, findLinkAtCell, findLinksInBuffer, findPathsInLine, resolveTerminalPath } from "./terminal-links.ts";
+import { makeBuffer } from "./test/fake-buffer.ts";
+import { collectLogicalLine, findLinkAtCell, findLinksInBuffer, findPathsInLine, resolveTerminalPath } from "./terminal-links.ts";
 
 describe("findPathsInLine", () => {
   test("絶対パスと行の中の位置を見つける", () => {
@@ -75,27 +76,6 @@ describe("resolveTerminalPath", () => {
     expect(resolveTerminalPath("/../../etc/passwd", base)).toBeNull();
   });
 });
-
-/** 全角文字（幅 2）と折り返しを模擬する簡易バッファ。 */
-function makeBuffer(rows: readonly { readonly text: string; readonly wrapped?: boolean }[]): BufferLike {
-  const lines = rows.map(({ text, wrapped = false }) => {
-    const cells: { chars: string; width: number }[] = [];
-    for (const ch of text) {
-      const wide = /[^\x00-\x7f]/.test(ch);
-      cells.push({ chars: ch, width: wide ? 2 : 1 });
-      if (wide) cells.push({ chars: "", width: 0 });
-    }
-    return {
-      isWrapped: wrapped,
-      length: cells.length,
-      getCell: (x: number) => {
-        const cell = cells[x];
-        return cell ? { getChars: () => cell.chars, getWidth: () => cell.width } : undefined;
-      },
-    };
-  });
-  return { length: lines.length, getLine: (y) => lines[y] };
-}
 
 describe("バッファのセル位置計算（全角文字・折り返し）", () => {
   test("全角文字の後ろにあるパスの 1-based セル列がずれない", () => {
