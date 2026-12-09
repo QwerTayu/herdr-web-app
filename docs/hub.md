@@ -17,6 +17,15 @@ The path from the browser to herdr-core, split at the trust boundaries. Nothing 
 
 Where the icons in the diagrams come from is in [LICENSES.md](../src/web/ui/programs/LICENSES.md#diagrams-in-docsimages).
 
+## Why this design
+
+A browser cannot speak SSH and cannot hold a private key, so something has to relay between the browser and the machine (the Hub). The Hub runs as a Cloudflare Worker and reaches sshd inside Cloudflare Mesh directly over Workers VPC, for these reasons:
+
+- **No daemon on your machines.** A machine needs only the Cloudflare One Client to join Mesh, sshd and `hc connect`. With Cloudflare Tunnel, every machine would have to keep `cloudflared` running.
+- **sshd stays off the internet.** Only traffic that came through Mesh reaches port 22.
+- **No machine has to stay up for the Hub.** Running the Hub on one of your machines and reaching it through Access and Tunnel was also considered. If that machine stopped, everything would stop, and passing through Cloudflare twice makes every keystroke's round trip slower. With a Worker, the app works as long as the machine you want is up.
+- **The gates sit in front of the machine.** The Worker checks the Access JWT, the Origin and the registered cookie before any SSH starts. The secrets (the SSH key and the authenticator secret) live only in Worker secrets and never reach the browser or the machine.
+
 ## The three gates
 
 The production entry, `src/hub/index.ts`, passes only a request that has all three of these. If one is missing, or cannot be checked, it refuses before it connects to the machine.

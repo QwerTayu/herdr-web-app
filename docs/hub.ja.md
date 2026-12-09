@@ -17,6 +17,15 @@
 
 図のアイコンの出どころは [LICENSES.md](../src/web/ui/programs/LICENSES.md#diagrams-in-docsimages) にある。
 
+## なぜこの作りか
+
+ブラウザは SSH を話せず、秘密鍵も置けないので、ブラウザとマシンの間に中継（Hub）が要る。Hub を Cloudflare の Worker に置き、Workers VPC で Cloudflare Mesh の中の sshd に直接入る形にしたのは、次のため。
+
+- **マシンに常駐プログラムを置かない。** マシンに要るのは、Mesh に入るための Cloudflare One Client と sshd と `hc connect` だけ。Cloudflare Tunnel を使うと、各マシンで `cloudflared` を動かし続けることになる。
+- **sshd をインターネットに開かない。** 22 番に届くのは、Mesh を通ったものだけ。
+- **Hub のために動かし続けるマシンが要らない。** Hub を自分のマシンに置き、Access と Tunnel でそこに届ける形も考えたが、そのマシンが止まると全部止まり、Cloudflare を 2 回通る分、打鍵の往復も遅くなる。Worker なら、つなぎたいマシン以外が止まっていても使える。
+- **門番を、マシンの手前に置ける。** Access の JWT・Origin・登録した Cookie を、SSH を始める前に Worker で確かめる。秘密の値（SSH の鍵と認証アプリの種）は Worker の secret にだけ置き、ブラウザにもマシンにも渡さない。
+
 ## 門番
 
 本番の入口（`src/hub/index.ts`）は、次の 3 つが揃ったリクエストだけを通す。1 つでも欠けるか、確かめられなければ、マシンにつなぐ前に断る。
