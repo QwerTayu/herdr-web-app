@@ -134,6 +134,26 @@ describe("Mermaid と Marp の安全化と上限", () => {
     expect(cleaned).not.toContain("</style");
   });
 
+  test("Marp の CSS 浄化は、逃げ文字で隠した @import と image-set・src の文字列も落とす", () => {
+    const raw = [
+      '@\\69 mport "https://evil.example/leak.css";',
+      "section { background-image: image-set('https://evil.example/a.png' 1x, \"https://evil.example/b.png\" 2x); }",
+      "@font-face { font-family: X; src: src('https://evil.example/f.woff'); }",
+      "div { background: -webkit-image-set(url('https://evil.example/c.png') 1x); }",
+      "p { content: '\\201C'; color: #abcdef; }",
+      "svg path { fill: url(#grad-1); }",
+    ].join("\n");
+    const cleaned = sanitizeMarpCss(raw);
+    expect(cleaned).not.toContain("evil.example");
+    // 逃げ文字のある宣言・規則は丸ごと落とす。隣のふつうの宣言と、内部参照は残す。
+    expect(cleaned).not.toContain("201C");
+    expect(cleaned).not.toContain("\\");
+    expect(cleaned).toContain("#abcdef");
+    expect(cleaned).toContain("url(#grad-1)");
+    // 落としたあとも `{` と `}` の数は合う。
+    expect([...cleaned].filter((ch) => ch === "{").length).toBe([...cleaned].filter((ch) => ch === "}").length);
+  });
+
   test("Marp スライドの縦横比を viewBox から取り出し、取れないときは 16:9 にする", () => {
     expect(extractSlideSize('<svg data-marpit-svg="" viewBox="0 0 960 720"></svg>')).toEqual({ width: 960, height: 720 });
     expect(extractSlideSize('<svg data-marpit-svg="" viewBox="0 0 1280 720"></svg>')).toEqual({ width: 1280, height: 720 });
