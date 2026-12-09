@@ -1,7 +1,7 @@
 import { isRecord } from "./json.ts";
 import { readViewer, type Viewer } from "./viewer.ts";
 
-// Herdr アプリの space・タブ・分割。形は herdr-app の src/mirror.rs と src/layout.rs にある（0.1.18 と 0.1.20 で確かめた）。
+// Herdr アプリの space・タブ・分割。形は herdr-app の src/mirror.rs と src/layout.rs にある（0.1.18 から 0.1.21 まで確かめた）。
 // 文書は、マシンごとに 1 つ、そのマシンの core にある。入っているのはそのマシンの space だけで、端末の住所は `t7` の形。
 // アプリのほうが新しいことがある。読めないところは、その場所だけを「表示できない」にして、ほかを読み続ける。
 

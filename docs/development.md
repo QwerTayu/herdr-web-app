@@ -63,7 +63,7 @@ Each folder under `src` has its own `tsconfig.json`, and `npm run typecheck` fai
 - `ui/` is the looks. It reads state and draws it, and hands what the person did to `App`, `Workspace` and `Pane`. It holds no reconnecting and no size rules.
 - `sending.ts` sends the files you picked to one pane, in order. `prepare.ts` decides what gets sent, and `records.ts` removes the record of where an image was taken without redrawing it.
 - `hub.ts` is the agreement with the Hub: the `/api` and `/ws` routes, the reasons for a refusal, and the WebSocket close codes.
-- `programs.ts` decides which program a terminal is running. Its table, `programs.json`, is a straight copy of the table built into the Herdr app (herdr-app 0.1.18). An override in the app's `~/.config/herdr-app/programs.json` is not read.
+- `programs.ts` decides which program a terminal is running. Its table, `programs.json`, is a straight copy of the table built into the Herdr app (herdr-app 0.1.21). An override in the app's `~/.config/herdr-app/programs.json` is not read.
 - `ui/programs/` holds the program icons, copied under the same names from the files the Herdr app hands out in `~/.config/herdr-app/icons/`. They are companies' logos, so only these 12 common ones are here. The sources and licences are in `ui/programs/LICENSES.md`.
   - Agents: `claude`, `antigravity`, `codex`, `cursor`, `copilot`, `gemini`, and `agent` for an agent it cannot name.
   - Terminals: `shell`, `node`, `python`, `vim`.

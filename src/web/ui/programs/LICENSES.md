@@ -4,7 +4,7 @@ The sources and licences of the icons in this repository. Trademarks belong to t
 
 ## Program icons (this folder)
 
-Each file is copied unchanged from the files that the Herdr app (herdr-app 0.1.18) ships in `~/.config/herdr-app/icons/`. The sources, as stated in the app's `LICENSES.md`:
+Each file is copied unchanged from the files that the Herdr app (herdr-app 0.1.21) ships in `~/.config/herdr-app/icons/`. The sources, as stated in the app's `LICENSES.md`:
 
 | Files | Source | Licence |
 |---|---|---|
