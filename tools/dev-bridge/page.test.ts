@@ -6,6 +6,7 @@ import puppeteer, { type Browser, type FileChooser, type Page, type Viewport } f
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { type Attach, FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { APP_VERSION } from "../../src/web/version.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD, keyboardView } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
@@ -137,16 +138,22 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel) === "ls");
   });
 
+  test.each([DEVICES.desktop, DEVICES.iphone])("一覧の終わりに、ビルドに埋め込んだ版を出す（幅 $width）", async (viewport) => {
+    await openPage(viewport);
+    await page.waitForSelector(".list .version");
+    expect(await page.$eval(".list .version", (node) => node.textContent)).toBe(`v${APP_VERSION}`);
+  });
+
   test("「すべてのブラウザの登録を外す」を素早く 2 回押しても、確かめを飛ばして外さない", async () => {
-    // 一覧が画面より長いと、「すべて外す」が同じ場所に出る。
+    // 一覧が画面より長いと、「すべて外す」が同じ場所に出る。2 つめの .unregister が「すべて外す」。
     await openPage({ ...DEVICES.iphone, height: 300 });
     await page.waitForSelector('[data-address="t2"]');
     const posts: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
     });
-    await page.evaluate('document.querySelector(".unregister:last-child").scrollIntoView()');
-    const { x, y, width, height } = await rectOf(".unregister:last-child");
+    await page.evaluate('document.querySelector(".unregister + .unregister").scrollIntoView()');
+    const { x, y, width, height } = await rectOf(".unregister + .unregister");
     const tap = () => page.touchscreen.tap(x + width * 0.9, y + height / 2);
     await tap();
     await tap();

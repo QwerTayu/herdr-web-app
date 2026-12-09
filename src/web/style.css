@@ -969,6 +969,14 @@ small {
   color: var(--sub);
 }
 
+/* PC の側面でも iPhone の一覧でも、終わりに小さく出す。 */
+.list .version {
+  padding: 16px 0 8px;
+  color: var(--sub);
+  font-size: 11px;
+  text-align: center;
+}
+
 .unregister-ask {
   flex-wrap: wrap;
   margin-top: 16px;

@@ -5,8 +5,15 @@ import { defineConfig, type Plugin } from "vite";
 export default defineConfig({
   root: "src/web",
   build: { outDir: "../../dist/web", emptyOutDir: true },
+  define: { __APP_VERSION__: JSON.stringify(appVersion()) },
   plugins: [pdfjsData()],
 });
+
+/** 画面に出す版は、package.json だけが持つ。 */
+export function appVersion(): string {
+  const path = join(import.meta.dirname, "package.json");
+  return (JSON.parse(readFileSync(path, "utf8")) as { version: string }).version;
+}
 
 /**
  * pdf.js が、名前を決めて読みに来るファイルを、`pdfjs/<版>/` に置く。日本語の PDF に要る CMap、PDF に入っていない

@@ -6,6 +6,7 @@ import type { Machine } from "../machine.ts";
 import { type Agent, type AgentGroup, agentGroups, type Helper, type ListedTerminal, type Source, unplacedTerminals } from "../overview.ts";
 import { groupSpaces, readFoldedGroups, storeFoldedGroups } from "../space-groups.ts";
 import { useStore } from "../store.ts";
+import { APP_VERSION } from "../version.ts";
 import { folderOf, nameOf, shortNameOf } from "../terminals.ts";
 import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
@@ -47,6 +48,7 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
       ))}
       <Reload />
       {children}
+      <small class="version">v{APP_VERSION}</small>
     </>
   );
   const segment = (value: typeof picked, label: string, mark?: ComponentChildren) => (
