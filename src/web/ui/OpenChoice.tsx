@@ -220,8 +220,11 @@ function ChoiceDialog({ state, sheet, onView, onClose }: ChoiceDialogProps) {
       return;
     }
     if (option.kind === "download") {
+      const next: Doing = { kind: "saving", load: startDownload(filesOn(machine, on), path) };
+      // 次に描くまでの間に畳まれても、読んでいるものをやめられるようにする。
+      doingNow.current = next;
       setError(null);
-      setDoing({ kind: "saving", load: startDownload(filesOn(machine, on), path) });
+      setDoing(next);
       return;
     }
     setDoing({ kind: "opening" });
