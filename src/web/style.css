@@ -105,7 +105,7 @@ small {
   color: var(--dim);
 }
 
-:is(.program, .zoom) svg {
+:is(.program, .zoom, .fold) svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -418,6 +418,47 @@ small {
 .row:has(.avatar) small {
   flex: 0 1 auto;
   max-width: 45%;
+}
+
+/* グループの見出し。行の右に、開け閉めの矢印を並べる。 */
+.list li.group {
+  display: flex;
+  align-items: center;
+}
+
+.list li.group > .row {
+  flex: 1;
+  min-width: 0;
+}
+
+.fold {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--row);
+  height: var(--row);
+  border-radius: 8px;
+  color: var(--dim);
+}
+
+@media (hover: hover) {
+  .fold:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+}
+
+/* 閉じたグループの、中の space の数。名前のすぐ後ろに続ける。 */
+.row:has(.count) .name {
+  flex: 0 1 auto;
+}
+
+.row .count {
+  flex: none;
+  margin-left: -4px;
+  margin-right: auto;
+  color: var(--dim);
 }
 
 /* 狭い画面では、段に同じ名前が見えている。 */
