@@ -7,6 +7,90 @@
 
 .xterm {
   touch-action: none;
+  /* 長押しは文字を選ぶのに使う。ブラウザの吹き出しは出さない。 */
+  -webkit-touch-callout: none;
+}
+
+/* 指で選ぶときのつまみ・Copy と、パスの下線を、端末の上に重ねる。 */
+.term-touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* 文字と飾り（decoration は 6・7）より上、知らせ（10）と巻き取り棒（11）より下。 */
+  z-index: 9;
+}
+
+.term-touch .term-links i {
+  position: absolute;
+  height: var(--cell-height, 1em);
+  border-bottom: 1px solid var(--link);
+}
+
+.term-touch .term-grip {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+/* つまみは、選んだ端に立つ細い棒と、その先の丸。iOS の文字選びと同じ形。 */
+.term-touch .term-grip i {
+  position: absolute;
+  left: 50%;
+  width: 2px;
+  height: var(--cell-height, 1em);
+  margin-left: -1px;
+  background: var(--link);
+}
+
+.term-touch .term-grip[data-edge="from"] i {
+  top: 16px;
+}
+
+.term-touch .term-grip[data-edge="to"] i {
+  bottom: 16px;
+}
+
+.term-touch .term-grip i::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  border-radius: 50%;
+  background: var(--link);
+}
+
+.term-touch .term-grip[data-edge="from"] i::after {
+  top: -5px;
+}
+
+.term-touch .term-grip[data-edge="to"] i::after {
+  bottom: -5px;
+}
+
+.term-touch .term-copy {
+  position: absolute;
+  transform: translate(-50%, var(--lift, -100%));
+  margin: 0;
+  padding: 0 14px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raise);
+  color: var(--fg);
+  font: var(--text) / 1 var(--sans);
+  white-space: nowrap;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.term-touch .term-grip[hidden],
+.term-touch .term-copy[hidden] {
+  display: none;
 }
 
 /* 初めは黒で、端末の地より暗い。倍率によっては、端の 1 ピクセルに見える。 */
