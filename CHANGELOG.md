@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-09
+
+### Fixed
+
+- A path in a Japanese sentence is found by itself. Japanese commas and full stops, full-width brackets and other full-width punctuation now end a path, so the underline, the tap and Cmd+click no longer take the sentence before the path with it.
+
+### Documentation
+
+- Diagrams of the whole flow (README) and of the trust boundaries (docs/hub), with each machine's Cloudflare One Client.
+- Why the Hub runs as a Worker over Workers VPC and Cloudflare Mesh (docs/hub).
+- More points for whoever runs it in docs/setup: strong two-factor sign-in for the Cloudflare account, key-only sshd kept up to date, and removing the browser's registration on a shared PC.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
