@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-10
+
+### Fixed
+
+- Text after a full-width punctuation mark, such as `、` or `「`, stays on the terminal's grid. The browser no longer halves the width of these marks, so the underline under a path, the tap and the selection grips line up with the text after them.
+
 ## [0.2.2] - 2026-12-10
 
 ### Fixed
