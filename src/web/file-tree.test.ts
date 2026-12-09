@@ -13,7 +13,7 @@ import {
   readAbsolutePath,
   type WorkHead,
 } from "../protocol/index.ts";
-import type { Files } from "./file-load.ts";
+import type { ViewerFiles } from "./file-load.ts";
 import {
   FileTree,
   MAX_PREVIEW_CHARS,
@@ -35,7 +35,7 @@ const dir = (name: string): FolderEntry => ({ name, dir: true });
 const listing = (entries: readonly FolderEntry[], limited = false): FolderListing => ({ entries, limited });
 
 /** フォルダごとの中身を、テストが決めるマシン。`Error` を置くと、そのフォルダで投げる。 */
-class FakeFiles implements Files {
+class FakeFiles implements ViewerFiles {
   readonly asked: AbsolutePath[] = [];
   readonly folders = new Map<AbsolutePath, FolderListing | Error>();
   /** このフォルダは、`release` を呼ぶまで答えない。 */
@@ -87,6 +87,10 @@ class FakeFiles implements Files {
     for (const go of waiting) go();
   }
 
+  async fetchRemote(): Promise<Uint8Array<ArrayBuffer>> {
+    throw new Error("見ない");
+  }
+
   whenOnline(then: () => void): () => void {
     this.#online.push(then);
     return () => void (this.#online = this.#online.filter((each) => each !== then));
@@ -97,7 +101,7 @@ class FakeFiles implements Files {
 function treeFiles(): FakeFiles {
   const files = new FakeFiles();
   // listEntries が並べ替えたあとの形（フォルダが先、名前の順）を置く。
-  files.folders.set(ROOT, listing([dir("docs"), dir("src"), file("README.md")]));
+  files.folders.set(ROOT, listing([dir("docs"), dir("src"), file("notes.txt")]));
   files.folders.set(path("/srv/demo/src"), listing([dir("ui"), file("app.ts")]));
   files.folders.set(path("/srv/demo/src/ui"), listing([file("App.tsx")]));
   files.folders.set(path("/srv/demo/docs"), listing([file("usage.md")]));
@@ -137,13 +141,18 @@ const fakeHighlight = async (code: string, lang: string) => {
   return [[{ content: code, color: "#ff0000", italic: false, bold: false, underline: false, strike: false }]];
 };
 
-function treeOf(files: Files = treeFiles(), git: ChangesSource = new FakeGit(), work = new SharedWorkHead()): FileTree {
+function treeOf(files: ViewerFiles = treeFiles(), git: ChangesSource = new FakeGit(), work = new SharedWorkHead()): FileTree {
   coloured.length = 0;
   return new FileTree(files, git, work, { path: ROOT, on: null }, fakeHighlight);
 }
 
+/** 文字のプレビュー。ビューアーで開いているときは undefined。 */
+const textOf = (tree: FileTree) => {
+  const preview = tree.state.get().preview;
+  return preview?.kind === "text" ? preview : undefined;
+};
 /** プレビューが読み終わるまで待つ。 */
-const untilRead = (tree: FileTree) => vi.waitUntil(() => tree.state.get().preview?.load.kind === "read");
+const untilRead = (tree: FileTree) => vi.waitUntil(() => textOf(tree)?.load.kind === "read");
 
 const shown = (tree: FileTree) => tree.state.get().rows.map(({ path, depth, dir, open }) => [path, depth, dir ? (open ? "open" : "shut") : "file"]);
 
@@ -239,7 +248,7 @@ describe("git の変更の印", () => {
     const git = new FakeGit();
     git.repo = { path: ROOT, on: null };
     git.marks = new Map<string, Mark>([
-      ["README.md", "M"],
+      ["notes.txt", "M"],
       ["src/app.ts", "A"],
       ["src", "D"],
     ]);
@@ -252,7 +261,7 @@ describe("git の変更の印", () => {
       ["src", null],
       ["src/ui", null],
       ["src/app.ts", "A"],
-      ["README.md", "M"],
+      ["notes.txt", "M"],
     ]);
     tree.dispose();
   });
@@ -306,7 +315,7 @@ describe("files の木", () => {
     expect(shown(tree)).toEqual([
       ["docs", 0, "shut"],
       ["src", 0, "shut"],
-      ["README.md", 0, "file"],
+      ["notes.txt", 0, "file"],
     ]);
     expect(files.asked).toEqual([ROOT]);
 
@@ -317,7 +326,7 @@ describe("files の木", () => {
       ["src", 0, "open"],
       ["src/ui", 1, "shut"],
       ["src/app.ts", 1, "file"],
-      ["README.md", 0, "file"],
+      ["notes.txt", 0, "file"],
     ]);
     // docs は閉じたままなので、読んでいない。
     expect(files.asked).toEqual([ROOT, path("/srv/demo/src")]);
@@ -337,36 +346,95 @@ describe("files の木", () => {
     expect(shown(tree)).toEqual([
       ["docs", 0, "shut"],
       ["src", 0, "shut"],
-      ["README.md", 0, "file"],
+      ["notes.txt", 0, "file"],
     ]);
     // 開き直すと、中身は読み直す。
     files.asked.length = 0;
     tree.press("src");
     await vi.waitUntil(() => tree.state.get().rows.length > 3);
     expect(files.asked).toEqual([path("/srv/demo/src")]);
-    expect(shown(tree).map(([path]) => path)).toEqual(["docs", "src", "src/ui", "src/app.ts", "README.md"]);
+    expect(shown(tree).map(([path]) => path)).toEqual(["docs", "src", "src/ui", "src/app.ts", "notes.txt"]);
     tree.dispose();
   });
 
   test("ファイルを押すと、同じ場所に中身を出し、色も付ける。← で木に戻る", async () => {
     const files = treeFiles();
-    files.write(path("/srv/demo/README.md"), "# Demo\n");
+    files.write(path("/srv/demo/notes.txt"), "# Demo\n");
     const tree = treeOf(files);
     await tree.refresh();
-    tree.press("README.md");
-    expect(tree.state.get().picked).toBe("README.md");
+    tree.press("notes.txt");
+    expect(tree.state.get().picked).toBe("notes.txt");
     await untilRead(tree);
-    expect(files.reads).toEqual([path("/srv/demo/README.md")]);
-    const preview = tree.state.get().preview;
-    expect([preview?.path, preview?.name]).toEqual(["README.md", "README.md"]);
-    expect(preview?.load).toEqual({ kind: "read", value: { text: "# Demo\n", cut: false, lang: "md" }, bytes: 7 });
+    expect(files.reads).toEqual([path("/srv/demo/notes.txt")]);
+    const preview = textOf(tree);
+    expect([preview?.path, preview?.name]).toEqual(["notes.txt", "notes.txt"]);
+    expect(preview?.load).toEqual({ kind: "read", value: { text: "# Demo\n", cut: false, lang: "txt" }, bytes: 7 });
 
-    await vi.waitUntil(() => tree.state.get().preview?.lines !== null);
-    expect(coloured).toEqual([["# Demo\n", "md"]]);
+    await vi.waitUntil(() => textOf(tree)?.lines !== null);
+    expect(coloured).toEqual([["# Demo\n", "txt"]]);
 
     tree.back();
     expect(tree.state.get().preview).toBeNull();
     expect(tree.state.get().rows.length).toBe(3);
+    tree.dispose();
+  });
+
+  test("画像・PDF・Markdown は、文字ではなく、その種類のビューアーで開く", async () => {
+    const files = new FakeFiles();
+    const names = ["shot.png", "paper.pdf", "notes.md", "plain.txt"];
+    files.folders.set(ROOT, listing(names.map(file)));
+    for (const name of names) files.write(path(`/srv/demo/${name}`), "x\n");
+    const tree = treeOf(files);
+    await tree.refresh();
+
+    const kinds: (string | undefined)[] = [];
+    for (const name of names) {
+      tree.press(name);
+      const preview = tree.state.get().preview;
+      kinds.push(preview?.kind === "viewer" ? preview.model.kind : preview?.kind);
+    }
+    expect(kinds).toEqual(["image", "pdf", "markdown", "text"]);
+    tree.dispose();
+  });
+
+  test("ビューアーで開いたファイルは、見出しの名前と絵の種類を持ち、← で木に戻って捨てる", async () => {
+    const files = new FakeFiles();
+    files.folders.set(ROOT, listing([dir("pics"), file("shot.png")]));
+    files.folders.set(path("/srv/demo/pics"), listing([file("inner.png")]));
+    files.write(path("/srv/demo/shot.png"), "x\n");
+    const tree = treeOf(files);
+    await tree.refresh();
+
+    tree.press("shot.png");
+    const preview = tree.state.get().preview;
+    expect(preview?.kind).toBe("viewer");
+    if (preview?.kind !== "viewer") throw new Error("ビューアーで開いていない");
+    expect([preview.path, preview.name, preview.viewer]).toEqual(["shot.png", "shot.png", { kind: "image", file: path("/srv/demo/shot.png") }]);
+    const opened = preview.model;
+    const thrown = vi.spyOn(opened, "dispose");
+
+    tree.back();
+    expect(tree.state.get().preview).toBeNull();
+    expect(thrown).toHaveBeenCalledTimes(1);
+    expect(tree.state.get().rows.map(({ path }) => path)).toEqual(["pics", "shot.png"]);
+    tree.dispose();
+  });
+
+  test("別のファイルを開くと、前に開いていたビューアーを捨てる", async () => {
+    const files = new FakeFiles();
+    files.folders.set(ROOT, listing([file("a.png"), file("b.png")]));
+    for (const name of ["a.png", "b.png"]) files.write(path(`/srv/demo/${name}`), "x\n");
+    const tree = treeOf(files);
+    await tree.refresh();
+
+    tree.press("a.png");
+    const first = tree.state.get().preview;
+    if (first?.kind !== "viewer") throw new Error("ビューアーで開いていない");
+    const thrown = vi.spyOn(first.model, "dispose");
+    tree.press("b.png");
+    expect(thrown).toHaveBeenCalledTimes(1);
+    const second = tree.state.get().preview;
+    expect(second?.kind === "viewer" && second.name).toBe("b.png");
     tree.dispose();
   });
 
@@ -381,7 +449,7 @@ describe("files の木", () => {
     for (const name of names) {
       tree.press(name);
       await untilRead(tree);
-      const load = tree.state.get().preview?.load;
+      const load = textOf(tree)?.load;
       langs.push(load?.kind === "read" ? load.value.lang : undefined);
     }
     expect(langs).toEqual(["js", "yaml", "json", "html", "py", "txt"]);
@@ -390,7 +458,7 @@ describe("files の木", () => {
 
   test("名前に空白・改行・日本語・- 始まりがあっても、そのままのパスで読む", async () => {
     const files = new FakeFiles();
-    const names = ["-dash.ts", "空白 の 名前.md", "改行\nの名前.md"];
+    const names = ["-dash.ts", "空白 の 名前.txt", "改行\nの名前.txt"];
     files.folders.set(ROOT, listing(names.map(file)));
     for (const name of names) files.write(path(`/srv/demo/${name}`), name);
     const tree = treeOf(files);
@@ -406,29 +474,29 @@ describe("files の木", () => {
   test("テキストでなければ、アプリと同じく「バイナリ」として断る", async () => {
     const files = treeFiles();
     // UTF-8 として読めないバイト列と、NUL を含む「読めるが文字でない」中身。
-    files.bytes.set(path("/srv/demo/README.md"), Uint8Array.from([0xff, 0xfe, 0x41]) as Uint8Array<ArrayBuffer>);
+    files.bytes.set(path("/srv/demo/notes.txt"), Uint8Array.from([0xff, 0xfe, 0x41]) as Uint8Array<ArrayBuffer>);
     const tree = treeOf(files);
     await tree.refresh();
-    tree.press("README.md");
-    await vi.waitUntil(() => tree.state.get().preview?.load.kind === "failed");
-    expect(tree.state.get().preview?.load).toEqual({ kind: "failed", problem: "notText" });
+    tree.press("notes.txt");
+    await vi.waitUntil(() => textOf(tree)?.load.kind === "failed");
+    expect(textOf(tree)?.load).toEqual({ kind: "failed", problem: "notText" });
 
-    files.write(path("/srv/demo/README.md"), "ok\0still\n");
+    files.write(path("/srv/demo/notes.txt"), "ok\0still\n");
     tree.press("docs");
-    tree.press("README.md");
-    await vi.waitUntil(() => tree.state.get().preview?.load.kind === "failed");
-    expect(tree.state.get().preview?.load).toEqual({ kind: "failed", problem: "notText" });
+    tree.press("notes.txt");
+    await vi.waitUntil(() => textOf(tree)?.load.kind === "failed");
+    expect(textOf(tree)?.load).toEqual({ kind: "failed", problem: "notText" });
     tree.dispose();
   });
 
   test("長すぎる本文は切って、切ったことを伝える。色は付けない", async () => {
     const files = treeFiles();
-    files.write(path("/srv/demo/README.md"), "a".repeat(MAX_PREVIEW_CHARS + 10));
+    files.write(path("/srv/demo/notes.txt"), "a".repeat(MAX_PREVIEW_CHARS + 10));
     const tree = treeOf(files);
     await tree.refresh();
-    tree.press("README.md");
+    tree.press("notes.txt");
     await untilRead(tree);
-    const load = tree.state.get().preview?.load;
+    const load = textOf(tree)?.load;
     expect(load?.kind === "read" && [load.value.text.length, load.value.cut]).toEqual([MAX_PREVIEW_CHARS, true]);
     expect(coloured).toEqual([]);
     tree.dispose();
@@ -544,7 +612,7 @@ describe("files の木", () => {
     tree.collapse();
     expect(tree.state.get().picked).toBe("src");
     tree.collapse();
-    expect(tree.state.get().rows.map(({ path }) => path)).toEqual(["docs", "src", "README.md"]);
+    expect(tree.state.get().rows.map(({ path }) => path)).toEqual(["docs", "src", "notes.txt"]);
     tree.step(-1);
     expect(tree.state.get().picked).toBe("docs");
     tree.dispose();

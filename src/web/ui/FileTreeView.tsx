@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import "../file-tree.css";
 import type { LoadProblem } from "../file-load.ts";
 import { type FileTree, MAX_PREVIEW_BYTES, MAX_PREVIEW_CHARS, MAX_TREE_ROWS, type Previewing, type TreeRow } from "../file-tree.ts";
+import type { ViewerModel } from "../viewers.ts";
 import { MAX_FOLDER_ENTRIES } from "../../protocol/index.ts";
 import type { StyledSpan } from "../markdown-parse.ts";
-import { useStore } from "../store.ts";
+import { type Readable, useStore } from "../store.ts";
 import { homeOf } from "./GitGraphView.tsx";
 import { Icon } from "./Icon.tsx";
 
@@ -35,16 +36,44 @@ const SHORT: Partial<Record<LoadProblem, string>> = {
   unreachable: "unreachable",
 };
 
+/** 何も知らせない `Readable`。files 以外の mod を見ているときも、同じ数の store を見るために使う。 */
+const NOTHING: Readable<null> = { get: () => null, subscribe: () => () => {} };
+
+/** files の木が、画像・PDF・Markdown を開いていれば、その中身。ほかは null。 */
+export function useOpenedFile(model: ViewerModel | null): Extract<Previewing, { kind: "viewer" }> | null {
+  const state = useStore(model?.kind === "files" ? model.state : NOTHING);
+  const preview = state && "preview" in state ? state.preview : null;
+  return preview?.kind === "viewer" ? preview : null;
+}
+
+/** 見出しの左に出す、木に戻る ←。木を見ているときは出さない。 */
+export function BackButton({ model }: { readonly model: FileTree }) {
+  const { preview } = useStore(model.state);
+  if (!preview) return null;
+  return (
+    <button type="button" class="hb file-back" aria-label="Back to the tree" onClick={() => model.back()}>
+      ←
+    </button>
+  );
+}
+
+/** 見出しのないせまい画面で、開いたビューアーの上に出す、木に戻る帯。 */
+export function FileBackBar({ model, name }: { readonly model: FileTree; readonly name: string }) {
+  return (
+    <div class="file-open-bar">
+      <button type="button" class="file-back" aria-label="Back to the tree" onClick={() => model.back()}>
+        ←
+      </button>
+      <span class="file-open-name">{name}</span>
+    </div>
+  );
+}
+
 /** 広い画面の見出し。ファイルを見ている間は、木に戻る ← を左に出す（アプリの files と同じ）。 */
 export function FileTreeHead({ model }: { readonly model: FileTree }) {
   const { folder, preview } = useStore(model.state);
   return (
     <>
-      {preview && (
-        <button type="button" class="hb file-back" aria-label="Back to the tree" onClick={() => model.back()}>
-          ←
-        </button>
-      )}
       <span class="name">{preview ? preview.name : "Files"}</span>
       <small>{preview ? preview.path : homeOf(folder.path)}</small>
       <span class="tools">
@@ -59,6 +88,8 @@ export function FileTreeHead({ model }: { readonly model: FileTree }) {
 /** 指で使う画面の下の帯に、端末のキーの代わりに出す。 */
 export function FileTreeKeys({ model }: { readonly model: FileTree }) {
   const { rows, picked, preview } = useStore(model.state);
+  // ビューアーで開いたファイルは、そのビューアーの操作を出す（`ViewerKeys` が振り分ける）。
+  if (preview?.kind === "viewer") return null;
   if (preview) {
     return (
       <div class="keys viewer-keys file-tree-keys" role="toolbar" aria-label="Viewer controls" onMouseDown={(event) => event.preventDefault()}>
@@ -147,7 +178,7 @@ export function FileTreeBody({ model, machine, showPath }: { readonly model: Fil
 
   return (
     <div class="file-tree-body" ref={body} tabIndex={-1}>
-      {preview ? (
+      {preview?.kind === "text" ? (
         <PreviewBody preview={preview} machine={folder.on ?? machine} showPath={showPath} retry={() => void model.refresh()} />
       ) : (
         <TreeBody model={model} machine={machine} showPath={showPath} />
@@ -218,7 +249,7 @@ function PreviewBody({
   showPath,
   retry,
 }: {
-  readonly preview: Previewing;
+  readonly preview: Extract<Previewing, { kind: "text" }>;
   readonly machine: string;
   readonly showPath: boolean;
   readonly retry: () => void;

@@ -126,7 +126,7 @@ const box: Connect = (receive, closed) => {
 const until = <T>(read: () => T, timeout = 10_000) => vi.waitUntil(read, { timeout });
 
 /** 名前に空白・改行・日本語・`-` 始まりのあるファイル。 */
-const ODD_NAMES = ["-dash.txt", "改行\nの名前.txt", "空白 の 名前.md"];
+const ODD_NAMES = ["-dash.txt", "改行\nの名前.txt", "空白 の 名前.txt"];
 
 function makeDisk(): void {
   mkdirSync(onWork(".git", "objects"), { recursive: true });
@@ -284,7 +284,7 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       );
       // 記号で始まる名前の並びは ICU の版で変わるので、はっきり決まるところだけを見る。
       expect(files.filter((name) => /^[a-zA-Z]/.test(name))).toEqual(["dangling", "main.rs", "paper.pdf", "README.md", "shot.png"]);
-      expect(files.slice(-2)).toEqual(["改行\nの名前.txt", "空白 の 名前.md"]);
+      expect(files.slice(-2)).toEqual(["改行\nの名前.txt", "空白 の 名前.txt"]);
       expect(shown.map(({ name }) => name)).not.toContain(".git");
       await shoot("pc-tree");
     });
@@ -344,23 +344,6 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await page.waitForSelector(".file-row");
       expect(await textOf(".viewer .head .name")).toBe("Files");
 
-      // Markdown も、アプリと同じに文字として出す。
-      await pressRow("README.md");
-      await page.waitForSelector(".file-preview .file-code");
-      expect(await textOf(".file-preview .file-code")).toContain("The tree opens this in the browser.");
-      await page.keyboard.press("Escape");
-      await page.waitForSelector(".file-row");
-
-      // 画像と PDF は、アプリと同じに「バイナリ」と出す。
-      for (const name of ["shot.png", "paper.pdf"]) {
-        await pressRow(name);
-        await page.waitForSelector(".viewer .state .err");
-        expect(await textOf(".viewer .state .err")).toBe("Binary file · no text preview");
-        await page.locator('.viewer [aria-label="Back to the tree"]').click();
-        await page.waitForSelector(".file-row");
-      }
-      await shoot("pc-preview-binary");
-
       // 名前に空白・改行・日本語・- があっても、そのままのパスで読める。
       for (const name of ODD_NAMES) {
         await pressRow(name);
@@ -369,6 +352,44 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
         await page.locator('.viewer [aria-label="Back to the tree"]').click();
         await page.waitForSelector(".file-row");
       }
+
+      // 開き方の小窓は出さず、アプリの並びの文書も書き換えていない。
+      expect(await page.$(".dialog.open-choice")).toBeNull();
+      expect(sockets.every((socket) => !socket.calls.includes("doc.set"))).toBe(true);
+    });
+
+    test("画像・PDF・Markdown は、その種類のビューアーで開き、← で木に戻る", async () => {
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector(".file-row");
+
+      // 画像は、image-view と同じ中身。前後の画像に移る操作も効く。
+      await pressRow("shot.png");
+      await page.waitForFunction(() => {
+        const img = document.querySelector(".viewer .picture img") as HTMLImageElement | null;
+        return Boolean(img && img.complete && img.naturalWidth === 240);
+      });
+      expect(await textOf(".viewer .head .name")).toBe("shot.png");
+      expect(await texts(".viewer .head .tools button")).toContain("Fit");
+      await shoot("pc-open-image");
+      await page.locator('.viewer .head [aria-label="Back to the tree"]').click();
+      await page.waitForSelector(".file-row");
+      expect(await textOf(".viewer .head .name")).toBe("Files");
+
+      // PDF は、pdf-view と同じ中身。
+      await pressRow("paper.pdf");
+      await page.waitForSelector('.viewer .page[data-page="1"] canvas');
+      expect(await textOf(".viewer .head .name")).toBe("paper.pdf");
+      await shoot("pc-open-pdf");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".file-row");
+
+      // Markdown は、md-preview と同じ中身（Shadow DOM の中に本文）。
+      await pressRow("README.md");
+      await page.waitForFunction('Boolean(document.querySelector(".viewer .markdown-host")?.shadowRoot?.querySelector("article.md h1"))');
+      expect(await textOf(".viewer .head .name")).toBe("README.md");
+      await shoot("pc-open-markdown");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".file-row");
 
       // 開き方の小窓は出さず、アプリの並びの文書も書き換えていない。
       expect(await page.$(".dialog.open-choice")).toBeNull();
@@ -388,9 +409,9 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await until(async () => (await names()).includes("usage.md"));
       await page.keyboard.press("ArrowRight");
       await page.waitForFunction('document.querySelector(\'.file-row[aria-selected="true"] .file-name\')?.textContent === "usage.md"');
-      // Enter でプレビューが出て、Esc で木に戻る。
+      // Enter で開き（usage.md なので md-preview）、Esc で木に戻る。
       await page.keyboard.press("Enter");
-      await page.waitForSelector(".file-preview .file-code");
+      await page.waitForFunction('Boolean(document.querySelector(".viewer .markdown-host")?.shadowRoot)');
       expect(await textOf(".viewer .head .name")).toBe("usage.md");
       await page.keyboard.press("Escape");
       await page.waitForSelector(".file-row");
@@ -486,12 +507,15 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       for (let i = 1; i <= target; i++) await tap('.file-tree-keys [aria-label="Next row"]');
       await page.waitForFunction('document.querySelector(\'.file-row[aria-selected="true"] .file-name\')?.textContent === "shot.png"');
       await tap(".file-tree-keys .open");
-      await page.waitForSelector(".viewer .state .err");
-      expect(await textOf(".viewer .state .err")).toBe("Binary file · no text preview");
-      // 下の帯が、木に戻る操作に替わる。
-      expect(await textOf(".file-tree-keys .back")).toBe("← Files");
-      await shoot("iphone-preview-binary");
-      await tap(".file-tree-keys .back");
+      await page.waitForFunction(() => {
+        const img = document.querySelector(".viewer .picture img") as HTMLImageElement | null;
+        return Boolean(img && img.complete && img.naturalWidth === 240);
+      });
+      // 見出しのないせまい画面では、中身の上の帯から木に戻る。下の帯は、画像の操作になる。
+      expect(await textOf(".file-open-bar .file-open-name")).toBe("shot.png");
+      expect(await texts(".viewer-keys button")).toContain("Fit");
+      await shoot("iphone-open-image");
+      await tap('.file-open-bar [aria-label="Back to the tree"]');
       await page.waitForSelector(".file-row");
 
       // 文字のファイルを指で押すと、同じ場所に中身が出る。

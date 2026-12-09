@@ -6,10 +6,15 @@ import {
   type FolderListing,
   inFolder,
   type Mark,
+  type Viewer,
 } from "../protocol/index.ts";
-import { FileLoad, type Files, type LoadProblem, type LoadState } from "./file-load.ts";
+import { FileLoad, type LoadProblem, type LoadState, type ViewerFiles } from "./file-load.ts";
 import { type ChangesSource, Generation, RefreshLoop } from "./git-graph.ts";
+import { ImageViewer } from "./image-viewer.ts";
 import type { StyledSpan } from "./markdown-parse.ts";
+import { MarkdownViewer } from "./markdown-viewer.ts";
+import { viewerKindForPath } from "./open-choice.ts";
+import { PdfViewer } from "./pdf-viewer.ts";
 import { type Readable, Store } from "./store.ts";
 import type { SharedWorkHead } from "./work-status.ts";
 
@@ -56,15 +61,30 @@ export type Preview = {
   readonly lang: string;
 };
 
-/** 見ているファイル。 */
-export type Previewing = {
-  /** 木の根からの相対パス。 */
-  readonly path: string;
-  readonly name: string;
-  readonly load: LoadState<Preview>;
-  /** 色付きのトークン。まだ色を付けていないか、色を付けられない種類なら null。 */
-  readonly lines: readonly (readonly StyledSpan[])[] | null;
-};
+/** ブラウザのビューアーで出せるファイル。 */
+export type FileViewerModel = ImageViewer | PdfViewer | MarkdownViewer;
+
+/** 見ているファイル。種類によって、文字で出すか、そのビューアーで出すかが変わる。 */
+export type Previewing =
+  /** ふつうのファイル。文字として出す。 */
+  | {
+      readonly kind: "text";
+      /** 木の根からの相対パス。 */
+      readonly path: string;
+      readonly name: string;
+      readonly load: LoadState<Preview>;
+      /** 色付きのトークン。まだ色を付けていないか、色を付けられない種類なら null。 */
+      readonly lines: readonly (readonly StyledSpan[])[] | null;
+    }
+  /** 画像・PDF・Markdown。アプリの mod の場所と同じ中身を、木の代わりに出す。 */
+  | {
+      readonly kind: "viewer";
+      readonly path: string;
+      readonly name: string;
+      /** 見出しの絵と名前に使う。 */
+      readonly viewer: Viewer;
+      readonly model: FileViewerModel;
+    };
 
 /** 本文に色を付ける。Shiki は、プレビューを開いたときに初めて読む。 */
 export type Highlight = (code: string, lang: string) => Promise<readonly (readonly StyledSpan[])[] | null>;
@@ -165,7 +185,7 @@ export type RepoPlace = { readonly repo: FilePlace; /** 根からの、リポジ
 /** files の場所 1 つ。読むのは、見せている間だけ。 */
 export class FileTree {
   readonly kind = "files";
-  readonly #files: Files;
+  readonly #files: ViewerFiles;
   readonly #git: ChangesSource;
   readonly #work: SharedWorkHead;
   readonly #highlight: Highlight;
@@ -183,10 +203,12 @@ export class FileTree {
   #outside = false;
   /** 人が読み直しを頼んだ。印は、ほかの mod の答えを使い回さずに読み直す。 */
   #asked = false;
-  /** 見ているファイルの読み込み。 */
+  /** 文字として見ているファイルの読み込み。 */
   #reader: { readonly path: string; readonly load: FileLoad<Preview>; readonly stop: () => void } | null = null;
+  /** ビューアーで見ているファイル。 */
+  #opened: FileViewerModel | null = null;
 
-  constructor(files: Files, git: ChangesSource, work: SharedWorkHead, folder: FilePlace, highlight: Highlight = shikiHighlight) {
+  constructor(files: ViewerFiles, git: ChangesSource, work: SharedWorkHead, folder: FilePlace, highlight: Highlight = shikiHighlight) {
     this.#files = files;
     this.#git = git;
     this.#work = work;
@@ -240,12 +262,23 @@ export class FileTree {
     else this.show(path);
   }
 
-  /** ファイルのプレビューを開く。読めるのは `MAX_PREVIEW_BYTES` まで。 */
+  /**
+   * ファイルを開く。画像・PDF・Markdown は、アプリの mod の場所と同じビューアーで出す。
+   * ほかは文字として出し、読めるのは `MAX_PREVIEW_BYTES` まで。
+   */
   show(path: string): void {
     const file = this.fileAt(path);
     if (!file) return;
     this.back();
     const name = path.slice(path.lastIndexOf("/") + 1);
+    const kind = viewerKindForPath(file)?.kind;
+    if (kind) {
+      const model =
+        kind === "image" ? new ImageViewer(this.#files, file) : kind === "pdf" ? new PdfViewer(this.#files, file) : new MarkdownViewer(this.#files, file);
+      this.#opened = model;
+      this.#publish({ preview: { kind: "viewer", path, name, viewer: { kind, file }, model } });
+      return;
+    }
     const lang = langOf(name);
     const load = new FileLoad<Preview>(
       this.#files,
@@ -260,14 +293,17 @@ export class FileTree {
     load.start();
   }
 
-  /** プレビューを閉じて、木に戻る。 */
+  /** 開いていたファイルを閉じて、木に戻る。 */
   back(): void {
     const reader = this.#reader;
-    if (!reader) return;
+    const opened = this.#opened;
+    if (!reader && !opened) return;
     this.#reader = null;
+    this.#opened = null;
     this.#colouring.cancel();
-    reader.stop();
-    reader.load.dispose();
+    reader?.stop();
+    reader?.load.dispose();
+    opened?.dispose();
     this.#publish({ preview: null });
   }
 
@@ -332,8 +368,8 @@ export class FileTree {
   #showing(path: string, name: string, load: LoadState<Preview>): void {
     if (this.#reader?.path !== path) return;
     const before = this.#state.get().preview;
-    const lines = before?.path === path && before.load.kind === "read" && load.kind === "read" ? before.lines : null;
-    this.#publish({ preview: { path, name, load, lines } });
+    const lines = before?.kind === "text" && before.path === path && before.load.kind === "read" && load.kind === "read" ? before.lines : null;
+    this.#publish({ preview: { kind: "text", path, name, load, lines } });
     if (load.kind !== "read" || lines !== null) return;
     const at = this.#colouring.next();
     void this.#colour(path, load.value, at);
@@ -344,7 +380,7 @@ export class FileTree {
     const lines = await this.#highlight(preview.text, preview.lang).catch(() => null);
     if (!lines || !this.#colouring.isCurrent(at) || this.#reader?.path !== path) return;
     const now = this.#state.get().preview;
-    if (now?.path !== path || now.load.kind !== "read") return;
+    if (now?.kind !== "text" || now.path !== path || now.load.kind !== "read") return;
     this.#publish({ preview: { ...now, lines } });
   }
 
