@@ -181,6 +181,8 @@ export class FileTree {
   #place: RepoPlace | null = null;
   /** リポジトリの中ではなかった。人が読み直しを頼むまで、もう探さない。 */
   #outside = false;
+  /** 人が読み直しを頼んだ。印は、ほかの mod の答えを使い回さずに読み直す。 */
+  #asked = false;
   /** 見ているファイルの読み込み。 */
   #reader: { readonly path: string; readonly load: FileLoad<Preview>; readonly stop: () => void } | null = null;
 
@@ -213,6 +215,7 @@ export class FileTree {
   /** 人が頼んだ。読んでいる途中なら、読み終えてからもう一度読む。リポジトリも探し直し、見ているファイルも読み直す。 */
   refresh(): Promise<void> {
     this.#outside = false;
+    this.#asked = true;
     this.#reader?.load.retry();
     return this.#loop.run(true);
   }
@@ -429,7 +432,10 @@ export class FileTree {
         this.#outside = true;
         return;
       }
-      const { status } = await this.#work.read(this.#git, place.repo);
+      // 人が頼んだ読み直しは、ほかの mod がさっき読んだ答えでは済ませない。
+      const asked = this.#asked;
+      this.#asked = false;
+      const { status } = await (asked ? this.#work.reread(this.#git, place.repo) : this.#work.read(this.#git, place.repo));
       this.#marks = treeMarks(status.marks, place.under);
     } catch (error) {
       if (error instanceof DisconnectedError) throw error;

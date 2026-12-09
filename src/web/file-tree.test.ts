@@ -270,17 +270,31 @@ describe("git の変更の印", () => {
     tree.dispose();
   });
 
-  test("同じリポジトリを changes も見ていれば、status は 1 回しか読まない", async () => {
+  test("5 秒ごとの読み直しでは、同じリポジトリの status を分け合う", async () => {
     const git = new FakeGit();
     git.repo = { path: ROOT, on: null };
     const work = new SharedWorkHead();
     const first = treeOf(treeFiles(), git, work);
-    await first.refresh();
     const second = treeOf(treeFiles(), git, work);
-    await second.refresh();
-    expect(git.calls.filter((call) => call === "readWorkHead")).toEqual(["readWorkHead"]);
+    vi.useFakeTimers();
+    const stops = [first.open(), second.open()];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(git.calls.filter((call) => call === "readWorkHead")).toHaveLength(1);
+    for (const stop of stops) stop();
     first.dispose();
     second.dispose();
+  });
+
+  test("人が頼んだ読み直しは、ほかの mod がさっき読んだ答えで済ませない", async () => {
+    const git = new FakeGit();
+    git.repo = { path: ROOT, on: null };
+    const work = new SharedWorkHead();
+    // ほかの mod が、さっき読んだばかり。
+    await work.read(git, { path: ROOT, on: null });
+    const tree = treeOf(treeFiles(), git, work);
+    await tree.refresh();
+    expect(git.calls.filter((call) => call === "readWorkHead")).toHaveLength(2);
+    tree.dispose();
   });
 });
 
