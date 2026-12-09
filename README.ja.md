@@ -6,7 +6,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-ja-dark.png">
-  <img src="docs/images/overview-ja.png" alt="ブラウザから HTTPS で Cloudflare Access、Worker（Hub）、Workers VPC、Cloudflare Mesh を通り、自分のマシンの sshd が hc connect で herdr-core につなぐ。">
+  <img src="docs/images/overview-ja.png" alt="ブラウザから HTTPS で Cloudflare Access、Worker（Hub）、Workers VPC、Cloudflare Mesh を通り、自分のマシンの Cloudflare One Client が受けて 22 番の sshd に渡し、sshd が hc connect で herdr-core につなぐ。">
 </picture>
 
 作るときの決まりと技術の注意は `AGENTS.md`。自分の Cloudflare のアカウントと自分のマシンに入れる手順は [docs/setup.ja.md](docs/setup.ja.md)。

@@ -12,7 +12,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/trust-boundaries-ja-dark.png">
-  <img src="images/trust-boundaries-ja.png" alt="信頼しないブラウザ（共用の PC、自分のスマホ・タブレット）から、Zero Trust の関所の Cloudflare Access に入る。自分の Cloudflare の中では、Worker が門番 3 つを確かめ、Durable Object の Relay が Worker の secret から SSH の鍵を読み、Durable Object の Gate が登録を持って認証アプリの種を読み、Workers VPC から Cloudflare Mesh に出る。自分のマシン（マシン A・マシン B）の sshd は、authorized_keys で絞った鍵だけを受け、hc connect で herdr-core につなぐ。">
+  <img src="images/trust-boundaries-ja.png" alt="信頼しないブラウザ（共用の PC、自分のスマホ・タブレット）から、Zero Trust の関所の Cloudflare Access に入る。自分の Cloudflare の中では、Worker が門番 3 つを確かめ、Durable Object の Relay が Worker の secret から SSH の鍵を読み、Durable Object の Gate が登録を持って認証アプリの種を読み、Workers VPC から Cloudflare Mesh に出る。自分のマシン（マシン A・マシン B）では、Cloudflare One Client が Mesh から受けて 22 番の sshd に渡し、sshd は authorized_keys で絞った鍵だけを受け、hc connect で herdr-core につなぐ。">
 </picture>
 
 図のアイコンの出どころは [LICENSES.md](../src/web/ui/programs/LICENSES.md#diagrams-in-docsimages) にある。

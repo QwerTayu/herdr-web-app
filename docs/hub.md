@@ -12,7 +12,7 @@ The path from the browser to herdr-core, split at the trust boundaries. Nothing 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/trust-boundaries-en-dark.png">
-  <img src="images/trust-boundaries-en.png" alt="Untrusted browsers (a shared PC, your phone or tablet) reach Cloudflare Access, the Zero Trust gate. Inside your Cloudflare account the Worker checks three gates, the Relay Durable Object reads the SSH key from the Worker secrets, the Gate Durable Object keeps registrations and reads the authenticator secret, and Workers VPC reaches Cloudflare Mesh. In your machines, sshd on Machine A and Machine B accepts only the key restricted by authorized_keys and runs hc connect into herdr-core.">
+  <img src="images/trust-boundaries-en.png" alt="Untrusted browsers (a shared PC, your phone or tablet) reach Cloudflare Access, the Zero Trust gate. Inside your Cloudflare account the Worker checks three gates, the Relay Durable Object reads the SSH key from the Worker secrets, the Gate Durable Object keeps registrations and reads the authenticator secret, and Workers VPC reaches Cloudflare Mesh. In your machines, the Cloudflare One Client on Machine A and Machine B receives the connection from the Mesh and passes it to sshd on port 22, which accepts only the key restricted by authorized_keys and runs hc connect into herdr-core.">
 </picture>
 
 Where the icons in the diagrams come from is in [LICENSES.md](../src/web/ui/programs/LICENSES.md#diagrams-in-docsimages).

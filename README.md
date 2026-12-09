@@ -6,7 +6,7 @@ A web app that uses [herdr-core](https://github.com/herdrdev/herdr-core) termina
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-en-dark.png">
-  <img src="docs/images/overview-en.png" alt="A browser connects over HTTPS to Cloudflare Access, then to the Worker (the Hub), which goes through Workers VPC and Cloudflare Mesh to sshd on your machine, which runs hc connect into herdr-core.">
+  <img src="docs/images/overview-en.png" alt="A browser connects over HTTPS to Cloudflare Access, then to the Worker (the Hub), which goes through Workers VPC and Cloudflare Mesh to the Cloudflare One Client on your machine, which passes it to sshd on port 22, which runs hc connect into herdr-core.">
 </picture>
 
 The rules and the technical notes for contributors are in `AGENTS.md`. To set this up on your own Cloudflare account and your own machines, follow [docs/setup.md](docs/setup.md).
