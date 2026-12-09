@@ -1,7 +1,7 @@
 import { type AbsolutePath, readAbsolutePath } from "../protocol/index.ts";
 
 // 端末の画面に出たローカルのパスを、行の中から見つけて、絶対パスに直す。
-// xterm.js のリンク（PC の Cmd/Ctrl+クリック）と、指での長押しの両方から使う。
+// xterm.js のリンク（PC の Cmd/Ctrl+クリック）と、指でのタップ・下線の両方から使う。
 
 /** 端末の 1 行（折り返しをつないだ論理行）の中で見つけたパス候補。`start`・`end` は文字列のインデックス（end は含まない）。 */
 export type FoundPath = {
@@ -356,7 +356,7 @@ export function findLinksInBuffer(buffer: BufferLike, bufferRow: number): readon
   return results;
 }
 
-/** 指定のセル（1-based `x`, `y`）の上にあるパス候補を返す。タッチ長押しから使う。 */
+/** 指定のセル（1-based `x`, `y`）の上にあるパス候補を返す。指でのタップから使う。 */
 export function findLinkAtCell(buffer: BufferLike, pos: CellPos): BufferLink | null {
   const links = findLinksInBuffer(buffer, pos.y - 1);
   return links.find((link) => isCellInRange(pos, link.start, link.end)) ?? null;
