@@ -24,6 +24,7 @@ You also need:
 
 - **A Cloudflare account with a domain in it.** The Worker is served on a custom domain under a zone you have on Cloudflare. The app uses Workers, Durable Objects with SQLite storage, Workers VPC and Cloudflare Access. See [docs/setup.md](docs/setup.md) for how to turn each one on, and "[Daily connection time](docs/hub.md#daily-connection-time)" in docs/hub.md for what the free plan allows.
 - **Workers VPC and Cloudflare Mesh.** The Worker reaches each machine's sshd through a Workers VPC network binding. Each machine joins Cloudflare Mesh with the Cloudflare One client. No daemon of this project runs on your machine.
+- **An authenticator app.** Any TOTP app on your phone or in a password manager, such as Google Authenticator, Authy or 1Password. A new browser is registered with its 6-digit code. See [docs/setup.md](docs/setup.md) for how to add the entry.
 - **Node.js 24, 26 or later, or 22.18 or later in the 22 line.** The same range is in `engines` in `package.json`.
 - **On each machine: sshd and herdr-core.** The Worker logs in with SSH and runs `hc connect`. Install the Herdr app too if you want spaces, tabs and splits. Without the app you still get the terminals that are in no tab.
 

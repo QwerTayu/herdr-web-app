@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Diagrams of the whole flow (README) and of the trust boundaries (docs/hub), with each machine's Cloudflare One Client.
 - Why the Hub runs as a Worker over Workers VPC and Cloudflare Mesh (docs/hub).
+- An authenticator app in the README's requirements.
 - More points for whoever runs it in docs/setup: strong two-factor sign-in for the Cloudflare account, key-only sshd kept up to date, and removing the browser's registration on a shared PC.
 
 ## [0.2.0] - 2026-12-09

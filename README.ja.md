@@ -24,6 +24,7 @@
 
 - **Cloudflare のアカウントと、そこに置いたドメイン。** Worker は、Cloudflare に置いたゾーンの下の独自ドメインで出す。使うのは Workers・SQLite の Durable Object・Workers VPC・Cloudflare Access。それぞれの有効にし方は [docs/setup.ja.md](docs/setup.ja.md)、無料プランでどこまで使えるかは[docs/hub.ja.md](docs/hub.ja.md) の「[1 日につないでいられる時間](docs/hub.ja.md#1-日につないでいられる時間)」。
 - **Workers VPC と Cloudflare Mesh。** Worker は、Workers VPC のバインディングを通って各マシンの sshd に届く。マシンは Cloudflare One Client で Cloudflare Mesh に入る。このプロジェクトの常駐プログラムは、マシンに置かない。
+- **認証アプリ。** スマホやパスワードマネージャーの、TOTP が使えるアプリなら何でもよい（Google Authenticator、Authy、1Password など）。新しいブラウザは、そのアプリに出る 6 桁の番号で登録する。登録の仕方は [docs/setup.ja.md](docs/setup.ja.md)。
 - **Node.js 24、26 以降、または 22.18 以降の 22。** 同じ範囲が `package.json` の `engines` にある。
 - **各マシンの sshd と herdr-core。** Worker は SSH でログインして `hc connect` を動かす。space・タブ・分割が要るなら、Herdr アプリも入れる。アプリがなくても、どのタブにもない端末は使える。
 
