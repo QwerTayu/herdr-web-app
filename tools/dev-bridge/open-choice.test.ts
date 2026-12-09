@@ -118,6 +118,35 @@ const box: Connect = (receive, closed) => {
   };
 };
 
+/** テストの中でブラウザに名乗らせる OS。手元でも CI でも、実際の OS によらず同じ結果にする。 */
+type Os = "mac" | "windows" | "linux" | "ios";
+const IDENTITIES: Readonly<Record<Os, { userAgent: string; platform: string; navigatorPlatform: string; modifier: "Meta" | "Control" }>> = {
+  mac: {
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    platform: "macOS",
+    navigatorPlatform: "MacIntel",
+    modifier: "Meta",
+  },
+  windows: {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    platform: "Windows",
+    navigatorPlatform: "Win32",
+    modifier: "Control",
+  },
+  linux: {
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    platform: "Linux",
+    navigatorPlatform: "Linux x86_64",
+    modifier: "Control",
+  },
+  ios: {
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    platform: "iOS",
+    navigatorPlatform: "iPhone",
+    modifier: "Meta",
+  },
+};
+
 const until = <T>(read: () => T) => vi.waitUntil(read, { timeout: 10_000 });
 
 describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小窓", { timeout: 60_000 }, () => {
@@ -126,6 +155,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
   let context: BrowserContext;
   let page: Page;
   let problems: string[];
+  let os: Os;
 
   beforeAll(async () => {
     await build({ configFile: join(ROOT, "vite.config.ts"), root: join(ROOT, "src/web"), build: { outDir: join(ROOT, BUILT) }, logLevel: "warn" });
@@ -181,14 +211,32 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     expect(problems).toEqual([]);
   });
 
-  async function openPage(viewport: Viewport): Promise<void> {
+  async function openPage(viewport: Viewport, name: Os = "mac"): Promise<void> {
+    os = name;
     context = await browser.createBrowserContext();
     page = await context.newPage();
     page.setDefaultTimeout(10_000);
+    const who = IDENTITIES[name];
+    await page.setUserAgent({
+      userAgent: who.userAgent,
+      platform: who.navigatorPlatform,
+      userAgentMetadata: {
+        platform: who.platform,
+        platformVersion: "15.0.0",
+        architecture: "x86",
+        model: "",
+        mobile: name === "ios",
+        brands: [{ brand: "Chromium", version: "130" }],
+        fullVersionList: [{ brand: "Chromium", version: "130.0.0.0" }],
+      },
+    });
     page.on("pageerror", (error) => problems.push(String(error)));
     await page.setViewport(viewport);
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
     await page.goto(bridge.url);
+    // 名乗らせた OS が、ページから読める値に本当に出ているかを確かめる
+    expect(await page.evaluate(() => (navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform)).toBe(who.platform);
+    expect(await page.evaluate(() => navigator.platform)).toBe(who.navigatorPlatform);
     await page.locator('[data-space="demo"]').click();
     await page.waitForFunction('document.querySelector(".xterm-screen")?.textContent.includes("./docs")');
   }
@@ -229,7 +277,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
 
   async function modClick(row: number, col: number): Promise<void> {
     const { x, y } = await cellPoint(row, col);
-    const modifier = process.platform === "darwin" ? "Meta" : "Control";
+    const modifier = IDENTITIES[os].modifier;
     await page.mouse.move(x, y);
     await page.keyboard.down(modifier);
     await page.mouse.click(x, y);
@@ -431,6 +479,16 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await page.keyboard.press("Escape");
   });
 
+  test.each(["windows", "linux"] as const)("PC（%s のブラウザ）: Ctrl+クリックで小窓が出るが、Open と Reveal は出さない", async (name) => {
+    await openPage(DEVICES.desktop, name);
+
+    await modClick(1, 5);
+    await page.waitForSelector(".dialog.open-choice .choice-option:nth-child(2)");
+    expect(await page.$$eval(".dialog.open-choice .choice-label", (els) => els.map((e) => e.textContent))).toEqual(["View here", "Download"]);
+    expect(await page.$$(".dialog.open-choice .choice-option")).toHaveLength(2);
+    await page.keyboard.press("Escape");
+  });
+
   test("PC: Download を選ぶと、マシンのファイルがこの機器に本物と同じ中身で保存される", async () => {
     await openPage(DEVICES.desktop);
     const saved = join(DISK, "saved");
@@ -502,7 +560,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
   });
 
   test("iPhone: パスをタップすると下からシートが出て、重ねビューアーを開いて閉じられる", async () => {
-    await openPage(DEVICES.iphone);
+    await openPage(DEVICES.iphone, "ios");
 
     // 開き方の窓は、パスのタップで出す（長押しは、ほかの文字と同じく選ぶ。touch-select.test.ts）。
     const { x, y } = await cellPoint(1, 5);
