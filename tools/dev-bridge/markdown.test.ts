@@ -157,7 +157,8 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(problems).toEqual([]);
   });
 
-  async function openSpace(viewport: Viewport, extraInitScript = ""): Promise<void> {
+  /** `blockChunk` を渡すと、その名前を含むファイルだけ届かないようにする（配ったものが入れ替わったとき、通信が切れたとき）。 */
+  async function openSpace(viewport: Viewport, extraInitScript = "", blockChunk?: string): Promise<void> {
     context = await browser.createBrowserContext();
     page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -168,6 +169,12 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
         externalRequests.push(url);
       }
     });
+    if (blockChunk !== undefined) {
+      await page.setRequestInterception(true);
+      page.on("request", (request) => {
+        void (request.url().includes(blockChunk) ? request.abort() : request.continue());
+      });
+    }
     await page.exposeFunction("reportViolation", (what: string) => {
       // DOMPurify の中の DOMParser が、悪い HTML の on* 属性を見つけて出すもの。スクリプトは動かず、
       // on* 属性も DOMPurify が落とすので、この種類だけは出てよい。
@@ -320,6 +327,19 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     await page.locator('.viewer [aria-label="Copy all"]').click();
     const copied = (await page.evaluate("window.__copied")) as string[];
     expect(copied).toEqual(["const count: number = 42;\n", source]);
+  });
+
+  test("本文を組む部品が届かなかったら、黒いままにせず、読めなかったことと直し方を出す", async () => {
+    writeFileSync(onDisk("docs/chunk.md"), "# 見出し\n\n本文。\n");
+    core.layout.write(layoutWith(mdViewer("doc", "docs/chunk.md")));
+
+    await openSpace(DEVICES.ipad, "", "markdown-dom");
+    await page.waitForSelector(".viewer .state .err");
+    expect(await page.$eval(".viewer .state .err", (el) => el.textContent)).toBe("Couldn't load the Markdown renderer. Reload the page.");
+    // 本文は組めていない。それでも、場所が黒いままにはならない。
+    expect(await page.evaluate('Boolean(document.querySelector(".markdown-host")?.shadowRoot?.querySelector("article.md"))')).toBe(false);
+    // ファイルは読めているので、見出しは名前を出したままにする。
+    expect(await page.$eval(".viewer .head .name", (el) => el.textContent)).toBe("chunk.md");
   });
 
   test("ネットの画像は初めは読まず枠と URL だけを出し、押すとマシンが curl で取ってきて blob で描く", async () => {

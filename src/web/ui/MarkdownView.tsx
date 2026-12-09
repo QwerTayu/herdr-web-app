@@ -199,37 +199,53 @@ function MarkdownDocument({ model, text, state }: DocumentProps) {
   const builtRef = useRef<BuiltMarkdownDom | null>(null);
   const latestState = useRef(state);
   latestState.current = state;
+  // 本文を組めなかったわけ。何も出ないままにせず、Marp や PDF と同じ形で出す。
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
     model.setSlides(0);
   }, [model]);
 
   useEffect(() => {
+    setFailed(null);
     const host = hostRef.current;
     if (!host) return;
     let cancelled = false;
     let built: BuiltMarkdownDom | null = null;
 
-    void import("../markdown-dom.ts").then((dom) => {
+    void (async () => {
+      // markdown-it と DOMPurify は、この文書を開いたときに読む。ログインが切れた・配ったファイルが入れ替わった・
+      // 電波が切れたときは、ここで読めずに終わる。読めなかったことを出さないと、本文の場所が黒いままになる。
+      let dom: typeof import("../markdown-dom.ts");
+      try {
+        dom = await import("../markdown-dom.ts");
+      } catch {
+        if (!cancelled) setFailed("Couldn't load the Markdown renderer. Reload the page.");
+        return;
+      }
       if (cancelled) return;
-      const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-      if (shadow.adoptedStyleSheets.length === 0) {
-        shadow.adoptedStyleSheets = [dom.markdownStyleSheet()];
+      try {
+        const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+        if (shadow.adoptedStyleSheets.length === 0) {
+          shadow.adoptedStyleSheets = [dom.markdownStyleSheet()];
+        }
+        built = dom.buildMarkdownDom({
+          doc: host.ownerDocument,
+          source: text,
+          markdownPath: latestState.current.path,
+          copyText: copyToClipboard,
+          requestRemoteImage: (url) => model.loadRemoteImage(url),
+        });
+        builtRef.current = built;
+        shadow.replaceChildren(built.article);
+        for (const imagePath of built.localImagePaths) {
+          model.requestLocalImage(imagePath);
+        }
+        built.updateImages(latestState.current.localImages, latestState.current.remoteImages);
+      } catch (error) {
+        if (!cancelled) setFailed(`Couldn't show this Markdown. ${String(error)}`);
       }
-      built = dom.buildMarkdownDom({
-        doc: host.ownerDocument,
-        source: text,
-        markdownPath: latestState.current.path,
-        copyText: copyToClipboard,
-        requestRemoteImage: (url) => model.loadRemoteImage(url),
-      });
-      builtRef.current = built;
-      shadow.replaceChildren(built.article);
-      for (const imagePath of built.localImagePaths) {
-        model.requestLocalImage(imagePath);
-      }
-      built.updateImages(latestState.current.localImages, latestState.current.remoteImages);
-    });
+    })();
 
     return () => {
       cancelled = true;
@@ -245,6 +261,13 @@ function MarkdownDocument({ model, text, state }: DocumentProps) {
   return (
     <div class="markdown-scroll">
       <div class="markdown-host" ref={hostRef} />
+      {failed !== null && (
+        <div class="state">
+          <div class="box">
+            <span class="err">{failed}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
