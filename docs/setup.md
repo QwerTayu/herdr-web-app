@@ -13,6 +13,7 @@ Every example value below is an example. `example.com`, `hub.example.com`, `exam
 ## Before you start
 
 - **A Cloudflare account with a domain in it.** The app is served on a hostname under a zone you have on Cloudflare, for example `hub.example.com` under `example.com`. A `workers.dev` URL will not do: Access does not cover it.
+- **Strong two-factor authentication on that Cloudflare account**, a passkey or a security key. Whoever takes over the account holds the SSH key and the authenticator secret in the Worker's secrets, and the Access and Mesh settings, all at once.
 - **A Cloudflare One (Zero Trust) organization.** The Free plan is enough. It gives you Access and Cloudflare Mesh.
 - **Node.js 24, 26 or later, or 22.18 or later in the 22 line**, and this repository cloned.
 - **A machine to connect to**, with an OpenSSH server you can configure and [herdr-core](https://github.com/herdrdev/herdr-core) installed.
@@ -73,6 +74,11 @@ Replace the `command=` path with the `hc` path from step 2, and the key with the
 **`restrict` narrows SSH. It does not narrow herdr-core.** `restrict` is sshd's "enable all restrictions": it turns off port forwarding, agent forwarding and X11 forwarding, turns off PTY allocation, and stops `~/.ssh/rc` from running, plus any restriction OpenSSH adds later. `command=` makes every login run `hc connect` whatever the client asks for, so the client cannot run `rm -rf`, start a shell, or copy a file with `scp`.
 
 What it still gives is the whole herdr-core API over that one program. Through `hc connect` the holder of this key can open terminals and type into them, run commands with `machine.exec`, and write files. **So this key can do as much as that user's shell, just by a longer route.** Treat it as a login for that user. The point of the line above is to keep the key from being useful from anywhere else and to keep SSH's other doors shut, not to make the key safe to leak.
+
+The Mesh and Cloudflare's source range can reach port 22 on each machine, so keep that sshd narrow on its own:
+
+- Let it accept keys only: `PasswordAuthentication no` and `KbdInteractiveAuthentication no` in `sshd_config`.
+- Keep sshd and the OS updated. A flaw in sshd is not something `authorized_keys` can stop.
 
 ### The `from=` range
 
@@ -250,6 +256,7 @@ Some things worth knowing before you register a second device:
 - A registration lasts 30 days and using it does not extend it.
 - Five wrong codes in a row lock registration for 15 minutes, then 30 minutes, an hour, and so on up to 24 hours. The count is shared across every browser.
 - To install it on a home screen, follow "[Install it as an app](usage.md#install-it-as-an-app)" in docs/usage.md. On an iPhone the app is a separate browser and needs its own registration.
+- On a shared computer, press "Remove this browser's registration" at the end of the terminal list when you finish. It logs you out of Access too. Anything typed in that browser runs in your terminals, so keep sensitive work for your own devices. See "[The three gates](hub.md#the-three-gates)" in docs/hub.md.
 
 ## What the free plan allows
 

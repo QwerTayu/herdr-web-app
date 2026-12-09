@@ -13,6 +13,7 @@
 ## 始める前に
 
 - **Cloudflare のアカウントと、そこに置いたドメイン。** アプリは、Cloudflare に置いたゾーンの下のホスト名（`example.com` の下の `hub.example.com` など）で出す。`workers.dev` の URL では駄目で、Access が掛からない。
+- **その Cloudflare のアカウントに、パスキーやセキュリティキーなどの強い 2 段階認証。** アカウントを乗っ取られると、Worker の secret にある SSH の鍵と認証アプリの種、Access と Mesh の設定を、まとめて握られる。
 - **Cloudflare One（Zero Trust）の組織。** Free プランでよい。Access と Cloudflare Mesh が使える。
 - **Node.js 24、26 以降、または 22.18 以降の 22** と、このリポジトリの clone。
 - **つなぎ先のマシン。** 設定を変えられる OpenSSH のサーバーと、[herdr-core](https://github.com/herdrdev/herdr-core) が入っていること。
@@ -73,6 +74,11 @@ from="100.64.0.0/12",restrict,command="/home/you/.local/bin/hc connect" ssh-ed25
 **`restrict` が絞るのは SSH で、herdr-core は絞らない。** `restrict` は sshd の「すべての制限を有効にする」で、ポート転送・エージェント転送・X11 転送を止め、PTY の割り当てを止め、`~/.ssh/rc` を動かさなくし、OpenSSH があとで足す制限も含める。`command=` は、クライアントが何を頼んでも毎回 `hc connect` を動かすので、クライアントから `rm -rf` を打つことも、シェルを開くことも、`scp` でファイルを取ることもできない。
 
 それでも通るのは、その 1 つのプログラムの向こうにある herdr-core の API すべて。`hc connect` を通せば、この鍵を持つ人は、端末を開いて打ち、`machine.exec` でコマンドを動かし、ファイルを書ける。**つまりこの鍵は、遠回りではあるが、そのユーザーのシェルと同じだけのことができる。** そのユーザーのログインとして扱う。上の行の目当ては、鍵がほかの場所から使えないようにして、SSH のほかの扉を閉めることで、鍵が漏れても平気にすることではない。
+
+各マシンの 22 番には、Mesh と Cloudflare の送信元の範囲から届くので、sshd そのものも絞っておく。
+
+- 鍵だけで入れるようにする。`sshd_config` に `PasswordAuthentication no` と `KbdInteractiveAuthentication no` を書く。
+- sshd と OS を更新する。sshd の脆弱性は、`authorized_keys` では止められない。
 
 ### `from=` の範囲
 
@@ -250,6 +256,7 @@ npx wrangler deploy
 - 登録は 30 日で切れ、使っていても延びない。
 - 続けて 5 回間違えると、15 分、30 分、1 時間と倍になり、24 時間まで登録を断る。数は、すべてのブラウザで合わせて数える。
 - ホーム画面に入れるときは、[docs/usage.ja.md](usage.ja.md) の「[アプリとして入れる](usage.ja.md#アプリとして入れる)」に従う。iPhone では、アプリは別のブラウザなので、それ自身の登録が要る。
+- 共用の PC では、使い終わったら、端末の一覧の終わりにある「このブラウザの登録を外す」を押す。Access からもログアウトする。そのブラウザで打ったものはそのまま端末で動くので、大事な操作は自分の端末でする。詳しくは [docs/hub.ja.md](hub.ja.md) の「[門番](hub.ja.md#門番)」。
 
 ## 無料プランでどこまで使えるか
 
