@@ -476,12 +476,17 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     expect(Math.abs((bars[0]?.width ?? 0) - "SECURITY.md".length * cell)).toBeLessThan(cell / 2);
     await shoot("ipad-cjk-path-underline");
 
+    const path = await textBox(CJK_PATH_LINE, CJK_PATH_LINE.indexOf("SECURITY.md"), "SECURITY.md".length);
+    // 下線は、格子だけでなく、実際に描かれたパスの文字にも重なる。全角の約物（`、`）の送り幅を
+    // ブラウザが詰めると、約物 1 つごとに約 0.8 セル、後ろの文字だけが右へずれる（`screen.css` の
+    // `text-spacing-trim`）。この行の `、` は 2 つなので、詰められると 1.6 セルずれる。
+    expect(Math.abs(path.left - (bars[0]?.left ?? 0))).toBeLessThan(cell / 4);
+
     // 下線のない日本語をタップしても窓は出ず、パスのタップでは出る。
     const sentence = await textPoint(CJK_PATH_LINE, 2);
     await page.touchscreen.tap(sentence.x, sentence.y);
     await pause(200);
     expect(await page.$(".dialog.open-choice")).toBeNull();
-    const path = await textBox(CJK_PATH_LINE, CJK_PATH_LINE.indexOf("SECURITY.md"), "SECURITY.md".length);
     await page.touchscreen.tap(path.left + path.width / 2, middle);
     await page.waitForSelector(".dialog.open-choice .choice-option");
   });
