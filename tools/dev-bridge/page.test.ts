@@ -645,6 +645,19 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
       });
 
+      test("端末を触って、キーボードなしでフォーカスしてあるときは、触れた時点で欄を離し、離したときに改めてフォーカスする", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await tap(".xterm-screen");
+        await until(() => isFocused(TERMINAL));
+        // iPhone は、同じ知らせの中で離してすぐフォーカスし直しても、キーボードを出さない。押す前に離れているかを見る。
+        await page.evaluate(`document.addEventListener("click", () => { window.focusAtClick = document.activeElement.tagName; }, { capture: true })`);
+        await press("Keyboard");
+        expect(await page.evaluate("focusAtClick")).toBe("BODY");
+        expect(await isFocused(TERMINAL)).toBe(true);
+        await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
+      });
+
       test("OS がキーボードをしまっただけで、欄がフォーカスされたままでも、状態が合い、1 度で出る", async () => {
         await openPage(DEVICES.iphone);
         await choose("t1");

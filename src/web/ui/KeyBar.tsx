@@ -215,6 +215,7 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
             label="Keyboard"
             face={<Icon name={typing && !writing ? "hideKeyboard" : "keyboard"} />}
             aria-pressed={typing && !writing}
+            touch={writing ? undefined : leaveQuietField}
             press={writing ? closeField : () => toggleFocus(() => pane.focus(true))}
           />
           <Key label="Files" face={<Icon name="file" />} disabled={offline} press={pickFiles} />
@@ -224,9 +225,21 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
   );
 }
 
+/**
+ * キーボードを出さずにフォーカスしている端末の欄（`inputMode` が `none`）を、押す前に離しておく。
+ * 押したときに離してすぐフォーカスし直すと、iPhone はフォーカスが変わらなかったとみなして、キーボードを出さない。
+ * 触れたときと離したときは別の知らせなので、離したときのフォーカスが新しいフォーカスになる。
+ */
+function leaveQuietField(): void {
+  const { activeElement } = document;
+  if (activeElement instanceof HTMLTextAreaElement && activeElement.inputMode === "none") activeElement.blur();
+}
+
 type KeyProps = {
   /** 読み上げる名前。 */
   readonly label: string;
+  /** 指やマウスが触れたとき。`press` は離したとき。 */
+  readonly touch?: (() => void) | undefined;
   /** ボタンに見えるもの。なければ名前と同じ。 */
   readonly face?: ComponentChildren;
   readonly press: (button: Element) => void;
@@ -235,9 +248,16 @@ type KeyProps = {
   readonly "aria-expanded"?: boolean;
 };
 
-function Key({ label, face = label, press, ...state }: KeyProps) {
+function Key({ label, face = label, press, touch, ...state }: KeyProps) {
   return (
-    <button type="button" tabIndex={-1} aria-label={label} onClick={({ currentTarget }) => press(currentTarget)} {...state}>
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={label}
+      onPointerDown={touch}
+      onClick={({ currentTarget }) => press(currentTarget)}
+      {...state}
+    >
       {face}
     </button>
   );
