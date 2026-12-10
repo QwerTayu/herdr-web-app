@@ -356,6 +356,9 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await shoot(`${name}-6-keyboard`);
       await page.evaluate("showKeyboard(null, 0)");
       await until("元に戻る", () => terminal.size(), ({ rows }) => rows === before.rows);
+      assert.notEqual(await page.evaluate("document.activeElement?.tagName"), "TEXTAREA", "キーボードが消えても、欄がフォーカスされたまま");
+      // 人と同じく、端末を触ってから外付けのキーで打つ。
+      await page.tap(".xterm-screen");
       return `${before.rows} 行 → ${during.rows} 行`;
     });
   }
