@@ -7,7 +7,7 @@ import { afterComposing } from "./composition.ts";
 import { watchGlyphs } from "./glyph-fit.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
-import { findLinksInBuffer } from "./terminal-links.ts";
+import { findLinksInBuffer, pathCandidates } from "./terminal-links.ts";
 import { TouchScreen } from "./touch-screen.ts";
 import { takeTypedText } from "./typed-text.ts";
 
@@ -29,7 +29,8 @@ export interface ScreenInput {
   /** 今の表示の大きさに入る文字数が変わった。隠れていて測れなければ null。 */
   fitted(size: Size | null): void;
   /** 端末に出たパスを Cmd/Ctrl+クリックするか、指でタップした。 */
-  openPath?(rawPath: string): void;
+  /** 試す順のパスの候補。 */
+  openPath?(rawPaths: readonly string[]): void;
 }
 
 /** Herdr アプリのテーマ dark-modern と同じ。 */
@@ -167,7 +168,7 @@ export class Screen {
             activate: (event) => {
               if (!isLinkModifier(event)) return;
               event.preventDefault();
-              this.#input.openPath?.(link.path);
+              this.#input.openPath?.(pathCandidates(this.#xterm.buffer.active, link));
             },
           })),
         );
@@ -374,7 +375,7 @@ export class Screen {
     if (!/^(Mac|iP)/.test(navigator.platform)) this.#useCtrlForClipboard(element);
     new TouchScreen(this.#xterm, {
       scrollsItself: () => this.#scrollsItself,
-      openPath: (rawPath) => this.#input.openPath?.(rawPath),
+      openPath: (rawPaths) => this.#input.openPath?.(rawPaths),
     }).watch(element);
   }
 

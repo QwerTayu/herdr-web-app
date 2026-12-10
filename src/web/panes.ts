@@ -33,7 +33,7 @@ export class Panes {
   readonly #seen = new Map<string, Pick<Left, "target" | "terminal">>();
   readonly #sendingTo = new Store<ReadonlySet<Machine>>(new Set());
   readonly #left = new Store<readonly Left[]>([]);
-  readonly #pathListeners = new Set<(pane: Pane, rawPath: string) => void>();
+  readonly #pathListeners = new Set<(pane: Pane, rawPaths: readonly string[]) => void>();
   #shown: ReadonlyMap<string, Pane> = new Map();
   #active: Pane | null = null;
 
@@ -61,7 +61,7 @@ export class Panes {
   }
 
   /** 見えている端末の中のパスが押されたときに呼ぶ。返した関数で外す。 */
-  onOpenPath(listener: (pane: Pane, rawPath: string) => void): () => void {
+  onOpenPath(listener: (pane: Pane, rawPaths: readonly string[]) => void): () => void {
     this.#pathListeners.add(listener);
     return () => void this.#pathListeners.delete(listener);
   }
@@ -101,8 +101,8 @@ export class Panes {
         drafts: this.#drafts,
         files,
         onFocus: () => this.#onFocus(key),
-        onOpenPath: (pane, rawPath) => {
-          for (const listener of [...this.#pathListeners]) listener(pane, rawPath);
+        onOpenPath: (pane, rawPaths) => {
+          for (const listener of [...this.#pathListeners]) listener(pane, rawPaths);
         },
       },
       this.#createScreen,

@@ -52,7 +52,7 @@ function show() {
     pastedFiles() {},
     focused() {},
     fitted() {},
-    openPath: (raw) => opened.push(raw),
+    openPath: (raw) => opened.push(...raw),
   });
   screen.show(stream);
   const xterm = created.at(-1);

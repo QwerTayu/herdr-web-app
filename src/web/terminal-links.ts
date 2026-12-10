@@ -309,12 +309,7 @@ export type LogicalLine = {
 export function collectLogicalLine(buffer: BufferLike, row: number): LogicalLine | null {
   const current = buffer.getLine(row);
   if (!current) return null;
-
-  let first = row;
-  while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
-
-  let last = row;
-  while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last++;
+  const { first, last } = logicalRows(buffer, row);
 
   let text = "";
   const starts: CellPos[] = [];
@@ -357,6 +352,15 @@ export function collectLogicalLine(buffer: BufferLike, row: number): LogicalLine
   return { text, starts, ends };
 }
 
+/** `row`（0-based）を含む論理行の、最初と最後の物理行。 */
+function logicalRows(buffer: BufferLike, row: number): { readonly first: number; readonly last: number } {
+  let first = row;
+  while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
+  let last = row;
+  while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last++;
+  return { first, last };
+}
+
 export type BufferLink = {
   readonly start: CellPos;
   readonly end: CellPos;
@@ -389,4 +393,92 @@ function isCellInRange(pos: CellPos, start: CellPos, end: CellPos): boolean {
   if (pos.y === start.y && pos.x < start.x) return false;
   if (pos.y === end.y && pos.x > end.x) return false;
   return true;
+}
+
+/**
+ * 右端からこれだけのセルの中で行が終わっていれば、プログラムが自分で折り返したものとみなす。
+ * Claude Code（Ink）などは、端末の折り返しに任せず、幅で切って改行と字下げを入れて書く。右に余白を取ることもある。
+ */
+const EDGE_CELLS = 4;
+
+/** 自分で折り返した行を、いくつまでたどるか。 */
+const MAX_CONTINUED_ROWS = 4;
+
+type LineEdge = {
+  readonly line: LogicalLine;
+  /** 論理行の最初と最後の物理行（0-based）。 */
+  readonly first: number;
+  readonly last: number;
+  /** 最後の文字が右端の近くで終わっているか。 */
+  readonly reachesEdge: boolean;
+};
+
+function lineEdge(buffer: BufferLike, row: number): LineEdge | null {
+  if (row < 0 || row >= buffer.length) return null;
+  const line = collectLogicalLine(buffer, row);
+  if (!line) return null;
+  const { first, last } = logicalRows(buffer, row);
+  const end = line.ends[line.text.length - 1];
+  const width = buffer.getLine(last)?.length ?? 0;
+  const reachesEdge = end !== undefined && end.y === last + 1 && end.x > width - EDGE_CELLS;
+  return { line, first, last, reachesEdge };
+}
+
+/**
+ * 押したパスの、開くときに試す候補。長い順に並べ、最後は押したパスそのもの。
+ * プログラムが自分で折り返したパスは、行の右端で切れ、次の行の字下げのあとに続く。
+ * 押したパスが右端で切れていれば次の行の頭を、行の頭から始まっていれば前の行の終わりを、つないだものも試す。
+ * つなぎ違えたものは、マシンにないので、開く前の確かめで落ちる。
+ */
+export function pathCandidates(buffer: BufferLike, link: BufferLink): readonly string[] {
+  const here = lineEdge(buffer, link.start.y - 1);
+  if (!here) return [link.path];
+  const text = here.line.text;
+  const at = here.line.starts.findIndex((pos) => pos.x === link.start.x && pos.y === link.start.y);
+  if (at < 0) return [link.path];
+  const before = text.slice(0, at);
+  const after = text.slice(at + link.text.length);
+
+  // 押したパスが論理行の最後で、右端まで来ていれば、次の行の頭をつなぐ。
+  let next = "";
+  if (after.trim() === "" && here.reachesEdge) {
+    let row = here.last + 1;
+    for (let i = 0; i < MAX_CONTINUED_ROWS; i++) {
+      const edge = lineEdge(buffer, row);
+      const head = edge?.line.text.trimStart() ?? "";
+      const token = head.split(/[\s\u3000]/, 1)[0] ?? "";
+      if (!edge || token === "") break;
+      next += token;
+      // 行がその続きだけで、また右端まで来ていれば、さらに次の行に続く。
+      if (token !== head.trimEnd() || !edge.reachesEdge) break;
+      row = edge.last + 1;
+    }
+  }
+
+  // 押したパスが論理行の頭（字下げのあと）から始まっていれば、前の行の終わりをつなぐ。
+  let prev = "";
+  if (before.trim() === "") {
+    let row = here.first - 1;
+    for (let i = 0; i < MAX_CONTINUED_ROWS; i++) {
+      const edge = lineEdge(buffer, row);
+      if (!edge?.reachesEdge) break;
+      const tail = edge.line.text.trimEnd();
+      const token = tail.split(/[\s\u3000]/).pop() ?? "";
+      if (token === "") break;
+      prev = token + prev;
+      if (token !== tail.trimStart()) break;
+      row = edge.first - 1;
+    }
+  }
+
+  const joined = (head: string, tail: string): string | null => {
+    if (head === "" && tail === "") return null;
+    const whole = head + link.text + tail;
+    const from = head.length;
+    const to = from + link.text.length;
+    const found = findPathsInLine(whole).find((match) => match.start < to && match.end > from);
+    return found?.path ?? null;
+  };
+  const candidates = [joined(prev, next), joined("", next), joined(prev, ""), link.path];
+  return [...new Set(candidates.filter((path): path is string => path !== null))];
 }

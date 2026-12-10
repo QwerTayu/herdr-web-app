@@ -58,7 +58,8 @@ type Shared = {
   /** この端末に打てるようになった。 */
   readonly onFocus: () => void;
   /** この端末に出たパスを押した。 */
-  readonly onOpenPath?: (pane: Pane, rawPath: string) => void;
+  /** `rawPaths` は試す順のパスの候補（`pathCandidates`）。 */
+  readonly onOpenPath?: (pane: Pane, rawPaths: readonly string[]) => void;
 };
 
 /** 選んでからこれだけ経つと、同じ端末をほかの画面で使い始めているかもしれない。 */
@@ -121,7 +122,7 @@ export class Pane {
       pastedFiles: (files) => this.files.send(files),
       focused: (focused) => this.#setFocused(focused),
       fitted: (size) => this.#setFit(size),
-      openPath: (rawPath) => onOpenPath?.(this, rawPath),
+      openPath: (rawPaths) => onOpenPath?.(this, rawPaths),
     });
     this.keys = new BarKeys(
       this.#screen,

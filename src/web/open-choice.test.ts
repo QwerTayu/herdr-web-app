@@ -312,17 +312,34 @@ describe("checkPathKind と PathProbe", () => {
     const probe = new PathProbe();
     const readHome = async () => path("/home/me");
 
-    expect(await probe.probe("tail-of-a-wrapped/path-fragment", { cwd: "/home/me/work", on: null, call, readHome })).toBeNull();
+    expect(await probe.probe(["tail-of-a-wrapped/path-fragment"], { cwd: "/home/me/work", on: null, call, readHome })).toBeNull();
     expect(calls).toEqual(["/home/me/work/tail-of-a-wrapped/path-fragment"]);
 
-    expect(await probe.probe("src/app.ts", { cwd: "/home/me/work", on: null, call, readHome })).toEqual({
+    expect(await probe.probe(["src/app.ts"], { cwd: "/home/me/work", on: null, call, readHome })).toEqual({
       path: "/home/me/work/src/app.ts",
       kind: "file",
     });
-    expect(await probe.probe("./docs", { cwd: "/home/me/work", on: null, call, readHome })).toEqual({
+    expect(await probe.probe(["./docs"], { cwd: "/home/me/work", on: null, call, readHome })).toEqual({
       path: "/home/me/work/docs",
       kind: "folder",
     });
+  });
+
+  test("候補を順に確かめ、マシンにある最初のものを開く。どれもなければ開かない", async () => {
+    const calls: string[] = [];
+    const call: Call = async (_method, params) => {
+      const target = (params as { argv: string[] }).argv[4] ?? "";
+      calls.push(target);
+      if (target === "/home/me/work/docs/plan.md") return execReply("42 1 2\n");
+      return execReply("", 10);
+    };
+    const probe = new PathProbe();
+    const options = { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") };
+
+    // つないだパスがなければ、押した分を開く。
+    expect(await probe.probe(["docs/plan.mdを", "docs/plan.md"], options)).toEqual({ path: "/home/me/work/docs/plan.md", kind: "file" });
+    expect(calls).toEqual(["/home/me/work/docs/plan.mdを", "/home/me/work/docs/plan.md"]);
+    expect(await probe.probe(["nothing/here", "no/where"], options)).toBeNull();
   });
 
   test("確かめている間の二重押しは無視し、machine.exec を 1 回だけにして 1 回だけ結果が返る", async () => {
@@ -340,9 +357,9 @@ describe("checkPathKind と PathProbe", () => {
     const probe = new PathProbe();
     const options = { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") };
 
-    const first = probe.probe("./shot.png", options);
+    const first = probe.probe(["./shot.png"], options);
     expect(probe.busy).toBe(true);
-    const second = probe.probe("./shot.png", options);
+    const second = probe.probe(["./shot.png"], options);
     expect(await second).toBeNull();
     expect(calls).toEqual(["/home/me/work/shot.png"]);
 
@@ -352,7 +369,7 @@ describe("checkPathKind と PathProbe", () => {
     expect(calls).toEqual(["/home/me/work/shot.png"]);
 
     // 終わったあとの押し直しは再び動く
-    expect(await probe.probe("./shot.png", options)).toEqual({ path: "/home/me/work/shot.png", kind: "file" });
+    expect(await probe.probe(["./shot.png"], options)).toEqual({ path: "/home/me/work/shot.png", kind: "file" });
     expect(calls).toHaveLength(2);
   });
 
@@ -366,7 +383,7 @@ describe("checkPathKind と PathProbe", () => {
       return execReply("10 1 2\n");
     };
     const probe = new PathProbe();
-    const first = probe.probe("./shot.png", { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") });
+    const first = probe.probe(["./shot.png"], { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") });
     probe.cancel();
     release();
     expect(await first).toBeNull();

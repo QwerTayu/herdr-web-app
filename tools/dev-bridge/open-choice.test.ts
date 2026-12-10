@@ -429,6 +429,35 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await until(() => sockets.some((s) => s.attaches.some((a) => s.typed(a.channel).includes("pwd"))));
   });
 
+  test("PC: プログラムが右端で切って次の行に続けたパスは、どちらの行を押してもつないで開く", async () => {
+    // Claude Code（Ink）のように、右端まで書いて改行し、字下げのあとに続ける。端末の幅によらず右端に合わせる。
+    const whole = onWork("docs/notes.md");
+    const head = whole.slice(0, -6);
+    const tail = whole.slice(-6);
+    terminalOutput = `$ cat\r\n\x1b[999C\x1b[${head.length - 1}D${head}\r\n  ${tail} を見て\r\n./docs\r\n$ `;
+    await openPage(DEVICES.desktop);
+    const rowOf = (text: string) =>
+      page.evaluate((text) => [...document.querySelectorAll(".xterm-rows > div")].findIndex((el) => el.textContent?.includes(text)), text);
+    const headRow = await rowOf(head.slice(-8));
+    const tailRow = await rowOf(`${tail} を見て`);
+    expect([headRow, tailRow]).toEqual([1, 2]);
+    const headText = await page.evaluate((row) => document.querySelectorAll(".xterm-rows > div")[row]?.textContent ?? "", headRow);
+
+    for (const [row, col] of [
+      [headRow, headText.trimEnd().length - 3],
+      [tailRow, 4],
+    ] as const) {
+      execs.length = 0;
+      await modClick(row, col);
+      await page.waitForSelector(".dialog.open-choice .choice-path");
+      expect(await page.$eval(".dialog.open-choice .choice-path", (el) => el.textContent)).toBe(whole);
+      // つないだパスがあったので、確かめは 1 回で済む。
+      expect(execs.filter((e) => e.argv[0] === "sh" && e.argv[4]?.startsWith(WORK_DIR)).map((e) => e.argv[4])).toEqual([whole]);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => document.querySelector(".dialog.open-choice") === null);
+    }
+  });
+
   test("PC: 存在を確かめている間に二重に押しても、確かめは 1 回だけで窓も 1 つしか出ない", async () => {
     await openPage(DEVICES.desktop);
     execs.length = 0;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { makeBuffer } from "./test/fake-buffer.ts";
-import { collectLogicalLine, findLinkAtCell, findLinksInBuffer, findPathsInLine, resolveTerminalPath } from "./terminal-links.ts";
+import { collectLogicalLine, findLinkAtCell, findLinksInBuffer, pathCandidates, findPathsInLine, resolveTerminalPath } from "./terminal-links.ts";
 
 describe("findPathsInLine", () => {
   test("絶対パスと行の中の位置を見つける", () => {
@@ -163,5 +163,54 @@ describe("バッファのセル位置計算（全角文字・折り返し）", (
     expect(findLinkAtCell(buffer, { x: 6, y: 1 })?.path).toBe("/Users/me/very/long/path.pdf");
     expect(findLinkAtCell(buffer, { x: 3, y: 2 })?.path).toBe("/Users/me/very/long/path.pdf");
     expect(findLinkAtCell(buffer, { x: 15, y: 2 })).toBeNull();
+  });
+});
+
+describe("プログラムが自分で折り返したパス", () => {
+  // Claude Code（Ink）は、幅で切って改行と字下げを入れる。端末の折り返し（isWrapped）にはならない。
+  const COLS = 24;
+  const wrappedByProgram = () =>
+    makeBuffer(
+      [
+        { text: "  見て: /Users/me/Docume" },
+        { text: "  nts/notes/plan.md を" },
+        { text: "  直した" },
+      ],
+      COLS,
+    );
+
+  test("前半を押すと、次の行の続きをつないだパスを先に試し、押した分も残す", () => {
+    const buffer = wrappedByProgram();
+    const link = findLinkAtCell(buffer, { x: 12, y: 1 });
+    expect(link?.path).toBe("/Users/me/Docume");
+    expect(pathCandidates(buffer, link!)).toEqual(["/Users/me/Documents/notes/plan.md", "/Users/me/Docume"]);
+  });
+
+  test("後半を押すと、前の行の終わりをつないだパスを先に試す", () => {
+    const buffer = wrappedByProgram();
+    const link = findLinkAtCell(buffer, { x: 5, y: 2 });
+    expect(link?.path).toBe("nts/notes/plan.md");
+    expect(pathCandidates(buffer, link!)).toEqual(["/Users/me/Documents/notes/plan.md", "nts/notes/plan.md"]);
+  });
+
+  test("3 行にまたがっても、真ん中を押してつなげる", () => {
+    const buffer = makeBuffer(
+      [{ text: "  /Users/me/aaaaaaaaaaaaaa" }, { text: "  bbbbbbbbbb/bbbbbbbbbbb" }, { text: "  cc/file.md です" }],
+      COLS + 2,
+    );
+    const link = findLinkAtCell(buffer, { x: 5, y: 2 });
+    expect(pathCandidates(buffer, link!)[0]).toBe("/Users/me/aaaaaaaaaaaaaabbbbbbbbbb/bbbbbbbbbbbcc/file.md");
+  });
+
+  test("右端まで来ていない行のパスは、次の行とつながない", () => {
+    const buffer = makeBuffer([{ text: "  /tmp/a.md" }, { text: "  b.md" }], COLS);
+    const link = findLinkAtCell(buffer, { x: 4, y: 1 });
+    expect(pathCandidates(buffer, link!)).toEqual(["/tmp/a.md"]);
+  });
+
+  test("パスのあとに文が続いていれば、次の行とつながない", () => {
+    const buffer = makeBuffer([{ text: "  /tmp/a.md を見て、直し" }, { text: "  た" }], COLS);
+    const link = findLinkAtCell(buffer, { x: 4, y: 1 });
+    expect(pathCandidates(buffer, link!)).toEqual(["/tmp/a.md"]);
   });
 });

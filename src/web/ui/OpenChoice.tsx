@@ -99,7 +99,7 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
   };
 
   useEffect(() => {
-    return workspace.panes.onOpenPath((pane, rawPath) => {
+    return workspace.panes.onOpenPath((pane, rawPaths) => {
       if (overlayRef.current !== null || probe.busy) return;
       const id = ++seq.current;
       const { machine, address } = pane.target;
@@ -109,7 +109,7 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
       const focusBefore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
       void (async () => {
-        const found = await probe.probe(rawPath, {
+        const found = await probe.probe(rawPaths, {
           cwd,
           on,
           call: callOn(machine),

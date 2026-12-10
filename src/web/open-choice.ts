@@ -171,7 +171,7 @@ export class PathProbe {
   }
 
   async probe(
-    rawPath: string,
+    rawPaths: readonly string[],
     options: {
       readonly cwd: string | null;
       readonly on: string | null;
@@ -183,13 +183,17 @@ export class PathProbe {
     const id = ++this.#seq;
     this.#activeId = id;
     try {
-      const home = rawPath.startsWith("~/") ? await options.readHome() : null;
+      const home = rawPaths.some((raw) => raw.startsWith("~/")) ? await options.readHome() : null;
       if (this.#seq !== id) return null;
-      const resolved = resolveTerminalPath(rawPath, { cwd: options.cwd, home });
-      if (!resolved) return null;
-      const kind = await checkPathKind(options.call, { path: resolved, on: options.on });
-      if (this.#seq !== id || !kind) return null;
-      return { path: resolved, kind };
+      // 長い候補から順に、マシンにあるものを探す。プログラムが折り返したパスは、つないだものが先に来る。
+      for (const rawPath of rawPaths) {
+        const resolved = resolveTerminalPath(rawPath, { cwd: options.cwd, home });
+        if (!resolved) continue;
+        const kind = await checkPathKind(options.call, { path: resolved, on: options.on });
+        if (this.#seq !== id) return null;
+        if (kind) return { path: resolved, kind };
+      }
+      return null;
     } finally {
       if (this.#activeId === id) this.#activeId = null;
     }

@@ -1,5 +1,5 @@
 import type { Terminal as Xterm } from "@xterm/xterm";
-import { type BufferLink, findLinkAtCell, findLinksInBuffer } from "./terminal-links.ts";
+import { type BufferLink, findLinkAtCell, findLinksInBuffer, pathCandidates } from "./terminal-links.ts";
 import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, snapToLeadingCell, wordSpanAt } from "./terminal-select.ts";
 
 // 指で使う画面の、端末の上での指の扱い。
@@ -26,7 +26,8 @@ export type TouchHost = {
   /** 全画面のプログラムと、マウスを使うプログラムは、自分で中身を動かす。 */
   scrollsItself(): boolean;
   /** 端末に出たパスをタップした。 */
-  openPath(rawPath: string): void;
+  /** 試す順のパスの候補。 */
+  openPath(rawPaths: readonly string[]): void;
 };
 
 /** 指が今していること。 */
@@ -170,7 +171,7 @@ export class TouchScreen {
     if (!link) return;
     event.preventDefault();
     this.#clear();
-    this.#host.openPath(link.path);
+    this.#host.openPath(pathCandidates(this.#xterm.buffer.active, link));
   }
 
   #scroll(event: TouchEvent, touch: Touch): void {
