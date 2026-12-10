@@ -55,6 +55,10 @@ const gitCommands = () =>
 
 /** 一時のフォルダの中のリポジトリで、git と、ふつうのファイルかを見る決まった形の sh だけを本物で動かす。 */
 const exec: FakeExec = async (params) => {
+  // space の一覧が、worktree かどうかを見分けるために聞く git（src/web/space-repos.ts）。この確かめの数には入れない。
+  if (params.argv[0] === "git" && params.argv[1] === "rev-parse") {
+    return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
+  }
   execs.push(params);
   const [program = "", ...args] = inside(params.argv);
   const target = program === "git" ? (args[args.indexOf("-C") + 1] ?? "") : program === "sh" ? (args[3] ?? "") : "";

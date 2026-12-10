@@ -4,7 +4,7 @@ import { join } from "node:path";
 import puppeteer, { type Browser, type BrowserContext, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { type Attach, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { type Attach, FakeExecs, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
@@ -37,6 +37,7 @@ const core = {
   terminals: ["t1", "t2", "t3", "t4", "t5"].map((address) => terminal(address, { title: address })),
   files: new FakeFiles(),
   layout: new FakeLayout(),
+  exec: new FakeExecs(),
 };
 
 const box: Connect = (receive, closed) => {
@@ -81,6 +82,7 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
 
   beforeEach(() => {
     core.layout.write(LAYOUT);
+    core.exec.answer = () => ({ refuse: "spawn_failed" });
     problems = [];
   });
 
@@ -159,5 +161,65 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
     await openPage(DEVICES.desktop);
     expect(await names()).toEqual(["Documents", "scratch"]);
     expect(await arrows()).toEqual([]);
+  });
+
+  describe("worktree の space", () => {
+    /** 画面の写しのとおり。gm-2123 は group-manager-2 の worktree で、アプリが元のすぐ後ろに並べている。 */
+    const WITH_WORKTREE = {
+      spaces: [
+        space("nutmeg", "NUTMEG", "t1"),
+        space("gm", "├─ group-manager-2", "t2"),
+        { ...space("gm-2123", "gm-2123", "t3"), folder: "/home/me/.herdr/worktrees/gm/gm-2123" },
+        space("slide", "├─ gm-intro-slide", "t4"),
+        space("blog", "blog-63", "t5"),
+      ],
+    };
+    /** フォルダごとの git の答え。blog はリポジトリでない。 */
+    const REPOS: Record<string, { top: string; common: string } | null> = {
+      "/home/me/nutmeg": null,
+      "/home/me/gm": { top: "/home/me/gm", common: "/home/me/gm/.git" },
+      "/home/me/.herdr/worktrees/gm/gm-2123": { top: "/home/me/.herdr/worktrees/gm/gm-2123", common: "/home/me/gm/.git" },
+      "/home/me/slide": { top: "/home/me/slide", common: "/home/me/slide/.git" },
+      "/home/me/blog": null,
+    };
+
+    beforeEach(() => {
+      core.layout.write(WITH_WORKTREE);
+      core.exec.answer = ({ argv, cwd = "" }) => {
+        const repo = REPOS[cwd];
+        if (repo === undefined || argv[0] !== "git") return { refuse: "spawn_failed" };
+        if (!repo) return { code: 128, stderr: "fatal: not a git repository (or any of the parent directories): .git\n" };
+        return { code: 0, stdout: `${argv.includes("--show-toplevel") ? repo.top : repo.common}\n` };
+      };
+    });
+
+    /** 字下げの段の数だけ「>」、ブランチの絵なら「wt:」、青い見出しなら「[青]」。 */
+    const rows = () =>
+      page.$$eval(`${SPACES} .row`, (list) =>
+        list.map((row) => {
+          const depth = Math.round((Number.parseFloat(getComputedStyle(row).paddingLeft) - 8) / 16);
+          const avatar = row.querySelector(".avatar");
+          const mark = avatar?.classList.contains("worktree") && avatar.querySelector("svg") ? "wt:" : "";
+          const blue = avatar && getComputedStyle(avatar).backgroundColor === "rgb(0, 120, 212)" ? " [青]" : "";
+          return `${depth > 0 ? `${">".repeat(depth)} ` : ""}${mark}${row.querySelector(".name")?.textContent ?? ""}${blue}`;
+        }),
+      );
+    const EXPECTED = ["NUTMEG", "> ├─ group-manager-2", ">> wt:gm-2123", "> ├─ gm-intro-slide", "blog-63"];
+
+    test("worktree は見出しにならず、元のチェックアウトの 1 段下にブランチの絵で出る", async () => {
+      await openPage(DEVICES.desktop);
+      await until(async () => (await rows()).join() === EXPECTED.join());
+      expect(await arrows()).toEqual(["NUTMEG group true"]);
+    });
+
+    test("読み込み直すと、git に聞き直す前から、覚えた分け方で出る", async () => {
+      await openPage(DEVICES.desktop);
+      await until(async () => (await rows()).join() === EXPECTED.join());
+      core.exec.answer = () => "hold";
+      await page.reload();
+      await until(async () => (await names()).length > 0);
+      expect(await rows()).toEqual(EXPECTED);
+      core.exec.release();
+    });
   });
 });

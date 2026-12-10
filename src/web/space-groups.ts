@@ -5,6 +5,14 @@
 /** グループの中の space の名前の頭。 */
 export const GROUP_PREFIX = "├─ ";
 
+/** space のフォルダのリポジトリ。git の外なら null、まだわからなければ undefined。 */
+export type SpaceRepo = {
+  /** 元のチェックアウトのフォルダ。worktree も、元のチェックアウトと同じものになる。 */
+  readonly main: string;
+  /** 元のチェックアウトから分けた worktree。 */
+  readonly worktree: boolean;
+};
+
 /** 並びの中の space 1 つ。グループ分けに要るところだけ。 */
 export type SpaceEntry = {
   /** ほかの space と重ならない、覚えておくための名前。 */
@@ -15,18 +23,22 @@ export type SpaceEntry = {
   readonly name: string;
   /** いま開いている space。閉じたグループの中でも隠さない。 */
   readonly active: boolean;
+  /** worktree かどうかを見分ける。渡さなければ、名前だけで分ける。 */
+  readonly repo?: SpaceRepo | null | undefined;
 };
 
 /** 中に space がある見出しだけに付く。 */
 export type Group = {
-  /** 中の space の数。閉じて隠さなかった space も数に入れる。 */
+  /** 中の space の数。閉じて隠さなかった space も数に入れる。worktree は数えない。 */
   readonly count: number;
   readonly folded: boolean;
 };
 
 export type SpaceRow<T extends SpaceEntry> = T & {
-  /** グループの中の space。字下げして出す。 */
-  readonly inGroup: boolean;
+  /** 字下げの段の数。グループの中は 1、worktree は元のチェックアウトの 1 つ下。 */
+  readonly depth: number;
+  /** worktree の space。見出しにも、グループの中の space にもならない。 */
+  readonly worktree: boolean;
   /** 見出しで、中に space があるときだけ。 */
   readonly group: Group | null;
 };
@@ -34,31 +46,59 @@ export type SpaceRow<T extends SpaceEntry> = T & {
 /**
  * 並びを、見出しとその中の space に分ける。閉じたグループの中は、いま開いている space だけ残す。
  * 見出しのない `├─ ` は、グループに入れずそのまま出す。
+ *
+ * worktree の space は、名前が `├─ ` で始まらなくても見出しにせず、すぐ前にある元のチェックアウトの space の 1 段下に出す
+ * （アプリの mod `spaces-qt` は、worktree を元のチェックアウトのすぐ後ろに並べ替え、見出しに数えない）。
+ * 元のチェックアウトが見つからなければ、そのグループの中の段に出す。
  */
 export function groupSpaces<T extends SpaceEntry>(entries: readonly T[], folded: ReadonlySet<string>): readonly SpaceRow<T>[] {
   type Head = { readonly machine: string; count: number; readonly folded: boolean };
-  const drawn: { readonly entry: T; readonly inGroup: boolean; readonly head: Head | null }[] = [];
+  type Drawn = { readonly entry: T; readonly depth: number; readonly worktree: boolean; readonly head: Head | null; hidden: boolean };
+  const drawn: Drawn[] = [];
   let head: Head | null = null;
+  /** 今のグループの、worktree でない space。worktree の元を探す。 */
+  let checkouts: Drawn[] = [];
   for (const entry of entries) {
-    if (head && head.machine !== entry.machine) head = null;
+    if (head && head.machine !== entry.machine) {
+      head = null;
+      checkouts = [];
+    }
+    if (entry.repo?.worktree) {
+      const main = entry.repo.main;
+      const parent = checkouts.findLast(({ entry: { repo } }) => repo?.main === main);
+      const depth = parent ? parent.depth + 1 : head ? 1 : 0;
+      const hidden = Boolean(head?.folded && !entry.active);
+      // 閉じたグループで開いている worktree を出すときは、元のチェックアウトも出す（見出しの worktree に見えないように）。
+      if (!hidden && parent?.hidden) parent.hidden = false;
+      drawn.push({ entry, depth, worktree: true, head: null, hidden });
+      continue;
+    }
     if (!entry.name.startsWith(GROUP_PREFIX)) {
       head = { machine: entry.machine, count: 0, folded: folded.has(entry.key) };
-      drawn.push({ entry, inGroup: false, head });
+      const row: Drawn = { entry, depth: 0, worktree: false, head, hidden: false };
+      checkouts = [row];
+      drawn.push(row);
       continue;
     }
     if (!head) {
-      drawn.push({ entry, inGroup: false, head: null });
+      const row: Drawn = { entry, depth: 0, worktree: false, head: null, hidden: false };
+      checkouts.push(row);
+      drawn.push(row);
       continue;
     }
     head.count += 1;
-    if (head.folded && !entry.active) continue;
-    drawn.push({ entry, inGroup: true, head: null });
+    const row: Drawn = { entry, depth: 1, worktree: false, head: null, hidden: head.folded && !entry.active };
+    checkouts.push(row);
+    drawn.push(row);
   }
-  return drawn.map(({ entry, inGroup, head }) => ({
-    ...entry,
-    inGroup,
-    group: head && head.count > 0 ? { count: head.count, folded: head.folded } : null,
-  }));
+  return drawn
+    .filter(({ hidden }) => !hidden)
+    .map(({ entry, depth, worktree, head }) => ({
+      ...entry,
+      depth,
+      worktree,
+      group: head && head.count > 0 ? { count: head.count, folded: head.folded } : null,
+    }));
 }
 
 const STORED = "herdr-web-app.groups";

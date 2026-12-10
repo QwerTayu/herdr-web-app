@@ -1,10 +1,11 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { Space } from "../../protocol/index.ts";
 import { spaceName, spaceStatus, worstStatus } from "../layout.ts";
 import type { Machine } from "../machine.ts";
 import { type Agent, type AgentGroup, agentGroups, type Helper, type ListedTerminal, type Source, unplacedTerminals } from "../overview.ts";
 import { groupSpaces, readFoldedGroups, storeFoldedGroups } from "../space-groups.ts";
+import { spaceRepos } from "../space-repos.ts";
 import { useStore } from "../store.ts";
 import { APP_VERSION } from "../version.ts";
 import { folderOf, nameOf, shortNameOf } from "../terminals.ts";
@@ -39,7 +40,7 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
   const hasLayout = sources.some(({ layout }) => (layout?.spaces.length ?? 0) > 0);
   const choice: Choice = { selected: view?.active?.key ?? null, open: (terminal) => go(() => workspace.openTerminal(terminal)) };
 
-  const spaces = hasLayout && <Spaces sources={sources} view={view} open={(machine, space) => go(() => workspace.openSpace(machine, space))} />;
+  const spaces = hasLayout && <Spaces sources={sources} machines={workspace.machines} view={view} open={(machine, space) => go(() => workspace.openSpace(machine, space))} />;
   const agents = hasLayout && <Agents groups={groups} sources={sources} {...choice} />;
   const rest = (
     <>
@@ -92,11 +93,14 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
 
 type SpacesProps = {
   readonly sources: readonly Source[];
+  /** worktree かどうかを、space のマシンの git に聞く。 */
+  readonly machines: readonly Machine[];
   readonly view: View | null;
   readonly open: (machine: string, space: Space) => void;
 };
 
-function Spaces({ sources, view, open }: SpacesProps) {
+function Spaces({ sources, machines, view, open }: SpacesProps) {
+  useStore(spaceRepos.changes);
   const [folded, setFolded] = useState(readFoldedGroups);
   const toggle = (key: string) => {
     const next = new Set(folded);
@@ -116,19 +120,29 @@ function Spaces({ sources, view, open }: SpacesProps) {
         online,
         detail: sources.length > 1 ? machine : folderBeside(name, space),
         status: spaceStatus(space, terminals),
+        repo: spaceRepos.get(machine, space.folder),
       };
     }),
   );
+  const folders = entries.filter(({ online }) => online).map(({ machine, space }) => `${machine}\0${space.folder}`);
+  useEffect(() => {
+    for (const key of new Set(folders)) {
+      const [name = "", folder = ""] = key.split("\0");
+      const machine = machines.find((one) => one.name === name);
+      if (machine && folder) spaceRepos.look(name, folder, (argv, options) => machine.exec(argv, options));
+    }
+  }, [folders.join("\n")]);
   return (
     <section aria-label="Spaces">
       <h2 class="caption">Spaces</h2>
       <ul>
-        {groupSpaces(entries, folded).map(({ key, machine, name, active, space, online, detail, status, inGroup, group }) => (
+        {groupSpaces(entries, folded).map(({ key, machine, name, active, space, online, detail, status, depth, worktree, group }) => (
           <li key={key} class={group ? "group" : undefined}>
             <button
               type="button"
               class="row"
-              style={inGroup ? { "--depth": 1 } : undefined}
+              style={depth > 0 ? { "--depth": depth } : undefined}
+              data-worktree={worktree || undefined}
               data-space={space.id}
               data-online={online}
               data-provisional={space.provisional || undefined}
@@ -138,8 +152,8 @@ function Spaces({ sources, view, open }: SpacesProps) {
               onMouseDown={keepFocus}
               onClick={() => open(machine, space)}
             >
-              <span class="avatar" aria-hidden="true">
-                {initialOf(name)}
+              <span class={worktree ? "avatar worktree" : "avatar"} aria-hidden="true">
+                {worktree ? <Icon name="branch" /> : initialOf(name)}
               </span>
               <span class="name">{name}</span>
               {group?.folded && <span class="count">({group.count})</span>}

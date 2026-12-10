@@ -51,6 +51,10 @@ const gitCommands = () => execs.map(({ argv }) => argv[argv.indexOf("-C") + 2] ?
 
 /** 一時のフォルダの中のリポジトリで、git と、大きさを見る決まった形の sh だけを、本物で動かす。 */
 const exec: FakeExec = async (params) => {
+  // space の一覧が、worktree かどうかを見分けるために聞く git（src/web/space-repos.ts）。この確かめの数には入れない。
+  if (params.argv[0] === "git" && params.argv[1] === "rev-parse") {
+    return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
+  }
   execs.push(params);
   const [program = "", ...args] = inside(params.argv);
   // git はフォルダが `-C` の次、sh は `sh -c <文> sh <パス>` の 4 つ目。

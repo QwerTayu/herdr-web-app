@@ -1,13 +1,21 @@
-import { expect, test } from "vitest";
-import { groupSpaces, type SpaceEntry } from "./space-groups.ts";
+import { describe, expect, test } from "vitest";
+import { groupSpaces, type SpaceEntry, type SpaceRepo } from "./space-groups.ts";
 
-const entry = (name: string, { machine = "box", active = false } = {}): SpaceEntry => ({ key: `${machine}/${name}`, machine, name, active });
+const entry = (name: string, { machine = "box", active = false, repo }: { machine?: string; active?: boolean; repo?: SpaceRepo | null } = {}): SpaceEntry => ({
+  key: `${machine}/${name}`,
+  machine,
+  name,
+  active,
+  repo,
+});
+const checkout = (main: string): SpaceRepo => ({ main, worktree: false });
+const worktreeOf = (main: string): SpaceRepo => ({ main, worktree: true });
 
-/** 出た行を、読みやすい形にする。字下げは「>」、見出しの数と開け閉めは「(4)」「(4 閉)」。 */
-const shown = (rows: readonly { name: string; inGroup: boolean; group: { count: number; folded: boolean } | null }[]) =>
-  rows.map(({ name, inGroup, group }) => {
+/** 出た行を、読みやすい形にする。字下げは段の数だけ「>」、worktree は「wt:」、見出しの数と開け閉めは「(4)」「(4 閉)」。 */
+const shown = (rows: readonly { name: string; depth: number; worktree: boolean; group: { count: number; folded: boolean } | null }[]) =>
+  rows.map(({ name, depth, worktree, group }) => {
     const head = group ? ` (${group.count}${group.folded ? " 閉" : ""})` : "";
-    return `${inGroup ? "> " : ""}${name}${head}`;
+    return `${depth > 0 ? `${">".repeat(depth)} ` : ""}${worktree ? "wt:" : ""}${name}${head}`;
   });
 
 test("見出しの下の「├─ 」は、字下げして見出しの中に入る", () => {
@@ -66,4 +74,54 @@ test("空の並びは、空のまま", () => {
 test("渡したものは、そのまま行に残る", () => {
   const rows = groupSpaces([{ ...entry("Personal"), folder: "/home/me" }], new Set());
   expect(rows[0]?.folder).toBe("/home/me");
+});
+
+describe("worktree の space", () => {
+  // 画面の写しのとおり。gm-2123 は group-manager-2 の worktree で、アプリが元のすぐ後ろに並べている。
+  const list = [
+    entry("NUTMEG"),
+    entry("├─ group-manager-2", { repo: checkout("/r/gm") }),
+    entry("gm-2123", { repo: worktreeOf("/r/gm") }),
+    entry("├─ gm-intro-slide", { repo: checkout("/r/slide") }),
+    entry("├─ NUTMEG-new-blog", { repo: checkout("/r/blog") }),
+    entry("blog-63", { repo: null }),
+  ];
+
+  test("名前が「├─ 」で始まらなくても見出しにせず、元のチェックアウトの 1 段下に出す。後ろの「├─ 」は前の見出しの中に残る", () => {
+    expect(shown(groupSpaces(list, new Set()))).toEqual([
+      "NUTMEG (3)",
+      "> ├─ group-manager-2",
+      ">> wt:gm-2123",
+      "> ├─ gm-intro-slide",
+      "> ├─ NUTMEG-new-blog",
+      "blog-63",
+    ]);
+  });
+
+  test("グループを閉じると、worktree も隠す。数には入れない", () => {
+    expect(shown(groupSpaces(list, new Set(["box/NUTMEG"])))).toEqual(["NUTMEG (3 閉)", "blog-63"]);
+  });
+
+  test("閉じていても、開いている worktree は、元のチェックアウトと一緒に出す", () => {
+    const opened = list.map((one) => (one.name === "gm-2123" ? { ...one, active: true } : one));
+    expect(shown(groupSpaces(opened, new Set(["box/NUTMEG"])))).toEqual([
+      "NUTMEG (3 閉)",
+      "> ├─ group-manager-2",
+      ">> wt:gm-2123",
+      "blog-63",
+    ]);
+  });
+
+  test("見出しの space の worktree は 1 段下。元が見つからない worktree は、そのグループの段に出す", () => {
+    const rows = groupSpaces(
+      [entry("dotfiles", { repo: checkout("/r/dot") }), entry("dot-fix", { repo: worktreeOf("/r/dot") }), entry("Work"), entry("├─ api"), entry("lost", { repo: worktreeOf("/r/gone") })],
+      new Set(),
+    );
+    expect(shown(rows)).toEqual(["dotfiles", "> wt:dot-fix", "Work (1)", "> ├─ api", "> wt:lost"]);
+  });
+
+  test("git の答えがまだなら、今までどおり名前だけで分ける", () => {
+    const rows = groupSpaces([entry("NUTMEG"), entry("├─ group-manager-2"), entry("gm-2123"), entry("├─ gm-intro-slide")], new Set());
+    expect(shown(rows)).toEqual(["NUTMEG (1)", "> ├─ group-manager-2", "gm-2123 (1)", "> ├─ gm-intro-slide"]);
+  });
 });
