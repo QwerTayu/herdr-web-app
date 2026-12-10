@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-11
+
+### Changed
+
+- The first stable release. The code is the same as 0.2.7. The keys and the soft keyboard on an iPhone and an iPad, the split screen, the home screen app, pasting, the path window, the mod panes, the "+" menu, resting and waking up, and removing browser registrations were checked by hand on real devices and on a PC. Stopping a lost browser from the Cloudflare dashboard has still not been tried, as docs/hub says.
+
 ## [0.2.7] - 2026-12-11
 
 ### Fixed
