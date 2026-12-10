@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.7] - 2026-12-11
+
+### Fixed
+
+- The **Keyboard** button brings up the soft keyboard on the first press after touching the terminal on an iPhone. Touching the terminal leaves its field focused without a keyboard, and the button used to let go of the field and focus it again within the same press, which the iPhone took as no change. The field is now let go when the finger lands on the button and focused again when it lifts.
+
 ## [0.2.6] - 2026-12-10
 
 ### Fixed
