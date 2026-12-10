@@ -194,6 +194,16 @@ describe("Mermaid と Marp の安全化と上限", () => {
     const rejected = await renderMarpDeck(huge);
     expect(rejected.ok).toBe(false);
   });
+
+  test("Marp の数式は、MathJax の SVG に組まれ、元の $…$ のまま残らない", async () => {
+    // Marp 5 は MathJax を自分で持たず、プラグインを足さないと数式を文字のまま出す。版を上げたときに気づけるように確かめる。
+    const deck = await renderMarpDeck("---\nmarp: true\n---\n# 式\n\n$E=mc^2$\n");
+    expect(deck.ok).toBe(true);
+    if (deck.ok) {
+      expect(deck.deck.slides[0]).toContain("mjx-container");
+      expect(deck.deck.slides[0]).not.toContain("$E=mc^2$");
+    }
+  });
 });
 
 describe("URL・画像・Shiki の色付け", () => {

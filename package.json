@@ -47,5 +47,10 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0",
     "ws": "^8.23.1"
+  },
+  "overrides": {
+    "@marp-team/marp-core": {
+      "katex": "^0.18.2"
+    }
   }
 }
