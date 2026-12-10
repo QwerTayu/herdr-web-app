@@ -40,6 +40,12 @@ export class TestTerminal {
   }
 }
 
+/** src/web/worktrees.ts の TOP_ARGV と COMMON_ARGV。あちらは JSON を読み込むので、node からそのまま読めない。 */
+const READ_ONLY_EXECS: readonly (readonly string[])[] = [
+  ["git", "rev-parse", "--show-toplevel"],
+  ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+];
+
 /** ほかの端末につなぐ呼び出しと、読むだけではない呼び出しを、core に届く前に止める。 */
 export function guarded(address: string, onViolation: (what: string) => void): Connect {
   return (receive, closed) => {
@@ -55,6 +61,8 @@ export function guarded(address: string, onViolation: (what: string) => void): C
         const { method, params } = JSON.parse(new TextDecoder().decode(frame.data));
         if (["server.status", "events.subscribe", "doc.get", "machine.list"].includes(method)) continue;
         if (method === "terminal.attach" && params.terminal === address) continue;
+        // 一覧が space の worktree を見分けるために聞く、読むだけの git。argv がそのまま同じものだけを通す。
+        if (method === "machine.exec" && READ_ONLY_EXECS.some((argv) => JSON.stringify(argv) === JSON.stringify(params.argv))) continue;
         if (method === "terminal.put_begin" && params.terminal === address) transfers.add(params.transfer);
         if (/^terminal\.put_(begin|chunk|finish|abort)$/.test(method) && transfers.has(params.transfer)) continue;
         throw new Error(`${method} ${JSON.stringify(params)}`);
