@@ -55,6 +55,15 @@ jobs:
           test -x /usr/sbin/sshd
           command -v ssh-keygen
 
+      # `ambiguous-glyphs.test.ts` は、①・表・絵文字の字形の幅を測る。runner には日本語と絵文字のフォントがなく、
+      # 代わりの四角で描かれて幅が合わないので、入れる。
+      - name: Install CJK and emoji fonts
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk fonts-noto-color-emoji
+          fc-match 'sans-serif:lang=ja'
+
       - run: npm ci
 
       # 型・テスト（`wrangler.example.jsonc` で組み立てた Worker と、Chrome で開いた画面）・
