@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-10
+
+### Fixed
+
+- Symbols that take one cell but whose glyph is full width, such as `①` and `℡`, are narrowed to fit their cell instead of overlapping the next character. Their height and the grid stay the same.
+
+### Security
+
+- KaTeX, used by Marp, is updated to 0.18 for a low-severity advisory. Marp stays on 4.4, and its math is still drawn with MathJax.
+
 ## [0.2.3] - 2026-12-10
 
 ### Fixed
