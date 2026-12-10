@@ -204,9 +204,9 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
           return `${depth > 0 ? `${">".repeat(depth)} ` : ""}${mark}${row.querySelector(".name")?.textContent ?? ""}${blue}`;
         }),
       );
-    const EXPECTED = ["NUTMEG", "> ├─ group-manager-2", ">> wt:gm-2123", "> ├─ gm-intro-slide", "blog-63"];
+    const EXPECTED = ["NUTMEG [青]", "> ├─ group-manager-2", ">> wt:gm-2123", "> ├─ gm-intro-slide", "blog-63"];
 
-    test("worktree は見出しにならず、元のチェックアウトの 1 段下にブランチの絵で出る", async () => {
+    test("worktree は見出しにならず、元のチェックアウトの 1 段下にブランチの絵で出る。中に space がある見出しは青い", async () => {
       await openPage(DEVICES.desktop);
       await until(async () => (await rows()).join() === EXPECTED.join());
       expect(await arrows()).toEqual(["NUTMEG group true"]);

@@ -152,7 +152,7 @@ function Spaces({ sources, machines, view, open }: SpacesProps) {
               onMouseDown={keepFocus}
               onClick={() => open(machine, space)}
             >
-              <span class={worktree ? "avatar worktree" : "avatar"} aria-hidden="true">
+              <span class={worktree ? "avatar worktree" : group ? "avatar folder" : "avatar"} aria-hidden="true">
                 {worktree ? <Icon name="branch" /> : initialOf(name)}
               </span>
               <span class="name">{name}</span>

@@ -323,6 +323,11 @@ small {
   text-align: center;
 }
 
+/* 中に space があるグループの見出し。アプリの mod `spaces-qt` の見出しと同じ青。 */
+.avatar.folder {
+  background: #0078d4;
+}
+
 /* worktree の space は、頭文字の代わりにブランチの絵を出す。 */
 .avatar.worktree {
   display: grid;
