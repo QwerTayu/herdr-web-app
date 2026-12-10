@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-10
+
+### Fixed
+
+- The **Keyboard** button brings up the soft keyboard on the first press after the keyboard went away by itself, for example after coming back from Control Center or another app on an iPhone. The terminal's field let go of its focus only when the keyboard was put away with the button, so the first press put away a keyboard that was not there.
+
 ## [0.2.4] - 2026-12-10
 
 ### Fixed

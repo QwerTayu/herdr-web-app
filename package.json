@@ -1,6 +1,6 @@
 {
   "name": "herdr-web-app",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "ブラウザから herdr-core の端末を使う Web アプリ",
   "license": "Apache-2.0",
