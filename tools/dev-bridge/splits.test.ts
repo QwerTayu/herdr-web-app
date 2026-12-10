@@ -952,9 +952,11 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
         await openSplit(DEVICES.ipad);
         await untilShown("server");
         await tap(screenOf("直す"));
+        // 決まるのを待つのは 300 ミリ秒まで。遅い CI でも、その間に押し終わるよう、押す場所を先に測っておく。
+        const [esc, other] = [await center(key("Esc")), await center(screenOf("test"))];
         await startComposing("直す");
-        await tap(key("Esc"));
-        await tap(screenOf("test"));
+        await page.touchscreen.tap(...esc);
+        await page.touchscreen.tap(...other);
         await untilActive("test");
         await pause(500);
         expect([await typed("t1"), await typed("t2")]).toEqual(["", ""]);
