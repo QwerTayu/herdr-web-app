@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-11
+
+### Fixed
+
+- A worktree space no longer breaks the space groups. The sidebar asks git on the machine whether a space's folder is a worktree and remembers the answer in the browser. A worktree is never taken as a group heading, and it is shown one step below the checkout it came from, with a branch mark in place of its initial. Before, a worktree without the `├─ ` mark became a heading, and the spaces after it looked like its children.
+
+### Changed
+
+- A group heading with spaces under it has a blue mark.
+
 ## [1.0.0] - 2026-12-11
 
 ### Changed
