@@ -659,6 +659,29 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
       });
 
+      test.each([
+        {
+          name: "キーボードだけが消えた",
+          hide: `showKeyboard(${keyboardView(DEVICES.iphone).height}, 60); showKeyboard(null, 0)`,
+        },
+        {
+          // コントロールセンターや別のアプリから戻ると、iPhone はキーボードを出し直さないが、欄のフォーカスは残る。
+          name: "ページが隠れた",
+          hide: `Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+            document.dispatchEvent(new Event("visibilitychange"));
+            delete document.visibilityState;`,
+        },
+      ])("$name のに欄がフォーカスされたままでも、状態が合い、1 度で出る", async ({ hide }) => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await press("Keyboard");
+        await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
+        await page.evaluate(hide);
+        await page.waitForSelector(`${key("Keyboard")}[aria-pressed=false]`);
+        expect(await focusAfter("Keyboard")).toBe("TEXTAREA");
+        await page.waitForSelector(`${key("Keyboard")}[aria-pressed=true]`);
+      });
+
       test("入力欄を出していれば、閉じて、端末に打つほうに戻る", async () => {
         await openPage(DEVICES.iphone);
         await choose("t1");

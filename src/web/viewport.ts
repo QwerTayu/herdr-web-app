@@ -1,4 +1,5 @@
 import { type Readable, Store } from "./store.ts";
+import { focusesTerminal, isTyping } from "./ui/focus.ts";
 
 /** 画面の高さとの差がこれより大きければ、ソフトキーボードが出ている。アドレスバーの伸び縮みはこれより小さい。 */
 const KEYBOARD_MIN_PX = 150;
@@ -15,11 +16,28 @@ export function followVisualViewport(root: HTMLElement): void {
     if (viewport.scale > 1.01) return;
     root.style.setProperty("--view-top", `${viewport.offsetTop}px`);
     root.style.setProperty("--view-height", `${viewport.height}px`);
-    root.classList.toggle("keyboard", root.clientHeight - viewport.height > KEYBOARD_MIN_PX);
+    const shown = root.clientHeight - viewport.height > KEYBOARD_MIN_PX;
+    const hidden = root.classList.contains("keyboard") && !shown;
+    root.classList.toggle("keyboard", shown);
+    if (hidden) leaveTyping();
   };
   viewport.addEventListener("resize", update);
   viewport.addEventListener("scroll", update);
+  // コントロールセンターや別のアプリから戻ると、iPhone はキーボードを出し直さないが、欄のフォーカスは残す。
+  // PC では、タブを替えて戻ったら、そのまま打てるように残す。
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && !focusesTerminal()) leaveTyping();
+  });
   update();
+}
+
+/**
+ * ソフトキーボードが、欄のフォーカスを残したまま消えたら、欄も離す。残すと、帯のキーボードのボタンが
+ * 出ていると思ってしまい、1 度目の押しでしまう側に回って、キーボードが出ない。
+ */
+function leaveTyping(): void {
+  const { activeElement } = document;
+  if (isTyping(activeElement)) (activeElement as HTMLElement).blur();
 }
 
 /** iPad と PC。横向きの iPhone は高さが足りないので、一覧と端末を並べず、端末も 1 つずつ見せる。style.css と同じ値。 */
