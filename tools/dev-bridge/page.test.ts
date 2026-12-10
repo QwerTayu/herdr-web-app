@@ -2183,5 +2183,16 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await choose("t1");
       await restThenWake(() => tap(".stage"));
     });
+
+    test("Keyboard を押して起こすと、つなぎ直したあとも端末にフォーカスが残り、1 度でキーボードが出る", async () => {
+      await openPage(DEVICES.iphone, "MacIntel", IDLE);
+      await choose("t1");
+      await page.evaluate('document.addEventListener("focusout", () => { window.lostFocus = (window.lostFocus ?? 0) + 1; })');
+      await restThenWake(() => press("Keyboard"));
+      await pause(500);
+      expect(await page.evaluate("window.lostFocus ?? 0")).toBe(0);
+      expect(await isFocused(TERMINAL)).toBe(true);
+      expect(await stateOf("Keyboard", "aria-pressed")).toBe("true");
+    });
   });
 });
