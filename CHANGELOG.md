@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-10
+
+### Fixed
+
+- A path that a program cut at the right edge and continued on the next line, as Claude Code does with long lines, now opens the window from either line. The two parts are joined and the machine is asked for the joined path first, then for the part that was pressed. Before, only the pressed part was checked, so nothing opened.
+
 ## [0.2.5] - 2026-12-10
 
 ### Fixed
