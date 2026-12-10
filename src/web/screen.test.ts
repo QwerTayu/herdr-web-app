@@ -97,6 +97,15 @@ test("絵文字を、core と同じ 2 桁に数える", async () => {
   ]);
 });
 
+test("xterm の中の表で、ambiguous な記号を 1 セル、全角を 2 セルと数える", () => {
+  const { xterm } = show();
+  // glyph-fit.ts は、字形を縮めてよいかをこの数えで決める。公開の API にないので、中から借りている。
+  const { unicodeService } = (xterm as unknown as { _core: { unicodeService: { wcwidth(cp: number): number } } })._core;
+  const cells = (cp: number) => unicodeService.wcwidth(cp);
+  expect([0x2460, 0x2121, 0x2235].map(cells)).toEqual([1, 1, 1]); // ① ℡ ∵
+  expect([0x8868, 0x3042, 0x1f600].map(cells)).toEqual([2, 2, 2]); // 表 あ 😀
+});
+
 test("プログラムがフォーカスの報告を頼んでも、xterm の報告は送らない。core が報告する", async () => {
   const { typed, replied, output } = show();
   await output("\x1b[?1004h");

@@ -4,6 +4,7 @@ import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
 import { pastedFiles } from "./clipboard.ts";
 import { afterComposing } from "./composition.ts";
+import { watchGlyphs } from "./glyph-fit.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
 import { findLinksInBuffer } from "./terminal-links.ts";
@@ -85,11 +86,19 @@ export function isLinkModifier(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "
 }
 
 /**
- * xterm の公開の API には、人の入力と、プログラムの問い合わせへの自動の応答を見分ける方法がない。
- * 中では、人の入力のときだけ `onData` の直前に `onUserInput` が呼ばれる。
- * package.json で版を固定し、screen.test.ts で確かめる。
+ * xterm の公開の API にないものを、中から借りる。package.json で版を固定し、screen.test.ts で確かめる。
+ *
+ * - `coreService.onUserInput`: 人の入力と、プログラムの問い合わせへの自動の応答を見分ける方法が、公開の API にない。
+ *   中では、人の入力のときだけ `onData` の直前に `onUserInput` が呼ばれる。
+ * - `unicodeService.wcwidth`: 字形を縮めてよいかを決めるのに、xterm がその文字を何セルに置いたかが要る（glyph-fit.ts）。
+ *   `unicode.activeVersion` で選んだ表そのものなので、数え方が食い違うことがない。
  */
-type XtermInternals = { readonly _core: { readonly coreService: { onUserInput(listener: () => void): unknown } } };
+type XtermInternals = {
+  readonly _core: {
+    readonly coreService: { onUserInput(listener: () => void): unknown };
+    readonly unicodeService: { wcwidth(cp: number): number };
+  };
+};
 
 /**
  * iPad の Safari は、外付けキーボードの Ctrl+C と Ctrl+M を Enter、Ctrl+H を Backspace の番号で知らせ、そのとおりに入力欄を
@@ -120,6 +129,8 @@ export class Screen {
   readonly #fit = new FitAddon();
   /** xterm が今読んでいるバイト列の出どころ。xterm は遅れて読むので、つなぎ直した直後は前のつながりのことがある。 */
   #source: AttachStream | null = null;
+  /** セルからはみ出す字形を縮める見張りを止める。 */
+  #stopWatchingGlyphs: (() => void) | null = null;
 
   constructor(input: ScreenInput) {
     this.#input = input;
@@ -189,6 +200,8 @@ export class Screen {
     // xterm は、変換中は描くたびに、あとで変換の窓を動かし直す。捨てたあとに動くと例外になるので、変換を終わらせておく。
     // 外付けキーボードの iPad は、端末から離れても変換を続ける。
     if (element?.querySelector(".composition-view.active")) textarea?.dispatchEvent(new CompositionEvent("compositionend"));
+    this.#stopWatchingGlyphs?.();
+    this.#stopWatchingGlyphs = null;
     element?.remove();
     this.#xterm.write("", () => this.#xterm.dispose());
   }
@@ -290,6 +303,14 @@ export class Screen {
     this.#xterm.open(container);
     const { element, textarea } = this.#xterm;
     if (!element || !textarea) throw new Error("xterm can't create its screen");
+    const rows = element.querySelector(".xterm-rows");
+    if (!rows) throw new Error("xterm can't create its rows");
+    const { unicodeService } = (this.#xterm as unknown as XtermInternals)._core;
+    this.#stopWatchingGlyphs = watchGlyphs(rows, () => ({
+      // xterm は行の要素を「セルの幅 × 桁数」にする。書いてある値なので、読んでもレイアウトのやり直しは起きない。
+      cell: Number.parseFloat((rows.firstElementChild as HTMLElement | null)?.style.width ?? "") / this.#xterm.cols,
+      cells: (cp) => unicodeService.wcwidth(cp),
+    }));
     let focused = false;
     const setFocused = (value: boolean) => {
       focused = value;

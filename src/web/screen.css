@@ -19,6 +19,17 @@
   text-spacing-trim: space-all;
 }
 
+/*
+ * ambiguous な記号の、1 セルより広い字形を包む（glyph-fit.ts）。幅はセルのぶんだけ取り、
+ * 中の広い字形を scaleX で横だけ縮める。高さと行の中の位置は変えない。
+ */
+.xterm .xterm-rows span.term-fit {
+  display: inline-block;
+  /* 縮める前の字形は包みより広い。折り返さず、はみ出したまま縮める。 */
+  white-space: pre;
+  transform-origin: 0 0;
+}
+
 /* 指で選ぶときのつまみ・Copy と、パスの下線を、端末の上に重ねる。 */
 .term-touch {
   position: absolute;
