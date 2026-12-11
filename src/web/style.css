@@ -1945,6 +1945,99 @@ small {
   }
 }
 
+/*
+ * タブの段の右端の Files・Changes・Graph と、端末の右のパネル（SidePanel.tsx）。広い画面だけ。
+ * ボタンはアプリの tabs-qt と同じ形（高さ 26、角 6、文字 12、開いているものは選んだ色）。
+ */
+.tab-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+
+  > .tabs {
+    flex: 1;
+    min-width: 0;
+    padding-right: 4px;
+    border-bottom: 0;
+  }
+}
+
+.panel-buttons {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 calc(10px + var(--right)) 0 0;
+}
+
+.panel-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(var(--tab) - 3px);
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+
+  &[aria-pressed="true"] {
+    background: var(--selected);
+    color: var(--fg);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+}
+
+@media (hover: hover) {
+  .panel-button:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+
+  .panel-button[aria-pressed="true"]:hover {
+    background: var(--selected);
+  }
+}
+
+/* 並べた場所の外側の余白（4px）と同じだけ離して、右に置く。 */
+/* 狭い画面（縦の iPad）では、覚えた幅より縮めて、端末の側に 240px（SidePanel.tsx の LEAST_STAGE_PX）を残す。 */
+.stage[data-panel="true"] {
+  --panel-shown: max(200px, min(var(--panel-width), 100% - 248px));
+}
+
+.stage[data-panel="true"] > .slots {
+  right: calc(var(--panel-shown) + 4px);
+}
+
+.side-panel {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  bottom: 4px;
+  width: var(--panel-shown);
+
+  > .divider {
+    top: 0;
+    bottom: 0;
+    left: 0;
+  }
+
+  /* 見出しのボタンは閉じるだけなので、狭くても「…」にしまわない。 */
+  .pane-tools .pane-close {
+    display: grid;
+  }
+
+  .pane-tools .more {
+    display: none;
+  }
+}
+
 /* ソフトキーボードが出ている間は、端末を広くする。 */
 :root.keyboard .foot {
   display: none;

@@ -540,4 +540,106 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
     await shoot("ipad-tree");
     await until(() => true);
   });
+
+  describe("右のパネル（タブの段の右端の Files・Changes・Graph）", () => {
+    /** 名前でタブを押す。 */
+    const pressTab = (name: string) =>
+      page.$$eval(".tabs .tab", (tabs, name) => (tabs.find((tab) => tab.querySelector(".name")?.textContent === name) as HTMLElement | undefined)?.click(), name);
+    const pressed = () => page.$$eval(".panel-button", (buttons) => buttons.map((button) => button.getAttribute("aria-pressed")));
+    const panelName = () => page.$eval(".side-panel", (node) => node.getAttribute("aria-label")).catch(() => null);
+    const slotWidth = async () => (await rectOf(".slots .slot")).width;
+
+    test("押すと端末の右に開き、ほかのボタンで替わり、同じボタンで閉じる。端末はその分だけ狭くなる", async () => {
+      await openPage(DEVICES.desktop);
+      await pressTab("logs");
+      await until(async () => (await page.$$(".slots .slot")).length === 1);
+      expect(await texts(".panel-button .name")).toEqual(["Files", "Changes", "Graph"]);
+      expect(await pressed()).toEqual(["false", "false", "false"]);
+      expect(await page.$(".side-panel")).toBeNull();
+      const whole = await slotWidth();
+
+      await page.locator(".panel-button:nth-child(1)").click();
+      await page.waitForSelector(".side-panel .file-row");
+      expect(await pressed()).toEqual(["true", "false", "false"]);
+      expect(await panelName()).toBe("Files");
+      // 木の根は space のフォルダ。
+      expect(await textOf(".side-panel .head small")).toBe(WORK);
+      const narrowed = await slotWidth();
+      expect(narrowed).toBeLessThan(whole - 200);
+      // 端末は左に残り、パネルと重ならない。
+      expect((await rectOf(".slots .slot")).x + narrowed).toBeLessThanOrEqual((await rectOf(".side-panel")).x + 1);
+      await shoot("pc-side-panel-files");
+
+      await page.locator(".panel-button:nth-child(2)").click();
+      await until(async () => (await panelName()) === "Changes");
+      expect(await pressed()).toEqual(["false", "true", "false"]);
+
+      await page.locator(".panel-button:nth-child(2)").click();
+      await until(async () => (await page.$(".side-panel")) === null);
+      expect(await pressed()).toEqual(["false", "false", "false"]);
+      await until(async () => Math.abs((await slotWidth()) - whole) < 1);
+    });
+
+    test("開いたものは space ごとに覚え、替えると戻る。見出しの × でも閉じる", async () => {
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector(".panel-button");
+      await page.locator(".panel-button:nth-child(1)").click();
+      await until(async () => (await panelName()) === "Files");
+
+      await page.locator('[data-space="repo"]').click();
+      await until(async () => (await page.$(".side-panel")) === null);
+      expect(await pressed()).toEqual(["false", "false", "false"]);
+      await page.locator(".panel-button:nth-child(3)").click();
+      await until(async () => (await panelName()) === "Graph");
+
+      await page.locator('[data-space="demo"]').click();
+      await until(async () => (await panelName()) === "Files");
+      await page.locator('[data-space="repo"]').click();
+      await until(async () => (await panelName()) === "Graph");
+
+      await page.locator(".side-panel .pane-close").click();
+      await until(async () => (await page.$(".side-panel")) === null);
+      await page.locator('[data-space="demo"]').click();
+      await until(async () => (await panelName()) === "Files");
+    });
+
+    test("境界線をドラッグして幅を変え、開き直しても同じ幅で開く", async () => {
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector(".panel-button");
+      await page.locator(".panel-button:nth-child(1)").click();
+      await page.waitForSelector(".side-panel .file-row");
+      const before = await rectOf(".side-panel");
+      const line = await rectOf(".side-panel > .divider");
+      const y = line.y + line.height / 2;
+      await page.mouse.move(line.x + line.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(line.x + line.width / 2 - 100, y, { steps: 5 });
+      await page.mouse.up();
+      await until(async () => Math.abs((await rectOf(".side-panel")).width - (before.width + 100)) < 2);
+
+      await page.reload();
+      await page.waitForSelector(".side-panel .file-row");
+      expect(Math.abs((await rectOf(".side-panel")).width - (before.width + 100))).toBeLessThan(2);
+    });
+
+    test("iPad では、指で押して開け閉めできる", async () => {
+      await openPage(DEVICES.ipad);
+      await page.waitForSelector(".panel-button");
+      await tap(".panel-button:nth-child(2)");
+      await until(async () => (await panelName()) === "Changes");
+      // 縦の iPad では、覚えた幅より縮めて、端末の側に 240px を残す。
+      await until(async () => (await rectOf(".slots")).width >= 240);
+      expect((await rectOf(".side-panel")).width).toBeGreaterThanOrEqual(200);
+      await shoot("ipad-side-panel-changes");
+      await tap(".panel-button:nth-child(2)");
+      await until(async () => (await page.$(".side-panel")) === null);
+    });
+
+    test("iPhone では、タブの段にボタンを出さない", async () => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector(".tabs .tab");
+      expect(await page.$(".panel-buttons")).toBeNull();
+      expect(await page.$(".side-panel")).toBeNull();
+    });
+  });
 });

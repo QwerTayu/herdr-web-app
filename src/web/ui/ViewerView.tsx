@@ -148,7 +148,7 @@ function Inside({
   );
 }
 
-const ICONS: Readonly<Record<Viewer["kind"], IconName>> = {
+export const VIEWER_ICONS: Readonly<Record<Viewer["kind"], IconName>> = {
   image: "image",
   markdown: "markdown",
   pdf: "pdf",
@@ -161,7 +161,7 @@ const ICONS: Readonly<Record<Viewer["kind"], IconName>> = {
 /** 端末の段とタブの段で、端末の絵の代わりに出す。 */
 export const ViewerIcon = ({ viewer }: { viewer: Viewer }) => (
   <span class="program viewer">
-    <Icon name={ICONS[viewer.kind]} />
+    <Icon name={VIEWER_ICONS[viewer.kind]} />
   </span>
 );
 

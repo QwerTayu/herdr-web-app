@@ -10,6 +10,7 @@ import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { SeenMarks, type SeenTarget } from "./seen.ts";
+import { type PanelKind, sidePanels } from "./side-panels.ts";
 import { splitSizes } from "./split-sizes.ts";
 import { type Readable, Store } from "./store.ts";
 import { type View, viewOf, type Zoomed } from "./view.ts";
@@ -87,7 +88,7 @@ export class Workspace {
     this.#state = new Store<WorkspaceState>({ sources: machines.map(sourceOf), opened: null });
     this.maker = new Maker({ machines, sources: () => this.#state.get().sources, opened: (made) => this.openMade(made) });
     const update = () => this.#update();
-    this.#stops = [wide, splitSizes.changes, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
+    this.#stops = [wide, splitSizes.changes, sidePanels.changes, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
       store.subscribe(update),
     );
   }
@@ -147,6 +148,17 @@ export class Workspace {
     this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: null, viewer: viewer.id };
     goTo(this.#selection);
     this.#update();
+  }
+
+  /** 開いている space の右のパネルを、開くか、替えるか、閉じる。 */
+  togglePanel(kind: PanelKind): void {
+    const place = this.#view?.place;
+    if (place) sidePanels.toggle(place.machine, place.space.id, kind);
+  }
+
+  closePanel(): void {
+    const place = this.#view?.place;
+    if (place) sidePanels.close(place.machine, place.space.id);
   }
 
   /** 端末かビューアーを 1 つだけ全面にするか、元の並びに戻す。 */
@@ -275,7 +287,8 @@ export class Workspace {
     const used = [...this.panes.shown.values()].filter(({ wasChosen }) => wasChosen).map(({ key }) => key);
     const picked = new Set(this.#picked === null ? used : [...used, this.#picked]);
     const resize = (machine: string, tab: Tab) => splitSizes.apply(machine, tab);
-    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked, resize });
+    const panel = (machine: string, space: string) => sidePanels.openIn(machine, space);
+    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked, resize, panel });
     if (!view) {
       this.panes.show(new Map(), null);
       this.viewers.show(new Map());
@@ -323,7 +336,7 @@ export class Workspace {
     this.#seenTargets = seen;
     // 狭い画面で端末を見ている間も、タブのビューアーは、読んだものを持っておく。
     const viewers = new Map<string, ViewerTarget>();
-    for (const { key, machine: name, viewer, folder } of view.viewers) {
+    for (const { key, machine: name, viewer, folder } of view.panel ? [...view.viewers, view.panel] : view.viewers) {
       viewers.set(key, { machine: this.machines.find((each) => each.name === name) ?? machine, viewer, folder });
     }
     this.viewers.show(viewers);

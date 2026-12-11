@@ -2,6 +2,7 @@ import type { FilePlace, Tab, Terminal, Viewer } from "../protocol/index.ts";
 import { type AgentStatus, panesOf, type PlacedPane, placePanes, type Rect, spaceFolder, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Selection } from "./navigation.ts";
 import { findTerminal, type Place, type Source, type TabPlace, terminalKey, type TerminalPlace } from "./overview.ts";
+import type { PanelKind } from "./side-panels.ts";
 
 // 人が選んだものと、今の並びから、端末の側に何を見せるかを決める。つなぐことや、打つことは知らない。
 
@@ -58,6 +59,8 @@ export type View = {
   readonly viewer: ViewedViewer | null;
   /** 並べて見せられるものの 1 つを、全面にしている。 */
   readonly zoomed: boolean;
+  /** タブの段の右端のボタンで開いた、右のパネル（side-panels.ts）。広い画面だけ。 */
+  readonly panel: ViewedViewer | null;
 };
 
 /** 全面にしたもの。端末は住所、ビューアーはタブの中の場所の id。 */
@@ -71,10 +74,12 @@ type Options = {
   readonly picked: ReadonlySet<string>;
   /** このブラウザで決めた比を当てたタブ（split-sizes.ts）。なければアプリの比のまま。 */
   readonly resize?: (machine: string, tab: Tab) => Tab;
+  /** その space で開いている右のパネル（side-panels.ts）。 */
+  readonly panel?: (machine: string, space: string) => PanelKind | null;
 };
 
 /** 並びがまだ読めていなければ、どこにある端末かわからないので null。 */
-export function viewOf(sources: readonly Source[], selection: Selection, { wide, zoomed, picked, resize }: Options): View | null {
+export function viewOf(sources: readonly Source[], selection: Selection, { wide, zoomed, picked, resize, panel: panelIn }: Options): View | null {
   if (!sources.find(({ name }) => name === selection.machine)?.layout) return null;
   const found = locate(sources, selection);
   const at = found && resize ? { ...found, tab: resize(found.machine, found.tab) } : found;
@@ -92,17 +97,20 @@ export function viewOf(sources: readonly Source[], selection: Selection, { wide,
   if (!at) {
     const active = selection.address === null ? null : describe(selection.address);
     const slots = active ? [alone(active)] : [];
-    return { place: null, terminals: active ? [active] : [], viewers: [], slots, active, viewer: null, zoomed: false };
+    return { place: null, terminals: active ? [active] : [], viewers: [], slots, active, viewer: null, zoomed: false, panel: null };
   }
 
   const { address, ...place } = at;
   const terminals = terminalsOf(at.tab).map(describe);
-  const viewers = viewersOf(machine, at.tab, spaceFolder(at.space, sources.find(({ name }) => name === machine)?.terminals ?? []));
+  const folder = spaceFolder(at.space, sources.find(({ name }) => name === machine)?.terminals ?? []);
+  const viewers = viewersOf(machine, at.tab, folder);
+  const kind = wide ? (panelIn?.(machine, at.space.id) ?? null) : null;
+  const panel = kind && panelOf(machine, kind, folder);
   const chosen = terminals.find((terminal) => terminal.address === address) ?? null;
   const viewer = viewers.find(({ id }) => id === selection.viewer) ?? null;
   const placed = placePanes(at.tab);
   const visible = visibleTerminalsOf(at.tab);
-  const tab = { place, terminals, viewers };
+  const tab = { place, terminals, viewers, panel };
   if (viewer) {
     // 重ねた裏や隠した場所にあっても、打つ先なら、それだけを見せる。
     const isVisible = placed.some(({ pane }) => pane.id === viewer.id);
@@ -159,6 +167,12 @@ function viewersOf(machine: string, tab: Tab, spaceAt: FilePlace | null): Viewed
     const folder = NEEDS_FOLDER.has(viewer.kind) ? spaceAt : null;
     return [{ key: JSON.stringify([machine, id, viewer, folder]), id, machine, viewer, folder }];
   });
+}
+
+/** 右のパネル。並びの中の場所ではないので、見分けはタブのビューアーと重ならない形にする。 */
+function panelOf(machine: string, kind: PanelKind, folder: FilePlace | null): ViewedViewer {
+  const viewer: Viewer = { kind };
+  return { key: JSON.stringify(["panel", machine, viewer, folder]), id: `panel:${kind}`, machine, viewer, folder };
 }
 
 /** 選んだ端末がタブを移っていたら、付いていく。もうどのタブにもなければ、選んだタブに残る。 */

@@ -21,6 +21,8 @@ import { MakerNotice, NewButton, useNewMenu } from "./NewMenu.tsx";
 import { useOpenChoice } from "./OpenChoice.tsx";
 import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
+import { sidePanels } from "../side-panels.ts";
+import { PanelButtons, SidePanel } from "./SidePanel.tsx";
 import { Reload } from "./Reload.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { nameOfViewed, TabRow, TerminalRow } from "./Tabs.tsx";
@@ -126,6 +128,10 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
       close: isSplit ? () => void workspace.maker.closePane(place.machine, pane) : null,
     };
   };
+  /** 右のパネル。広い画面だけ。 */
+  const panel = view?.panel ?? null;
+  const panelKind = panel && (panel.viewer.kind === "files" || panel.viewer.kind === "changes" || panel.viewer.kind === "git-graph") ? panel.viewer.kind : null;
+  const panelWidth = sidePanels.width;
   const leftNotices = () => left.length > 0 && <LeftNotices left={left} sources={sources} back={active} />;
   /** 見えなくなった端末の知らせを、自分の知らせの下に出す端末。 */
   const host = active ?? shown?.panes.values().next().value ?? null;
@@ -157,19 +163,30 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
               <NewButton control={menu} target={target} />
             </header>
           )}
-          {view?.place && (
-            <TabRow
-              place={view.place}
-              terminals={terminalsOf(view.place.machine)}
-              workspace={workspace}
-              go={go}
-              plus={wide && <NewButton control={menu} target={target} />}
-              closing={closing}
-            />
-          )}
+          {view?.place &&
+            (() => {
+              const tabs = (
+                <TabRow
+                  place={view.place}
+                  terminals={terminalsOf(view.place.machine)}
+                  workspace={workspace}
+                  go={go}
+                  plus={wide && <NewButton control={menu} target={target} />}
+                  closing={closing}
+                />
+              );
+              // 狭い画面の CSS は、タブの段が `.top` のすぐ下にあるものとして並べる（横向きの iPhone）。
+              if (!wide) return tabs;
+              return (
+                <div class="tab-bar">
+                  {tabs}
+                  <PanelButtons open={panelKind} toggle={(kind) => workspace.togglePanel(kind)} />
+                </div>
+              );
+            })()}
           {view && !wide && <TerminalRow view={view} workspace={workspace} go={go} />}
         </div>
-        <div class="stage">
+        <div class="stage" data-panel={panel !== null} style={panel ? { "--panel-width": `${panelWidth}px` } : undefined}>
           <MakerNotice workspace={workspace} />
           <div class="slots">
             {view?.slots.map(({ id, pane: paneId, rect, content }) => {
@@ -211,6 +228,15 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
             })}
             {wide && view?.place && !view.zoomed && view.slots.length > 1 && <Dividers machine={view.place.machine} tab={view.place.tab} />}
           </div>
+          {panel && (
+            <SidePanel
+              key={panel.key}
+              viewed={panel}
+              model={shown?.viewers.get(panel.key) ?? null}
+              width={panelWidth}
+              close={() => workspace.closePanel()}
+            />
+          )}
           {!opened && <p class="choose">Choose a terminal</p>}
           {view?.slots.length === 0 && <p class="choose">Nothing in this tab</p>}
           {!host && (
