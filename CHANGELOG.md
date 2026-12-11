@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-11
+
+### Added
+
+- The head of a terminal or a mod pane has buttons to split it to the right or downward and to close it. The browser asks the app to do it, after checking that the app answers. Close is shown only when the tab has another pane. When the head is narrow, the buttons fold into a "…" menu.
+- The line between two panes can be dragged to change their sizes. The sizes are kept only in this browser; the app's layout is not changed.
+- **Files**, **Changes** and **Graph** sit at the right end of the tab bar and open a panel to the right of the terminal. On an iPhone, the buttons in the top bar open them as a full-screen sheet.
+- The text on a PDF page can be selected and copied. The text is laid over the drawn page, invisible.
+- An HTML file (`.html`, `.htm`) opens in a viewer that draws the page and can switch to its source. The page is drawn in a sandboxed frame with its own content security policy: scripts, linked files (CSS, images), forms and links are dropped, and only the author's inline styles apply.
+
 ## [1.0.1] - 2026-12-11
 
 ### Fixed
