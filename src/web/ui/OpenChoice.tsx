@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type AbsolutePath, type FileViewerKind, fileName } from "../../protocol/index.ts";
 import { callOn, type FileLoad, filesOn } from "../file-load.ts";
+import { HtmlViewer } from "../html-viewer.ts";
 import { ImageViewer } from "../image-viewer.ts";
 import type { Machine } from "../machine.ts";
 import { MarkdownViewer } from "../markdown-viewer.ts";
@@ -22,6 +23,7 @@ import { PdfViewer } from "../pdf-viewer.ts";
 import { useStore } from "../store.ts";
 import type { Workspace } from "../workspace.ts";
 import { touch } from "../pointer.ts";
+import { HtmlBody, HtmlHead } from "./HtmlView.tsx";
 import { MarkdownBody, MarkdownHead, pressMarkdownKey } from "./MarkdownView.tsx";
 import { PdfBody, PdfHead, pressPdfKey } from "./PdfView.tsx";
 import { formatBytes, ImageBody, ImageHead, Loading, pressImageKey, problemText, shortFolder, ViewerIcon, ViewerKeys } from "./ViewerView.tsx";
@@ -425,6 +427,7 @@ function OverlayViewer({ state: { machine, on, path, viewerKind }, sheet, onClos
     const files = filesOn(machine, on);
     if (viewerKind === "image") return new ImageViewer(files, path);
     if (viewerKind === "pdf") return new PdfViewer(files, path);
+    if (viewerKind === "html") return new HtmlViewer(files, path);
     return new MarkdownViewer(files, path);
   }, [machine, on, path, viewerKind]);
 
@@ -464,6 +467,8 @@ function OverlayViewer({ state: { machine, on, path, viewerKind }, sheet, onClos
               <span class="name">{fileName(path)}</span>
             ) : model.kind === "pdf" ? (
               <PdfHead model={model} />
+            ) : model.kind === "html" ? (
+              <HtmlHead model={model} />
             ) : model.kind === "markdown" ? (
               <MarkdownHead model={model} shortFolder={shortFolder} formatBytes={formatBytes} />
             ) : (
@@ -476,6 +481,8 @@ function OverlayViewer({ state: { machine, on, path, viewerKind }, sheet, onClos
           <div class="body">
             {model.kind === "pdf" ? (
               <PdfBody model={model} machine={machineLabel} />
+            ) : model.kind === "html" ? (
+              <HtmlBody model={model} machine={machineLabel} />
             ) : model.kind === "markdown" ? (
               <MarkdownBody model={model} renderLoading={(props) => <Loading {...props} machine={machineLabel} />} />
             ) : (

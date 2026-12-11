@@ -171,6 +171,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     writeFileSync(onWork("docs/slides.md"), "---\nmarp: true\n---\n\n# Overlay Slide One\n\n---\n\n# Overlay Slide Two\n");
     writeFileSync(onHome("paper.pdf"), makePdf([{ lines: ["Overlay PDF Page 1"] }]));
     writeFileSync(onWork("main.rs"), 'fn main() { println!("hi"); }\n');
+    writeFileSync(onWork("docs/page.html"), "<style>h1 { color: rgb(11, 61, 145); }</style><h1>Overlay HTML</h1><script>parent.document.title = 'pwned';</script>");
     writeFileSync(onWork("broken.txt"), "broken\n");
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     core.layout.write(LAYOUT);
@@ -202,6 +203,7 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
       `tail-of-a-wrapped/path-fragment\r\n`,
       `./docs\r\n`,
       `./docs/slides.md\r\n`,
+      `./docs/page.html\r\n`,
       `$ `,
     ].join("");
   });
@@ -408,6 +410,29 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     );
     await page.keyboard.press("End");
     await shown();
+
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);
+  });
+
+  test("PC: 重ねビューアーで開いた HTML は sandbox の iframe に描き、Source に替えられる", async () => {
+    await openPage(DEVICES.desktop);
+    const title = await page.title();
+    await modClick(10, 4);
+    await page.waitForSelector(".dialog.open-choice");
+    expect(await page.$eval(".dialog.open-choice .choice-path", (el) => el.textContent)).toBe(onWork("docs/page.html"));
+    expect(await page.$eval(".dialog.open-choice .choice-label", (el) => el.textContent)).toBe("View here");
+    await page.keyboard.press("1");
+    await page.waitForSelector(".viewer-dialog iframe.html-frame");
+    const frame = await page.$eval(".viewer-dialog iframe.html-frame", (el) => ({ sandbox: el.getAttribute("sandbox"), srcdoc: el.getAttribute("srcdoc") ?? "" }));
+    expect(frame.sandbox).toBe("");
+    expect(frame.srcdoc).toContain("Overlay HTML");
+    expect(frame.srcdoc).not.toContain("<script");
+
+    await page.locator('.viewer-dialog .head [aria-label="Show as"] button:nth-of-type(2)').click();
+    await page.waitForSelector(".viewer-dialog .file-preview .file-code");
+    expect(await page.$eval(".viewer-dialog .file-code", (el) => el.textContent)).toContain("<h1>Overlay HTML</h1>");
+    expect(await page.title()).toBe(title);
 
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".viewer-dialog") === null);

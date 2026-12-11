@@ -3,6 +3,7 @@ import { Changes } from "./changes.ts";
 import { filesOn } from "./file-load.ts";
 import { FileTree } from "./file-tree.ts";
 import { GitGraph, gitOn } from "./git-graph.ts";
+import type { HtmlViewer } from "./html-viewer.ts";
 import { ImageViewer } from "./image-viewer.ts";
 import { MarkdownViewer } from "./markdown-viewer.ts";
 import type { Machine } from "./machine.ts";
@@ -12,7 +13,8 @@ import { SharedWorkHead } from "./work-status.ts";
 // 開いているタブのビューアー。ブラウザで描ける種類だけ、中身を持つ。ほかの種類は、名前だけの場所になる。
 
 /** 種類ごとのビューアー。`kind` で分ける。 */
-export type ViewerModel = ImageViewer | PdfViewer | GitGraph | Changes | MarkdownViewer | FileTree;
+/** `HtmlViewer` は並びの文書には出ず、files の木が開いたときだけ入る。 */
+export type ViewerModel = ImageViewer | PdfViewer | GitGraph | Changes | MarkdownViewer | FileTree | HtmlViewer;
 
 /** どのマシンの並びにある、どのビューアーか。 */
 export type ViewerTarget = { readonly machine: Machine; readonly viewer: Viewer; readonly folder: FilePlace | null };

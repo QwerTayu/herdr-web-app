@@ -256,6 +256,7 @@ const VIEWER_NAMES: Readonly<Record<Exclude<Viewer["kind"], "other">, string>> =
   markdown: "Markdown",
   image: "Image",
   pdf: "PDF",
+  html: "HTML",
   "git-graph": "Git Graph",
   changes: "Changes",
   files: "Files",

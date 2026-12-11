@@ -23,6 +23,7 @@ const VIEWER_RULES: readonly { readonly ext: RegExp; readonly kind: FileViewerKi
   { ext: /\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico)$/i, kind: "image", label: "Image View" },
   { ext: /\.pdf$/i, kind: "pdf", label: "PDF View" },
   { ext: /\.(md|markdown|mdown|mkd)$/i, kind: "markdown", label: "Markdown Preview" },
+  { ext: /\.html?$/i, kind: "html", label: "HTML View" },
 ];
 
 export type OpenAction = "open" | "reveal";

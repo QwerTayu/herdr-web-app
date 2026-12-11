@@ -289,10 +289,21 @@ function PreviewBody({
     <div class="file-preview">
       {showPath && <div class="file-tree-path">{path}</div>}
       <pre class="file-code">
-        {lines ? lines.map((line, at) => <Line key={at} line={line} />) : text}
+        {lines ? <CodeLines lines={lines} /> : text}
       </pre>
       {cut && <div class="git-note">Showing the first {MAX_PREVIEW_CHARS.toLocaleString("en")} characters</div>}
     </div>
+  );
+}
+
+/** 色付きの行。HTML のビューアーの Source でも使う。 */
+export function CodeLines({ lines }: { readonly lines: readonly (readonly StyledSpan[])[] }) {
+  return (
+    <>
+      {lines.map((line, at) => (
+        <Line key={at} line={line} />
+      ))}
+    </>
   );
 }
 

@@ -216,3 +216,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* HTML のファイルの描いた見た目。書いた人の文書は、白い地のまま iframe に入れる。 */
+.html-preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+.html-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #ffffff;
+}
+
+.html-modes {
+  display: inline-flex;
+  gap: 2px;
+}
+
+/* 指で使う画面の下の帯では、2 つのボタンで帯の幅を分ける。 */
+.viewer-keys .html-modes {
+  flex: 1;
+  display: flex;
+  gap: 5px;
+}

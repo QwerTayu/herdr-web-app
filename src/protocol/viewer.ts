@@ -4,7 +4,8 @@ import { isRecord } from "./json.ts";
 // Herdr アプリの mod のうち、ブラウザでも見せるもの。並びの文書の block は `{ "mod": 名前, "props": {...} }` で、
 // props はアプリが mod に渡したまま入る。md-preview・image-view・pdf-view は `props.file` に絶対パスを持つ。
 
-export type FileViewerKind = "markdown" | "image" | "pdf";
+/** `html` はアプリに mod がなく、並びの文書には出ない。ブラウザだけの窓（files の木と「View here」）で開く。 */
+export type FileViewerKind = "markdown" | "image" | "pdf" | "html";
 
 export type Viewer =
   /** 開くファイル。コマンドパレットで開いたタブのように、並びに残っていなければ null。 */

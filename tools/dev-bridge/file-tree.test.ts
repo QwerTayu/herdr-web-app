@@ -125,6 +125,24 @@ const box: Connect = (receive, closed) => {
 
 const until = <T>(read: () => T, timeout = 10_000) => vi.waitUntil(read, { timeout });
 
+/**
+ * 書いた人の CSS と、落とすもの（スクリプト・on 属性・移動・外の読み込み・リンク）を入れた HTML。
+ * スクリプトが動けば、画面のタイトルを書き換える。
+ */
+const REPORT_HTML = [
+  "<!doctype html><html><head>",
+  '<meta http-equiv="refresh" content="0;url=https://example.com/">',
+  '<link rel="stylesheet" href="style.css">',
+  "<style>h1 { color: rgb(11, 61, 145); }</style>",
+  "<script>parent.document.title = 'pwned';</script>",
+  "</head><body>",
+  "<h1>Build report</h1>",
+  '<p id="lead">All 42 checks passed.</p>',
+  '<img src="chart.png" onerror="parent.document.title = \'pwned\'">',
+  '<a href="https://example.com/next">Next</a>',
+  "</body></html>",
+].join("\n");
+
 /** 名前に空白・改行・日本語・`-` 始まりのあるファイル。 */
 const ODD_NAMES = ["-dash.txt", "改行\nの名前.txt", "空白 の 名前.txt"];
 
@@ -138,6 +156,7 @@ function makeDisk(): void {
   writeFileSync(onWork(".hidden.txt"), "hidden\n");
   writeFileSync(onWork("README.md"), "# Files\n\nThe tree opens this in the browser.\n");
   writeFileSync(onWork("main.rs"), 'fn main() { println!("hi"); }\n');
+  writeFileSync(onWork("report.html"), REPORT_HTML);
   writeFileSync(onWork("paper.pdf"), makePdf([{ lines: ["Tree PDF Page 1"] }]));
   writeFileSync(
     onWork("shot.png"),
@@ -280,10 +299,10 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       // ファイルも名前の順。先がないリンク（dangling）はファイル、`.git` は出さない。
       const files = shown.slice(folders.length).map(({ name }) => name);
       expect(files.toSorted()).toEqual(
-        [".hidden.txt", "-dash.txt", "dangling", "main.rs", "paper.pdf", "README.md", "shot.png", ...ODD_NAMES.slice(1)].toSorted(),
+        [".hidden.txt", "-dash.txt", "dangling", "main.rs", "paper.pdf", "README.md", "report.html", "shot.png", ...ODD_NAMES.slice(1)].toSorted(),
       );
       // 記号で始まる名前の並びは ICU の版で変わるので、はっきり決まるところだけを見る。
-      expect(files.filter((name) => /^[a-zA-Z]/.test(name))).toEqual(["dangling", "main.rs", "paper.pdf", "README.md", "shot.png"]);
+      expect(files.filter((name) => /^[a-zA-Z]/.test(name))).toEqual(["dangling", "main.rs", "paper.pdf", "README.md", "report.html", "shot.png"]);
       expect(files.slice(-2)).toEqual(["改行\nの名前.txt", "空白 の 名前.txt"]);
       expect(shown.map(({ name }) => name)).not.toContain(".git");
       await shoot("pc-tree");
@@ -393,6 +412,53 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
 
       // 開き方の小窓は出さず、アプリの並びの文書も書き換えていない。
       expect(await page.$(".dialog.open-choice")).toBeNull();
+      expect(sockets.every((socket) => !socket.calls.includes("doc.set"))).toBe(true);
+    });
+
+    test("HTML は sandbox の iframe に描き、書いた人の CSS は効かせ、スクリプト・移動・外の読み込み・リンクは落とす。Source で文字に替える", async () => {
+      await openPage(DEVICES.desktop);
+      await page.waitForSelector(".file-row");
+      const title = await page.title();
+
+      await pressRow("report.html");
+      await page.waitForSelector(".viewer iframe.html-frame");
+      expect(await textOf(".viewer .head .name")).toBe("report.html");
+      expect(await texts('.viewer .head [aria-label="Show as"] button')).toEqual(["Preview", "Source"]);
+      expect(await page.$eval('.viewer .head [aria-label="Show as"] [aria-pressed="true"]', (node) => node.textContent)).toBe("Preview");
+      expect(await textOf(".html-preview .git-note")).toBe("Scripts and linked files (CSS, images) aren't loaded. Links can't be followed.");
+
+      // iframe は sandbox（allow-scripts も allow-same-origin もなし）で、画面から中の文書には届かない。
+      const frame = await page.$eval(".viewer iframe.html-frame", (node) => {
+        const iframe = node as HTMLIFrameElement;
+        return { sandbox: iframe.getAttribute("sandbox"), srcdoc: iframe.srcdoc, reachable: iframe.contentDocument !== null };
+      });
+      expect(frame.sandbox).toBe("");
+      expect(frame.reachable).toBe(false);
+      // 中に CSP を置き、スクリプト・移動・外の CSS・on 属性・リンクの行き先は、渡す前に落とす。
+      expect(frame.srcdoc).toContain('http-equiv="Content-Security-Policy"');
+      expect(frame.srcdoc).not.toMatch(/<script|refresh|<link|onerror|href=/i);
+      expect(frame.srcdoc).toContain('title="https://example.com/next"');
+
+      // 書いた人の CSS は効き、本文が描ける。
+      const inside = page.frames().find((each) => each.parentFrame() === page.mainFrame() && each !== page.mainFrame());
+      if (!inside) throw new Error("iframe の中の文書がない");
+      await inside.waitForSelector("h1");
+      expect(await inside.$eval("h1", (node) => getComputedStyle(node).color)).toBe("rgb(11, 61, 145)");
+      expect(await inside.$eval("#lead", (node) => node.textContent)).toBe("All 42 checks passed.");
+      await shoot("pc-open-html");
+
+      // Source にすると、色付きの文字で中身を出す。
+      await page.locator('.viewer .head [aria-label="Show as"] button:nth-of-type(2)').click();
+      await page.waitForSelector(".viewer .file-preview .file-code");
+      await page.waitForFunction('document.querySelectorAll(".viewer .file-code span").length > 0');
+      expect(await rawTextOf(".viewer .file-preview .file-code")).toBe(`${REPORT_HTML}\n`);
+      expect(await page.$(".viewer iframe.html-frame")).toBeNull();
+      await shoot("pc-open-html-source");
+
+      // 画面のタイトルは書き換わっておらず、iframe もどこへも移っていない。
+      expect(await page.title()).toBe(title);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".file-row");
       expect(sockets.every((socket) => !socket.calls.includes("doc.set"))).toBe(true);
     });
 
@@ -523,6 +589,25 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await page.waitForSelector(".file-preview .file-code");
       expect(await textOf(".file-tree-path")).toBe("main.rs");
       await shoot("iphone-preview-text");
+      expect(await page.evaluate("visualViewport.scale")).toBe(1);
+    });
+
+    test("HTML は描いた見た目で開き、下の帯の Source と Preview で替える", async () => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector(".terminals .tab:nth-child(2)");
+      await tap(".terminals .tab:nth-child(2)");
+      await page.waitForSelector(".file-row");
+      await tap(`.file-row:nth-child(${(await names()).indexOf("report.html") + 1})`);
+      await page.waitForSelector(".viewer iframe.html-frame");
+      expect(await textOf(".file-open-bar .file-open-name")).toBe("report.html");
+      expect(await texts('.viewer-keys [aria-label="Show as"] button')).toEqual(["Preview", "Source"]);
+      await shoot("iphone-open-html");
+
+      await tap('.viewer-keys [aria-label="Show as"] button:nth-of-type(2)');
+      await page.waitForSelector(".viewer .file-preview .file-code");
+      expect(await page.$eval('.viewer-keys [aria-label="Show as"] [aria-pressed="true"]', (node) => node.textContent)).toBe("Source");
+      await tap('.viewer-keys [aria-label="Show as"] button:nth-of-type(1)');
+      await page.waitForSelector(".viewer iframe.html-frame");
       expect(await page.evaluate("visualViewport.scale")).toBe(1);
     });
   });

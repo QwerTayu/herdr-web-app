@@ -19,6 +19,7 @@ import type { ViewerModel } from "../viewers.ts";
 import { ChangesBody, ChangesHead, ChangesKeys, pressChangesKey } from "./ChangesView.tsx";
 import { BackButton, FileBackBar, FileTreeBody, FileTreeHead, FileTreeKeys, pressFileTreeKey, useOpenedFile } from "./FileTreeView.tsx";
 import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
+import { HtmlBody, HtmlHead, HtmlKeys } from "./HtmlView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { PaneTools, type PaneToolsProps } from "./PaneTools.tsx";
 import { MarkdownBody, MarkdownHead, MarkdownKeys, pressMarkdownKey } from "./MarkdownView.tsx";
@@ -93,6 +94,8 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
               <ChangesHead model={shown} />
             ) : shown?.kind === "files" ? (
               <FileTreeHead model={shown} />
+            ) : shown?.kind === "html" ? (
+              <HtmlHead model={shown} />
             ) : shown?.kind === "markdown" ? (
               <MarkdownHead model={shown} shortFolder={shortFolder} formatBytes={formatBytes} />
             ) : shown ? (
@@ -139,6 +142,8 @@ function Inside({
     <ChangesBody model={shown} machine={machine} showSummary={!head} />
   ) : shown?.kind === "files" ? (
     <FileTreeBody model={shown} machine={machine} showPath={!head} />
+  ) : shown?.kind === "html" ? (
+    <HtmlBody model={shown} machine={machine} />
   ) : shown?.kind === "markdown" ? (
     <MarkdownBody model={shown} renderLoading={(props) => <Loading {...props} machine={machine} />} />
   ) : shown ? (
@@ -152,6 +157,7 @@ export const VIEWER_ICONS: Readonly<Record<Viewer["kind"], IconName>> = {
   image: "image",
   markdown: "markdown",
   pdf: "pdf",
+  html: "html",
   "git-graph": "git",
   changes: "changes",
   files: "folder",
@@ -285,6 +291,8 @@ export function ViewerKeys({ model }: { model: ViewerModel }) {
     <ChangesKeys model={shown} />
   ) : shown.kind === "files" ? (
     <FileTreeKeys model={shown} />
+  ) : shown.kind === "html" ? (
+    <HtmlKeys model={shown} />
   ) : shown.kind === "markdown" ? (
     <MarkdownKeys model={shown} />
   ) : (

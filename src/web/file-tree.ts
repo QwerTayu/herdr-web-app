@@ -10,6 +10,7 @@ import {
 } from "../protocol/index.ts";
 import { FileLoad, type LoadProblem, type LoadState, type ViewerFiles } from "./file-load.ts";
 import { type ChangesSource, Generation, RefreshLoop } from "./git-graph.ts";
+import { HtmlViewer } from "./html-viewer.ts";
 import { ImageViewer } from "./image-viewer.ts";
 import type { StyledSpan } from "./markdown-parse.ts";
 import { MarkdownViewer } from "./markdown-viewer.ts";
@@ -62,7 +63,7 @@ export type Preview = {
 };
 
 /** ブラウザのビューアーで出せるファイル。 */
-export type FileViewerModel = ImageViewer | PdfViewer | MarkdownViewer;
+export type FileViewerModel = ImageViewer | PdfViewer | MarkdownViewer | HtmlViewer;
 
 /** 見ているファイル。種類によって、文字で出すか、そのビューアーで出すかが変わる。 */
 export type Previewing =
@@ -263,7 +264,7 @@ export class FileTree {
   }
 
   /**
-   * ファイルを開く。画像・PDF・Markdown は、アプリの mod の場所と同じビューアーで出す。
+   * ファイルを開く。画像・PDF・Markdown は、アプリの mod の場所と同じビューアーで出す。HTML は、このブラウザだけのビューアーで出す。
    * ほかは文字として出し、読めるのは `MAX_PREVIEW_BYTES` まで。
    */
   show(path: string): void {
@@ -274,7 +275,13 @@ export class FileTree {
     const kind = viewerKindForPath(file)?.kind;
     if (kind) {
       const model =
-        kind === "image" ? new ImageViewer(this.#files, file) : kind === "pdf" ? new PdfViewer(this.#files, file) : new MarkdownViewer(this.#files, file);
+        kind === "image"
+          ? new ImageViewer(this.#files, file)
+          : kind === "pdf"
+            ? new PdfViewer(this.#files, file)
+            : kind === "html"
+              ? new HtmlViewer(this.#files, file, this.#highlight)
+              : new MarkdownViewer(this.#files, file);
       this.#opened = model;
       this.#publish({ preview: { kind: "viewer", path, name, viewer: { kind, file }, model } });
       return;
