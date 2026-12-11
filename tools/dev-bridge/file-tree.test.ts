@@ -239,7 +239,12 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
     page = await context.newPage();
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => problems.push(String(error)));
-    await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
+    await page.exposeFunction("reportViolation", (what: string) => {
+      // HTML のビューアーが、渡す前に DOMParser で読んで on* 属性を落とすときに、Chrome 158 が出すもの（159 は出さない）。
+      // 読むだけでハンドラーは動かず、on* 属性も落とす。画面の文書で出たこの種類だけは出てよい。iframe の中で出たものは落とす。
+      if (what.startsWith("script-src-attr inline (in page,")) return;
+      problems.push(`CSP: ${what}`);
+    });
     await page.evaluateOnNewDocument(
       REPORT_VIOLATIONS,
     );
