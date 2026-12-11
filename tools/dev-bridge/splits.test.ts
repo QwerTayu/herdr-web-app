@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { Terminal } from "../../src/protocol/index.ts";
 import { type Attach, type ExecCall, FakeExecs, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS, dropFiles } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -130,7 +130,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     page.on("pageerror", (error) => problems.push(String(error)));
     await page.exposeFunction("reportViolation", (what: string) => problems.push(`CSP: ${what}`));
     await page.evaluateOnNewDocument(
-      'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI}`))',
+      REPORT_VIOLATIONS,
     );
     await page.setViewport(viewport);
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);

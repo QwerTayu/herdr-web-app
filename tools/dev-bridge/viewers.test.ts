@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { capped, type Terminal } from "../../src/protocol/index.ts";
 import { type Attach, FakeFiles, type FakeExec, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 import { EVIL_SVG, HTML_NOT_IMAGE, makePng, PLAIN_SVG, UNREADABLE_HEIC } from "./sample-files.ts";
 
@@ -171,7 +171,7 @@ describe.skipIf(!existsSync(CHROME))("ビューアー", { timeout: 30_000 }, () 
       problems.push(`CSP: ${what}`);
     });
     await page.evaluateOnNewDocument(
-      'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI}`))',
+      REPORT_VIOLATIONS,
     );
     await page.setViewport(viewport);
     if (viewport.hasTouch) await page.evaluateOnNewDocument(FAKE_KEYBOARD);
