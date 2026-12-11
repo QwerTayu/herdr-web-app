@@ -69,12 +69,15 @@ type Options = {
   readonly zoomed: Zoomed | null;
   /** 人が選んだか、使った端末の `key`。打つ先なら、重ねた裏や隠した場所にあっても、それだけを見せる。 */
   readonly picked: ReadonlySet<string>;
+  /** このブラウザで決めた比を当てたタブ（split-sizes.ts）。なければアプリの比のまま。 */
+  readonly resize?: (machine: string, tab: Tab) => Tab;
 };
 
 /** 並びがまだ読めていなければ、どこにある端末かわからないので null。 */
-export function viewOf(sources: readonly Source[], selection: Selection, { wide, zoomed, picked }: Options): View | null {
+export function viewOf(sources: readonly Source[], selection: Selection, { wide, zoomed, picked, resize }: Options): View | null {
   if (!sources.find(({ name }) => name === selection.machine)?.layout) return null;
-  const at = locate(sources, selection);
+  const found = locate(sources, selection);
+  const at = found && resize ? { ...found, tab: resize(found.machine, found.tab) } : found;
   const machine = at?.machine ?? selection.machine;
   const describe = (address: string): ViewedTerminal => {
     const found = findTerminal(sources, { machine, address });

@@ -11,6 +11,7 @@ import { useStore } from "../store.ts";
 import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
 import { useCloseTab } from "./CloseTab.tsx";
+import { Dividers } from "./Dividers.tsx";
 import { LeftNotices, sendFiles, useNoticeKey } from "./Files.tsx";
 import { goIn } from "./go.ts";
 import { KeyBar } from "./KeyBar.tsx";
@@ -208,6 +209,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
                 </PaneView>
               );
             })}
+            {wide && view?.place && !view.zoomed && view.slots.length > 1 && <Dividers machine={view.place.machine} tab={view.place.tab} />}
           </div>
           {!opened && <p class="choose">Choose a terminal</p>}
           {view?.slots.length === 0 && <p class="choose">Nothing in this tab</p>}

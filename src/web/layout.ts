@@ -50,31 +50,84 @@ const LEAST_PX = 200;
 
 /** いま見えている場所の、タブの左上から測った位置と大きさ。画面の大きさを測らずに決まる。すき間は含まない。 */
 export function placePanes(tab: Tab): readonly PlacedPane[] {
+  return placeAll(tab, null);
+}
+
+/**
+ * 並べた 2 つの場所の間の境界線。ドラッグして、その 2 つの比を変える。
+ * 比で分ける子だけの分割に出す。px で決まった子があれば、出さない。
+ */
+export type Divider = {
+  /** 並びの中の分割の id。 */
+  readonly split: string;
+  /** `row` なら左右に分けた縦の線、`column` なら上下に分けた横の線。 */
+  readonly kind: "row" | "column";
+  /** 見えている子の id と比。左から右、上から下の順。 */
+  readonly children: readonly string[];
+  readonly weights: readonly number[];
+  /** 線の左か上にある子の番号。右か下の子は、その次。 */
+  readonly index: number;
+  /** 分割の全体。線は、その向きに `at` の所を通る。 */
+  readonly rect: Rect;
+  readonly at: Length;
+  /** 動かせる範囲。左か上の子の始まりから、右か下の子の終わりまで。 */
+  readonly from: Length;
+  readonly to: Length;
+};
+
+/** いま見えている境界線。 */
+export function placeDividers(tab: Tab): readonly Divider[] {
+  const dividers: Divider[] = [];
+  placeAll(tab, dividers);
+  return dividers;
+}
+
+function placeAll(tab: Tab, dividers: Divider[] | null): readonly PlacedPane[] {
   const whole = { share: 1, px: 0 };
   const start = { share: 0, px: 0 };
   const room = { width: 0, height: 0 };
-  return place(tab.root, { left: start, top: start, width: whole, height: whole, room }, room);
+  return place(tab.root, { left: start, top: start, width: whole, height: whole, room }, room, dividers);
 }
 
 /** `room` は、どの場所の `rect` からも見えるもの。分けるたびに、そこに要る大きさまで広げる。 */
-function place(node: LayoutNode, rect: Rect, room: Room): readonly PlacedPane[] {
+function place(node: LayoutNode, rect: Rect, room: Room, dividers: Divider[] | null): readonly PlacedPane[] {
   if (node.hidden) return [];
   switch (node.kind) {
     case "pane":
       return [{ pane: node, rect }];
     case "stack":
-      return node.children.filter(({ id }) => id === node.active).flatMap((child) => place(child, rect, room));
+      return node.children.filter(({ id }) => id === node.active).flatMap((child) => place(child, rect, room, dividers));
     case "row":
     case "column": {
       const [from, along] = node.kind === "row" ? (["left", "width"] as const) : (["top", "height"] as const);
       const children = node.children.filter(({ hidden }) => !hidden);
       room[along] = Math.max(room[along], roomFor(rect[along], children));
+      const lengths = splitLength(rect[along], children);
+      const starts: Length[] = [];
       let at = rect[from];
-      return splitLength(rect[along], children).flatMap(([child, length]) => {
-        const placed = place(child, { ...rect, [from]: at, [along]: length }, room);
+      const placed = lengths.flatMap(([child, length]) => {
+        starts.push(at);
+        const inside = place(child, { ...rect, [from]: at, [along]: length }, room, dividers);
         at = add(at, length);
-        return placed;
+        return inside;
       });
+      const weights = children.flatMap(({ size }) => ("weight" in size ? [size.weight] : []));
+      if (dividers && weights.length === children.length) {
+        for (let index = 0; index + 1 < children.length; index++) {
+          dividers.push({
+            split: node.id,
+            kind: node.kind,
+            children: children.map(({ id }) => id),
+            weights,
+            index,
+            rect,
+            at: starts[index + 1] as Length,
+            from: starts[index] as Length,
+            to: add(starts[index + 1] as Length, (lengths[index + 1] as readonly [LayoutNode, Length])[1]),
+          });
+        }
+      }
+      return placed;
     }
   }
 }

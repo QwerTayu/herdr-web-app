@@ -517,6 +517,95 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       });
     });
 
+    describe("境界線のドラッグ", () => {
+      const widthOf = async (title: string) => (await rectOf(slotOf(title))).width;
+      const heightOf = async (title: string) => (await rectOf(slotOf(title))).height;
+      const ROW = '.divider[data-kind="row"]';
+      const COLUMN = '.divider[data-kind="column"]';
+      /** 見せる場所の左端から `share` の所。 */
+      const xAt = async (share: number) => {
+        const { x, width } = await rectOf(".slots");
+        return x + width * share;
+      };
+      const writes = () => line.calls.filter((method) => method === "doc.set" || method === "machine.exec");
+
+      test("左右と上下の分割の間に線が出る。ドラッグの間は線だけが動き、離すとその比になる。アプリには何も送らない", async () => {
+        await openSplit(DEVICES.desktop);
+        expect(await page.$$eval(".divider", (lines) => lines.map((line) => line.getAttribute("data-kind")))).toEqual(["column", "row"]);
+        // アプリの比は 3:2。
+        expect((await widthOf("直す")) / (await widthOf("test"))).toBeCloseTo(1.5, 1);
+        const before = await widthOf("直す");
+        const [x, y] = await center(ROW);
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(await xAt(0.5), y, { steps: 5 });
+        expect(await page.$eval(`${ROW} .divider-ratio`, (badge) => badge.textContent)).toBe("50 : 50");
+        expect(await widthOf("直す")).toBe(before);
+        await page.mouse.up();
+        await until(async () => Math.abs((await widthOf("直す")) - (await widthOf("test"))) < 2);
+        expect(await page.$(".divider-ratio")).toBeNull();
+        expect(writes()).toEqual([]);
+        // 打つ先は、ドラッグの前のまま。
+        expect(await active()).toEqual(["直す"]);
+      });
+
+      test("上下の線も動かせる。見出しが隠れるほどは縮めない", async () => {
+        await openSplit(DEVICES.desktop);
+        const [x, y] = await center(COLUMN);
+        const { y: top } = await rectOf(".slots");
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, top + 10, { steps: 5 });
+        await page.mouse.up();
+        await until(async () => (await heightOf("test")) < (await heightOf("server")) - 100);
+        expect(await heightOf("test")).toBeGreaterThanOrEqual(120);
+      });
+
+      test("決めた比は、読み直しても残る。ダブルクリックでアプリの比に戻る", async () => {
+        await openSplit(DEVICES.desktop);
+        const [x, y] = await center(ROW);
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(await xAt(0.5), y, { steps: 5 });
+        await page.mouse.up();
+        await until(async () => Math.abs((await widthOf("直す")) - (await widthOf("test"))) < 2);
+
+        await page.close();
+        await openPage(DEVICES.desktop, { fresh: false });
+        await page.locator('[data-space="web"]').click();
+        await untilShown("直す");
+        expect(Math.abs((await widthOf("直す")) - (await widthOf("test")))).toBeLessThan(2);
+
+        await page.click(ROW, { count: 2 });
+        await until(async () => Math.abs((await widthOf("直す")) / (await widthOf("test")) - 1.5) < 0.05);
+        expect(writes()).toEqual([]);
+      });
+
+      test("矢印のキーでも動かせる", async () => {
+        await openSplit(DEVICES.desktop);
+        await page.focus(ROW);
+        await page.keyboard.press("ArrowLeft");
+        // 3:2（60%）から 5% 左へ。
+        await until(async () => Math.abs((await widthOf("直す")) / ((await widthOf("直す")) + (await widthOf("test"))) - 0.55) < 0.01);
+      });
+
+      test("iPad では、指で線をつかんで動かせる。つかめる幅は 24px", async () => {
+        await openSplit(DEVICES.ipad);
+        expect((await rectOf(ROW)).width).toBe(24);
+        const [x, y] = await center(ROW);
+        await page.touchscreen.touchStart(x, y);
+        await page.touchscreen.touchMove(await xAt(0.5), y);
+        await page.touchscreen.touchEnd();
+        await until(async () => Math.abs((await widthOf("直す")) - (await widthOf("test"))) < 2);
+        expect(writes()).toEqual([]);
+      });
+
+      test("iPhone では線を出さない（端末を 1 つずつ見せる）", async () => {
+        await openSplit(DEVICES.iphone);
+        expect(await page.$$(".divider")).toEqual([]);
+      });
+    });
+
     test("拡大ボタンで 1 つだけになり、もう 1 度押すと戻る。打つ先はつないだままで、続けて打てる", async () => {
       await openSplit(DEVICES.desktop);
       await untilShown("test");

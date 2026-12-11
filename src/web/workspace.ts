@@ -10,6 +10,7 @@ import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { SeenMarks, type SeenTarget } from "./seen.ts";
+import { splitSizes } from "./split-sizes.ts";
 import { type Readable, Store } from "./store.ts";
 import { type View, viewOf, type Zoomed } from "./view.ts";
 import { type ViewerModel, type ViewerTarget, Viewers } from "./viewers.ts";
@@ -86,7 +87,7 @@ export class Workspace {
     this.#state = new Store<WorkspaceState>({ sources: machines.map(sourceOf), opened: null });
     this.maker = new Maker({ machines, sources: () => this.#state.get().sources, opened: (made) => this.openMade(made) });
     const update = () => this.#update();
-    this.#stops = [wide, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
+    this.#stops = [wide, splitSizes.changes, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
       store.subscribe(update),
     );
   }
@@ -273,7 +274,8 @@ export class Workspace {
     }
     const used = [...this.panes.shown.values()].filter(({ wasChosen }) => wasChosen).map(({ key }) => key);
     const picked = new Set(this.#picked === null ? used : [...used, this.#picked]);
-    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked });
+    const resize = (machine: string, tab: Tab) => splitSizes.apply(machine, tab);
+    const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked, resize });
     if (!view) {
       this.panes.show(new Map(), null);
       this.viewers.show(new Map());

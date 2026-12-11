@@ -12,8 +12,15 @@ import { ProgramIcon, StatusMark } from "./Mark.tsx";
 import { DraftNotice, endLabel, PaneNotice } from "./messages.tsx";
 import { nameOfViewed } from "./Tabs.tsx";
 
-const css = ({ share, px }: Length, room: number) =>
+/** 見せる場所の大きさ `room` の中での長さ。 */
+export const lengthCss = ({ share, px }: Length, room: number) =>
   px === 0 ? `${share * 100}%` : `calc(${share * 100}% + min(100%, ${room}px) * ${px / room})`;
+
+/** `lengthCss` と同じ長さを px で。`whole` は、見せる場所のその向きの px。 */
+export const lengthPx = ({ share, px }: Length, room: number, whole: number) =>
+  px === 0 ? share * whole : share * whole + (Math.min(whole, room) * px) / room;
+
+const css = lengthCss;
 
 /** 見せる場所の中の位置と大きさ。 */
 export const placeStyle = ({ left, top, width, height, room }: Rect) => ({

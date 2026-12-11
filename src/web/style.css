@@ -696,6 +696,84 @@ small {
   container-type: inline-size;
 }
 
+/* 並べた場所の間の境界線（Dividers.tsx）。すき間の真ん中に置き、乗ると色が付く。 */
+.divider {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  outline: none;
+}
+
+.divider[data-kind="row"] {
+  width: 8px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+
+.divider[data-kind="column"] {
+  height: 8px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.divider::after {
+  content: "";
+  position: absolute;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.divider[data-kind="row"]::after {
+  inset: 12px 3px;
+}
+
+.divider[data-kind="column"]::after {
+  inset: 3px 12px;
+}
+
+.divider:hover::after,
+.divider:focus-visible::after,
+.divider[data-dragging="true"]::after {
+  background: var(--accent);
+}
+
+/* 指では、細い線の真ん中につまみを出し、線の左右か上下を広くつかめるようにする。 */
+@media (any-pointer: coarse) {
+  .divider[data-kind="row"] {
+    width: 24px;
+  }
+
+  .divider[data-kind="column"] {
+    height: 24px;
+  }
+
+  .divider[data-kind="row"]::after {
+    inset: calc(50% - 20px) 9px;
+    background: var(--line);
+  }
+
+  .divider[data-kind="column"]::after {
+    inset: 9px calc(50% - 20px);
+    background: var(--line);
+  }
+}
+
+.divider-ratio {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .pane-tools {
   flex: none;
   position: relative;
