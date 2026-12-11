@@ -44,6 +44,52 @@ export function PanelButtons({ open, toggle }: ButtonsProps) {
   );
 }
 
+/** 狭い画面の上の段に置く、シートを開け閉めするボタン。 */
+export function SheetButton({ open, toggle }: { readonly open: boolean; readonly toggle: () => void }) {
+  return (
+    <button type="button" class="sheet-button" aria-label="Panels" title="Panels" aria-pressed={open} onMouseDown={keepFocus} onClick={toggle}>
+      <Icon name="panel" />
+    </button>
+  );
+}
+
+type SheetProps = {
+  readonly viewed: ViewedViewer;
+  readonly model: ViewerModel | null;
+  readonly show: (kind: PanelKind) => void;
+  readonly close: () => void;
+};
+
+/** 狭い画面で、端末の上に全面で出すパネル。上で Files・Changes・Graph を替え、Done で端末に戻る。 */
+export function PanelSheet({ viewed, model, show, close }: SheetProps) {
+  return (
+    <section class="panel-sheet" aria-label="Panels">
+      <div class="sheet-head">
+        <div class="sheet-kinds" role="group" aria-label="Panels">
+          {PANEL_KINDS.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              class="panel-button"
+              aria-pressed={viewed.viewer.kind === kind}
+              onMouseDown={keepFocus}
+              onClick={() => show(kind)}
+            >
+              <span class="name">{PANEL_LABELS[kind]}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" class="sheet-done" onMouseDown={keepFocus} onClick={close}>
+          Done
+        </button>
+      </div>
+      <div class="sheet-body">
+        <ViewerView viewed={viewed} rect={FILL} model={model} isTarget={false} head={null} choose={() => {}} />
+      </div>
+    </section>
+  );
+}
+
 const WHOLE = { share: 1, px: 0 };
 const START = { share: 0, px: 0 };
 const FILL: Rect = { left: START, top: START, width: WHOLE, height: WHOLE, room: { width: 0, height: 0 } };

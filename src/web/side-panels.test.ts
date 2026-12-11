@@ -17,6 +17,14 @@ describe("開いたものを space ごとに覚える", () => {
     expect(panels.openIn("box", "web")).toBeNull();
   });
 
+  test("シートの切り替えは、同じものを押しても閉じない", () => {
+    const panels = new SidePanels({ open: [], width: PANEL_WIDTH.initial });
+    panels.show("box", "web", "changes");
+    panels.show("box", "web", "changes");
+    expect(panels.openIn("box", "web")).toBe("changes");
+    expect(panels.changes.get()).toBe(1);
+  });
+
   test("space ごと、マシンごとに別々に覚える。閉じるのは、その space だけ", () => {
     const panels = new SidePanels({ open: [], width: PANEL_WIDTH.initial });
     panels.toggle("box", "web", "files");
@@ -63,7 +71,8 @@ describe("見せるもの", () => {
     expect(view?.slots.map(({ content }) => content.kind)).toEqual(["terminal"]);
   });
 
-  test("狭い画面では出さない", () => {
-    expect(viewOf(sources, selection, { ...options, wide: false })?.panel).toBeNull();
+  test("出すかは呼ぶ側が決める（狭い画面では、シートを開いている間だけ）", () => {
+    expect(viewOf(sources, selection, { ...options, wide: false })?.panel?.id).toBe("panel:changes");
+    expect(viewOf(sources, selection, { ...options, wide: true, panel: () => null })?.panel).toBeNull();
   });
 });

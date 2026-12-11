@@ -59,7 +59,7 @@ export type View = {
   readonly viewer: ViewedViewer | null;
   /** 並べて見せられるものの 1 つを、全面にしている。 */
   readonly zoomed: boolean;
-  /** タブの段の右端のボタンで開いた、右のパネル（side-panels.ts）。広い画面だけ。 */
+  /** 開いているパネル（side-panels.ts）。広い画面では端末の右に、狭い画面では全面のシートで見せる。 */
   readonly panel: ViewedViewer | null;
 };
 
@@ -74,7 +74,7 @@ type Options = {
   readonly picked: ReadonlySet<string>;
   /** このブラウザで決めた比を当てたタブ（split-sizes.ts）。なければアプリの比のまま。 */
   readonly resize?: (machine: string, tab: Tab) => Tab;
-  /** その space で開いている右のパネル（side-panels.ts）。 */
+  /** その space で見せるパネル（side-panels.ts）。狭い画面では、シートを開いている間だけ。 */
   readonly panel?: (machine: string, space: string) => PanelKind | null;
 };
 
@@ -104,7 +104,7 @@ export function viewOf(sources: readonly Source[], selection: Selection, { wide,
   const terminals = terminalsOf(at.tab).map(describe);
   const folder = spaceFolder(at.space, sources.find(({ name }) => name === machine)?.terminals ?? []);
   const viewers = viewersOf(machine, at.tab, folder);
-  const kind = wide ? (panelIn?.(machine, at.space.id) ?? null) : null;
+  const kind = panelIn?.(machine, at.space.id) ?? null;
   const panel = kind && panelOf(machine, kind, folder);
   const chosen = terminals.find((terminal) => terminal.address === address) ?? null;
   const viewer = viewers.find(({ id }) => id === selection.viewer) ?? null;

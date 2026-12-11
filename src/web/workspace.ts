@@ -69,6 +69,8 @@ export class Workspace {
   #resuming = false;
   /** 全面にしたもの。このブラウザの中だけのこと。 */
   #zoomed: Zoomed | null = null;
+  /** 狭い画面で、パネルを全面のシートで開いている space。 */
+  #sheet: { readonly machine: string; readonly space: string } | null = null;
   /** 一覧から選んだ端末の `key`。`Pane` ができる前から、重ねた裏にあっても見せると決めるため。 */
   #picked: string | null = null;
   /** space で最後に見ていたタブ。 */
@@ -159,6 +161,27 @@ export class Workspace {
   closePanel(): void {
     const place = this.#view?.place;
     if (place) sidePanels.close(place.machine, place.space.id);
+  }
+
+  /** 狭い画面で、パネルを全面のシートで開く。その space で何も開いていなければ、Files を開く。 */
+  openSheet(): void {
+    const place = this.#view?.place;
+    if (!place) return;
+    this.#sheet = { machine: place.machine, space: place.space.id };
+    if (sidePanels.openIn(place.machine, place.space.id) === null) sidePanels.toggle(place.machine, place.space.id, "files");
+    else this.#update();
+  }
+
+  /** シートを閉じる。開いていたものは覚えたまま。 */
+  closeSheet(): void {
+    this.#sheet = null;
+    this.#update();
+  }
+
+  /** シートの中身を替える。 */
+  showPanel(kind: PanelKind): void {
+    const place = this.#view?.place;
+    if (place) sidePanels.show(place.machine, place.space.id, kind);
   }
 
   /** 端末かビューアーを 1 つだけ全面にするか、元の並びに戻す。 */
@@ -287,13 +310,18 @@ export class Workspace {
     const used = [...this.panes.shown.values()].filter(({ wasChosen }) => wasChosen).map(({ key }) => key);
     const picked = new Set(this.#picked === null ? used : [...used, this.#picked]);
     const resize = (machine: string, tab: Tab) => splitSizes.apply(machine, tab);
-    const panel = (machine: string, space: string) => sidePanels.openIn(machine, space);
+    // 狭い画面では、シートを開いた space だけ。
+    const panel = (machine: string, space: string) =>
+      this.wide.get() || (this.#sheet?.machine === machine && this.#sheet.space === space) ? sidePanels.openIn(machine, space) : null;
     const view = viewOf(sources, selection, { wide: this.wide.get(), zoomed: this.#zoomed, picked, resize, panel });
     if (!view) {
       this.panes.show(new Map(), null);
       this.viewers.show(new Map());
       return { kind: "waiting", machine };
     }
+    // ほかの space に移るか、広い画面になったら、シートは閉じる。戻ってきても、閉じたまま始める。
+    const { place: shownPlace } = view;
+    if (this.#sheet && (this.wide.get() || shownPlace?.machine !== this.#sheet.machine || shownPlace.space.id !== this.#sheet.space)) this.#sheet = null;
     const moved = this.#afterClosing(sources, selection, view);
     if (moved !== false) {
       this.#selection = moved;

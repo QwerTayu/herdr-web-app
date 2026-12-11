@@ -22,7 +22,7 @@ import { useOpenChoice } from "./OpenChoice.tsx";
 import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
 import { RegistrationForm, Unregister } from "./Registration.tsx";
 import { sidePanels } from "../side-panels.ts";
-import { PanelButtons, SidePanel } from "./SidePanel.tsx";
+import { PanelButtons, PanelSheet, SheetButton, SidePanel } from "./SidePanel.tsx";
 import { Reload } from "./Reload.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { nameOfViewed, TabRow, TerminalRow } from "./Tabs.tsx";
@@ -130,6 +130,8 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   };
   /** 右のパネル。広い画面だけ。 */
   const panel = view?.panel ?? null;
+  /** 狭い画面で、シートに出しているパネルの中身。 */
+  const sheetModel = !wide && panel ? (shown?.viewers.get(panel.key) ?? null) : null;
   const panelKind = panel && (panel.viewer.kind === "files" || panel.viewer.kind === "changes" || panel.viewer.kind === "git-graph") ? panel.viewer.kind : null;
   const panelWidth = sidePanels.width;
   const leftNotices = () => left.length > 0 && <LeftNotices left={left} sources={sources} back={active} />;
@@ -160,6 +162,9 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
               </button>
               {view && <Title view={view} terminals={terminalsOf(view.place?.machine)} pane={active} />}
               {!view && <span class="grow" />}
+              {view?.place && (
+                <SheetButton open={panel !== null} toggle={() => (panel ? workspace.closeSheet() : workspace.openSheet())} />
+              )}
               <NewButton control={menu} target={target} />
             </header>
           )}
@@ -186,7 +191,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
             })()}
           {view && !wide && <TerminalRow view={view} workspace={workspace} go={go} />}
         </div>
-        <div class="stage" data-panel={panel !== null} style={panel ? { "--panel-width": `${panelWidth}px` } : undefined}>
+        <div class="stage" data-panel={wide && panel !== null} style={wide && panel ? { "--panel-width": `${panelWidth}px` } : undefined}>
           <MakerNotice workspace={workspace} />
           <div class="slots">
             {view?.slots.map(({ id, pane: paneId, rect, content }) => {
@@ -228,7 +233,16 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
             })}
             {wide && view?.place && !view.zoomed && view.slots.length > 1 && <Dividers machine={view.place.machine} tab={view.place.tab} />}
           </div>
-          {panel && (
+          {!wide && panel && (
+            <PanelSheet
+              key={panel.key}
+              viewed={panel}
+              model={sheetModel}
+              show={(kind) => workspace.showPanel(kind)}
+              close={() => workspace.closeSheet()}
+            />
+          )}
+          {wide && panel && (
             <SidePanel
               key={panel.key}
               viewed={panel}
@@ -247,7 +261,12 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           )}
         </div>
         {wide && <Foot machines={workspace.machines} view={view} />}
-        <KeyBar pane={active} viewer={focusedViewer} viewerKey={view?.viewer?.key ?? null} />
+        {/* シートを開いている間は、下の帯もシートの操作にする。端末には打たない。 */}
+        {sheetModel && panel ? (
+          <KeyBar pane={null} viewer={sheetModel} viewerKey={panel.key} />
+        ) : (
+          <KeyBar pane={active} viewer={focusedViewer} viewerKey={view?.viewer?.key ?? null} />
+        )}
       </main>
       {menu.overlay}
       {closing.overlay}

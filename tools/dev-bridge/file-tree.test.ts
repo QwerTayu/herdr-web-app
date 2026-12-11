@@ -635,6 +635,57 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await until(async () => (await page.$(".side-panel")) === null);
     });
 
+    test("iPhone では、上の段のボタンで全面のシートを開き、中身を替え、Done で端末に戻る", async () => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector(".bar .sheet-button");
+      expect(await page.$(".panel-buttons")).toBeNull();
+      expect(await page.$(".panel-sheet")).toBeNull();
+
+      // 何も開いていなければ Files で開く。下の帯も、files の操作になる。
+      await tap(".bar .sheet-button");
+      await page.waitForSelector(".panel-sheet .file-row");
+      expect(await texts(".sheet-kinds .panel-button")).toEqual(["Files", "Changes", "Graph"]);
+      expect(await pressed()).toEqual(["true", "false", "false"]);
+      await page.waitForSelector(".file-tree-keys");
+      // シートは端末の場所を覆う。
+      const stage = await rectOf(".stage");
+      // 下から出てくる動きが終わるのを待つ。
+      await until(async () => {
+        const sheet = await rectOf(".panel-sheet");
+        return [sheet.x, sheet.y, sheet.width, sheet.height].join() === [stage.x, stage.y, stage.width, stage.height].join();
+      });
+      await shoot("iphone-sheet-files");
+
+      // 同じものを押しても閉じない。
+      await tap(".sheet-kinds .panel-button:nth-child(1)");
+      await tap(".sheet-kinds .panel-button:nth-child(3)");
+      await until(async () => JSON.stringify(await pressed()) === JSON.stringify(["false", "false", "true"]));
+
+      await tap(".sheet-done");
+      await until(async () => (await page.$(".panel-sheet")) === null);
+      expect(await page.$(".file-tree-keys")).toBeNull();
+
+      // 開き直すと、前に開いていたもの。
+      await tap(".bar .sheet-button");
+      await until(async () => JSON.stringify(await pressed()) === JSON.stringify(["false", "false", "true"]));
+      await page.waitForSelector(".panel-sheet .git-graph, .panel-sheet .viewer");
+    });
+
+    test("iPhone で、ほかの space に移るとシートは閉じ、戻っても閉じたまま始める", async () => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector(".bar .sheet-button");
+      await tap(".bar .sheet-button");
+      await page.waitForSelector(".panel-sheet");
+      await tap(".bar .back");
+      await page.locator('[data-space="repo"]').click();
+      await page.waitForSelector(".bar .sheet-button");
+      expect(await page.$(".panel-sheet")).toBeNull();
+      await tap(".bar .back");
+      await page.locator('[data-space="demo"]').click();
+      await page.waitForSelector(".bar .sheet-button");
+      expect(await page.$(".panel-sheet")).toBeNull();
+    });
+
     test("iPhone では、タブの段にボタンを出さない", async () => {
       await openPage(DEVICES.iphone);
       await page.waitForSelector(".tabs .tab");

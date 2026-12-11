@@ -51,6 +51,11 @@ export class SidePanels {
     this.#changed();
   }
 
+  /** 開いていなければ開き、ほかのものなら替える。狭い画面のシートの切り替えは、押しても閉じない。 */
+  show(machine: string, space: string, kind: PanelKind): void {
+    if (this.openIn(machine, space) !== kind) this.toggle(machine, space, kind);
+  }
+
   close(machine: string, space: string): void {
     if (this.#open.delete(keyOf(machine, space))) this.#changed();
   }
