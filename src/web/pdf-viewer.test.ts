@@ -67,7 +67,7 @@ class FakeEngine implements PdfEngine {
   readonly open = (bytes: Uint8Array<ArrayBuffer>): PdfOpening => {
     const { promise, resolve, reject } = Promise.withResolvers<PdfDocument>();
     const pages = bytes.length;
-    const document: PdfDocument = { sizes: Array.from({ length: pages }, () => A4), draw: () => ({ canvas: Promise.resolve(null), cancel() {} }), forget() {} };
+    const document: PdfDocument = { sizes: Array.from({ length: pages }, () => A4), draw: () => ({ canvas: Promise.resolve(null), cancel() {} }), drawText: () => ({ layer: Promise.resolve(null), cancel() {} }), forget() {} };
     this.opened.push({ bytes: pages, resolve: () => resolve(document), reject });
     return { document: promise, close: () => void this.closed.push(pages) };
   };

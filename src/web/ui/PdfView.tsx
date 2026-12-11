@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { fileName } from "../../protocol/index.ts";
 import type { Point, Size } from "../image-viewer.ts";
-import type { Drawing, OpenProblem, PdfDocument } from "../pdf.ts";
+import type { Drawing, OpenProblem, PdfDocument, TextDrawing } from "../pdf.ts";
 import {
   jumpTop,
   keepPagePoint,
@@ -287,16 +287,30 @@ function Pages({ model, state, document }: PagesProps) {
   );
 }
 
-/** ページ 1 つ。描けるまで、番号を出す。描き直す間は、前に描いたものを引き伸ばして出したままにする。 */
+/**
+ * ページ 1 つ。描けるまで、番号を出す。描き直す間は、前に描いたものを引き伸ばして出したままにする。
+ * 上に、文字を透明に置いた層を重ねて、文字を選べるようにする。置けなくても、ページは見せる。
+ */
 function PageView({ document, placed: { index, left, top, width, height } }: { document: PdfDocument; placed: Placed }) {
   const holder = useRef<HTMLDivElement>(null);
+  const texts = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const latest = useRef(document);
   latest.current = document;
 
   useEffect(() => {
     let drawing: Drawing | null = null;
+    let text: TextDrawing | null = null;
     const timer = setTimeout(() => {
+      text = document.drawText(index, width);
+      text.layer.then(
+        (layer) => {
+          const element = texts.current;
+          if (!layer || !element) return;
+          element.replaceChildren(layer);
+        },
+        () => {},
+      );
       drawing = document.draw(index, width, devicePixelRatio);
       drawing.canvas.then(
         (canvas) => {
@@ -312,6 +326,7 @@ function PageView({ document, placed: { index, left, top, width, height } }: { d
     return () => {
       clearTimeout(timer);
       drawing?.cancel();
+      text?.cancel();
     };
   }, [document, index, width]);
 
@@ -328,9 +343,15 @@ function PageView({ document, placed: { index, left, top, width, height } }: { d
     <div class="page" data-page={index + 1} style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
       <span class="number">{broken ? `Couldn't draw page ${index + 1}` : index + 1}</span>
       <div class="drawn" ref={holder} />
+      {/* 選び始めたら、文字のない所に出ても選択が飛ばないように、受けを広げる（pdf.js のビューアーと同じ）。 */}
+      <div class="texts" ref={texts} onPointerDown={selecting(true)} onPointerUp={selecting(false)} onPointerCancel={selecting(false)} />
     </div>
   );
 }
+
+const selecting = (on: boolean) => (event: PointerEvent) => {
+  (event.currentTarget as HTMLElement).querySelector(".textLayer")?.classList.toggle("selecting", on);
+};
 
 function release(holder: HTMLElement): void {
   for (const canvas of holder.querySelectorAll("canvas")) {

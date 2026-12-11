@@ -231,6 +231,43 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       expect(served.some(([url]) => url.endsWith(".wasm"))).toBe(false);
     });
 
+    test("ページの文字を、描いた字の上に透明に置き、ドラッグで選べる。日本語も選べる", async () => {
+      await openSpace(DEVICES.desktop);
+      await untilDrawn();
+      const spans = '.viewer .page[data-page="1"] .textLayer span';
+      await page.waitForSelector(spans);
+      // pdf.js は 1 行を、字の並びの切れ目ごとに別の span に置く。同じ高さの span を 1 行にまとめて見る。
+      type Box = Record<"x" | "y" | "width" | "height", number>;
+      const placed = await page.$$eval(spans, (nodes) => nodes.map((node) => ({ text: node.textContent ?? "", box: node.getBoundingClientRect().toJSON() as Box })));
+      const lines = [...Map.groupBy(placed, ({ box }) => Math.round(box.y)).values()].map((row) => ({
+        text: row.map(({ text }) => text).join(""),
+        left: row[0]?.box as Box,
+        right: row.at(-1)?.box as Box,
+      }));
+      expect(lines.map(({ text }) => text)).toEqual(["Japanese PDF", "日本語の PDF です。", "漢字とひらがなとカタカナ"]);
+
+      // 1 行目は、ページの左から 50pt、上から 120 - 24pt あたりに、24pt の字で置いてある。描いた字と同じ所に重なる。
+      const pageBox = await rectOf('.viewer .page[data-page="1"]');
+      const scale = pageBox.width / 595;
+      const [first, second] = lines;
+      if (!first || !second) throw new Error("行が足りない");
+      expect(Math.abs(first.left.x - pageBox.x - 50 * scale)).toBeLessThan(3);
+      expect(Math.abs(first.left.y + first.left.height - (pageBox.y + 120 * scale))).toBeLessThan(10 * scale);
+
+      /** 行の頭から終わりまでドラッグして、選んだ文字を返す。 */
+      const drag = async ({ left, right }: { left: Box; right: Box }) => {
+        const y = left.y + left.height / 2;
+        await page.mouse.move(left.x + 1, y);
+        await page.mouse.down();
+        await page.mouse.move(right.x + right.width - 1, y, { steps: 8 });
+        await page.mouse.up();
+        return page.evaluate(() => getSelection()?.toString());
+      };
+      expect(await drag(first)).toBe("Japanese PDF");
+      expect(await drag(second)).toBe("日本語の PDF です。");
+      await shoot("pc-pdf-select");
+    });
+
     test.skipIf(!existsSync(SIPS))("JPEG 2000 の絵を、WebAssembly を使わずに描く", async () => {
       core.layout.write(layoutWith("jpx.pdf"));
       await openSpace(DEVICES.desktop);

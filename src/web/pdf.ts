@@ -36,12 +36,21 @@ export type Drawing = {
   cancel(): void;
 };
 
+/** 描いている途中の、1 ページの文字の層。 */
+export type TextDrawing = {
+  /** 文字を透明に置いた要素。canvas の上に重ねると、文字を選べる。やめたら null。 */
+  readonly layer: Promise<HTMLElement | null>;
+  cancel(): void;
+};
+
 /** 開いた PDF。 */
 export interface PdfDocument {
   /** ページごとの大きさ（pt）。ページの回転を入れたもの。 */
   readonly sizes: readonly Size[];
   /** `index` のページを、CSS の幅 `width` で、画素の細かさ `pixelRatio` で描く。 */
   draw(index: number, width: number, pixelRatio: number): Drawing;
+  /** `index` のページの文字を、CSS の幅 `width` で置く。 */
+  drawText(index: number, width: number): TextDrawing;
   /** 見えなくなったページの、描くために読んだものを捨てる。 */
   forget(index: number): void;
 }
@@ -95,6 +104,7 @@ export function openPdf(bytes: Uint8Array<ArrayBuffer>): PdfOpening {
     return {
       sizes,
       draw: (index, width, pixelRatio) => draw(pdfjs, pages[index], width, pixelRatio),
+      drawText: (index, width) => drawText(pdfjs, pages[index], width),
       forget: (index) => void pages[index]?.cleanup(),
     } satisfies PdfDocument;
   })();
@@ -126,6 +136,39 @@ function draw(pdfjs: Engine, page: PDFPageProxy | undefined, width: number, pixe
   });
   return {
     canvas,
+    cancel() {
+      cancelled = true;
+      task?.cancel();
+    },
+  };
+}
+
+/**
+ * ページの文字を、pdf.js の TextLayer で透明な span に置く。pdf.js のビューアーと同じく、大きさは CSS の変数
+ * `--total-scale-factor`（pt から CSS の px への倍率）で決まる。選んだ文字の色と置き方は style.css の `.textLayer`。
+ */
+function drawText(pdfjs: Engine, page: PDFPageProxy | undefined, width: number): TextDrawing {
+  let task: InstanceType<Engine["TextLayer"]> | null = null;
+  let cancelled = false;
+  const layer = (async () => {
+    if (!page) throw new Error("No such page");
+    const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+    const element = document.createElement("div");
+    element.className = "textLayer";
+    element.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
+    task = new pdfjs.TextLayer({ textContentSource: page.streamTextContent({ includeMarkedContent: true }), container: element, viewport });
+    await task.render();
+    // pdf.js のビューアーと同じく、選んでいる間は、文字のない所でも選択が飛ばないように、下に受けを置く。
+    const end = document.createElement("div");
+    end.className = "endOfContent";
+    element.append(end);
+    return cancelled ? null : element;
+  })().catch((error: unknown) => {
+    if (cancelled) return null;
+    throw error;
+  });
+  return {
+    layer,
     cancel() {
       cancelled = true;
       task?.cancel();
