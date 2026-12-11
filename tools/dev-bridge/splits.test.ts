@@ -952,12 +952,25 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
         await openSplit(DEVICES.ipad);
         await untilShown("server");
         await tap(screenOf("直す"));
-        // 決まるのを待つのは 300 ミリ秒まで。遅い CI でも、その間に押し終わるよう、押す場所を先に測っておく。
-        const [esc, other] = [await center(key("Esc")), await center(screenOf("test"))];
+        // 決まるのを待つのは 300 ミリ秒まで（composition.ts の LIMIT_MS）。遅い CI では、2 つを押し終える前に切れて Esc が届く。
+        // その待ちを、別の端末を押し終えるまで止めておく。ほかに 300 ミリ秒の setTimeout はない。
+        await page.evaluate(() => {
+          const held: (() => void)[] = [];
+          const original = window.setTimeout;
+          (window as any).heldLimits = held;
+          (window as any).setTimeout = (run: () => void, ms?: number, ...rest: unknown[]) =>
+            ms === 300 ? (held.push(run), 0) : original(run, ms, ...rest);
+          (window as any).releaseLimits = () => {
+            window.setTimeout = original;
+            for (const run of held.splice(0)) run();
+          };
+        });
         await startComposing("直す");
-        await page.touchscreen.tap(...esc);
-        await page.touchscreen.tap(...other);
+        await tap(key("Esc"));
+        expect(await page.evaluate("window.heldLimits.length")).toBe(1);
+        await tap(screenOf("test"));
         await untilActive("test");
+        await page.evaluate("window.releaseLimits()");
         await pause(500);
         expect([await typed("t1"), await typed("t2")]).toEqual(["", ""]);
       });
