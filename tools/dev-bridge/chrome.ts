@@ -3,6 +3,14 @@ import type { Page, Viewport } from "puppeteer-core";
 /** 確かめに使う Chrome。いつも使い捨てのプロファイルで動かす。 */
 export const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+/**
+ * 画面の CSP 違反を、出た文書と、止められた呼び出しのある場所と一緒に `reportViolation` に渡す。
+ * `evaluateOnNewDocument` に渡す。CI だけで落ちたときに、どこから出たかをログで追えるようにする。
+ * 形は「<directive> <blockedURI> (in page|<文書の URL>, from <ファイル>:<行>)」。
+ */
+export const REPORT_VIOLATIONS =
+  'addEventListener("securitypolicyviolation", (event) => reportViolation(`${event.violatedDirective} ${event.blockedURI} (in ${window === window.top ? "page" : event.documentURI}, from ${event.sourceFile || "?"}:${event.lineNumber})`))';
+
 export const DEVICES = {
   iphone: { width: 393, height: 852, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
   iphoneLandscape: { width: 852, height: 393, deviceScaleFactor: 3, isMobile: true, hasTouch: true },

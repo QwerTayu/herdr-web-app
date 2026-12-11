@@ -11,7 +11,7 @@ import { MAX_HIGHLIGHTS, MAX_MARKDOWN_IMAGES } from "../../src/web/markdown-dom.
 import { MAX_MARP_SLIDES, MAX_MERMAID_CHARS, MAX_MERMAID_DIAGRAMS } from "../../src/web/markdown-frontmatter.ts";
 import { type Attach, type FakeExec, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, FAKE_KEYBOARD } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 import { EVIL_SVG, HTML_NOT_IMAGE, makePng } from "./sample-files.ts";
 
@@ -182,7 +182,7 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       problems.push(`CSP: ${what}`);
     });
     await page.evaluateOnNewDocument(`
-      addEventListener("securitypolicyviolation", (event) => reportViolation(\`\${event.violatedDirective} \${event.blockedURI}\`));
+      ${REPORT_VIOLATIONS};
       window.__copied = [];
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
