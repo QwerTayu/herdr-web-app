@@ -3,6 +3,7 @@ import type { Terminal } from "../../protocol/index.ts";
 import type { App } from "../app.ts";
 import { placePanes, spaceName, viewerName } from "../layout.ts";
 import type { Machine } from "../machine.ts";
+import type { SplitDirection } from "../maker.ts";
 import { goToList } from "../navigation.ts";
 import type { Pane } from "../pane.ts";
 import { filesIn } from "../prepare.ts";
@@ -112,6 +113,18 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
 
   const terminalsOf = (machine: string | undefined) => sources.find(({ name }) => name === machine)?.terminals ?? [];
   const isSplit = view?.place ? placePanes(view.place.tab).length > 1 : false;
+  /**
+   * 見出しの分割と閉じる。アプリに頼むので、アプリの並びにない仮の space と、全面にしているときは出さない。
+   * 閉じるは、タブにほかの場所があるときだけ。最後の場所はタブの × で閉じる（space を閉じるなら人に聞く）。
+   */
+  const paneTools = (pane: string | null) => {
+    const place = view?.place;
+    if (!place || !pane || place.space.provisional || view.zoomed) return { split: null, close: null };
+    return {
+      split: (direction: SplitDirection) => void workspace.maker.splitPane(place.machine, pane, direction),
+      close: isSplit ? () => void workspace.maker.closePane(place.machine, pane) : null,
+    };
+  };
   const leftNotices = () => left.length > 0 && <LeftNotices left={left} sources={sources} back={active} />;
   /** 見えなくなった端末の知らせを、自分の知らせの下に出す端末。 */
   const host = active ?? shown?.panes.values().next().value ?? null;
@@ -158,13 +171,15 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         <div class="stage">
           <MakerNotice workspace={workspace} />
           <div class="slots">
-            {view?.slots.map(({ id, rect, content }) => {
+            {view?.slots.map(({ id, pane: paneId, rect, content }) => {
               if (content.kind === "unknown") return <OtherPlace key={id} rect={rect} />;
+              const tools = paneTools(paneId);
               if (content.kind === "viewer") {
                 const { key } = content.viewer;
                 const head = wide && {
                   zoomed: view.zoomed,
                   toggleZoom: isSplit || view.zoomed ? () => go(() => workspace.toggleZoom(key)) : null,
+                  ...tools,
                 };
                 return (
                   <ViewerView
@@ -185,6 +200,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
                 zoomed: view.zoomed,
                 toggleZoom: isSplit || view.zoomed ? () => go(() => workspace.toggleZoom(key)) : null,
                 choose: () => go(() => workspace.choose(key)),
+                ...tools,
               };
               return (
                 <PaneView key={id} pane={pane} viewed={content.terminal} rect={rect} active={active} head={head || null}>

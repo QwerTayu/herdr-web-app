@@ -105,7 +105,7 @@ small {
   color: var(--dim);
 }
 
-:is(.program, .zoom, .fold) svg {
+:is(.program, .zoom, .tool, .fold) svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -407,7 +407,8 @@ small {
 @media (hover: hover) {
   .row:hover,
   .tab:hover,
-  .zoom:hover {
+  .zoom:hover,
+  .tool:hover {
     background: var(--hover);
   }
 }
@@ -669,7 +670,8 @@ small {
   color: var(--sub);
 }
 
-.zoom {
+.zoom,
+.tool {
   flex: none;
   display: grid;
   place-items: center;
@@ -681,10 +683,100 @@ small {
 }
 
 @media (any-pointer: coarse) {
-  .zoom {
+  .zoom,
+  .tool {
     width: 44px;
     height: 44px;
     margin-right: -10px;
+  }
+}
+
+/* 見出しの分割・拡大・閉じる（PaneTools.tsx）。狭い見出しでは、分割と閉じるを「…」のメニューにまとめる。 */
+.slot > .pane {
+  container-type: inline-size;
+}
+
+.pane-tools {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -6px;
+}
+
+.pane-tools :is(.zoom, .tool) {
+  margin-right: 0;
+}
+
+.pane-tools .pane-close:hover {
+  color: var(--error);
+}
+
+.pane-tools .more {
+  display: none;
+}
+
+@container (max-width: 360px) {
+  .pane-tools :is(.split, .pane-close) {
+    display: none;
+  }
+
+  .pane-tools .more {
+    display: grid;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .pane-tools {
+    margin-right: -10px;
+  }
+
+  @container (max-width: 520px) {
+    .pane-tools :is(.split, .pane-close) {
+      display: none;
+    }
+
+    .pane-tools .more {
+      display: grid;
+    }
+  }
+}
+
+.pane-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raise);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 35%);
+}
+
+.pane-menu button {
+  padding: 7px 10px;
+  border-radius: 5px;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+}
+
+.pane-menu button:hover {
+  background: var(--hover);
+}
+
+.pane-menu .danger {
+  color: var(--error);
+}
+
+@media (any-pointer: coarse) {
+  .pane-menu button {
+    padding: 12px 14px;
+    font-size: 15px;
   }
 }
 

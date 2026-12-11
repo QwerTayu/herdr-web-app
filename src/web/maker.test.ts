@@ -7,6 +7,7 @@ import {
   appCommand,
   appRoutes,
   closeCommand,
+  paneCloseCommand,
   DO_SECONDS,
   launchArgv,
   type Made,
@@ -14,6 +15,7 @@ import {
   PROBE_ARGV,
   PROBE_SECONDS,
   readAppAnswer,
+  splitCommand,
   type Wanted,
 } from "./maker.ts";
 import type { Source } from "./overview.ts";
@@ -73,6 +75,13 @@ describe("アプリに渡すコマンド", () => {
   test("タブを閉じるのは、アプリでのタブの呼び名と confirmed", () => {
     expect(closeCommand("tbdev", { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "tab.close", JSON.stringify({ id: "tbdev", confirmed: true })]);
     expect(closeCommand("tbdev", { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ id: "srv/tbdev", confirmed: true }));
+  });
+
+  test("場所を分ける・閉じるのは、アプリでの場所の呼び名と向き", () => {
+    expect(splitCommand("pa", "right", { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "pane.split", JSON.stringify({ pane: "pa", direction: "right" })]);
+    expect(splitCommand("pa", "down", { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ pane: "srv/pa", direction: "down" }));
+    expect(paneCloseCommand("pa", { machine: "box", prefix: "" })).toEqual(["herdr-app", "do", "pane.close", JSON.stringify({ pane: "pa" })]);
+    expect(paneCloseCommand("pa", { machine: "box", prefix: "srv/" })[3]).toBe(JSON.stringify({ pane: "srv/pa" }));
   });
 
   test("人が入れたフォルダの文字は、JSON の中の文字のまま、1 つの要素で渡る", () => {
@@ -355,6 +364,52 @@ describe("足して開く", () => {
       expect(await maker.closeTab("server", "tbdev")).toBe(false);
       expect(hub.exec.calls).toEqual([]);
       expect(maker.state.get()).toEqual({ kind: "failed", message: "Can't close: not connected to server." });
+    });
+  });
+
+  describe("場所を分ける・閉じる", () => {
+    test("アプリが答えれば、アプリに分けてもらう", async () => {
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 0, stdout: "{}" } };
+      expect(await maker.splitPane("box", "pa", "right")).toBe(true);
+      expect(callsTo("box")).toEqual([[...PROBE_ARGV], ["herdr-app", "do", "pane.split", JSON.stringify({ pane: "pa", direction: "right" })]]);
+      expect(hub.exec.calls.find(({ argv }) => argv[1] === "do")).toMatchObject({ timeout: DO_SECONDS });
+      expect(maker.state.get()).toEqual({ kind: "idle" });
+    });
+
+    test("ほかのマシンの space の場所は、そのマシンを足した Mac のアプリに、Mac での呼び名を付けて頼む", async () => {
+      answers.server = {};
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 0, stdout: "{}" } };
+      expect(await maker.closePane("server", "pa")).toBe(true);
+      expect(callsTo("box")[1]).toEqual(["herdr-app", "do", "pane.close", JSON.stringify({ pane: "srv/pa" })]);
+    });
+
+    test("アプリが動いていなければ、何も送らずに、アプリが要ると知らせる", async () => {
+      answers.box = { "herdr-app status": NO_WINDOW };
+      expect(await maker.splitPane("box", "pa", "down")).toBe(false);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: "Herdr app isn't running, so the pane can't be split." });
+      expect(await maker.closePane("box", "pa")).toBe(false);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: "Herdr app isn't running, so the pane can't be closed." });
+      expect(hub.exec.calls.filter(({ argv }) => argv[1] === "do")).toEqual([]);
+      expect(hub.runs.calls).toEqual([]);
+    });
+
+    test("アプリが断ったら、そのわけを出す", async () => {
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: 1, stdout: JSON.stringify({ error: 'no pane "pa"' }) } };
+      expect(await maker.closePane("box", "pa")).toBe(false);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: 'The app refused: no pane "pa"' });
+    });
+
+    test("時間切れは、できたかどうかわからないと出す", async () => {
+      answers.box = { "herdr-app status": STATUS_OK, "herdr-app do": { code: null, timedOut: true } };
+      expect(await maker.splitPane("box", "pa", "right")).toBe(false);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: `The app didn't answer within ${DO_SECONDS}s. It's unclear whether it was split.` });
+    });
+
+    test("つながっていなければ、何も頼まずに知らせる", async () => {
+      machines[1]?.pause("hidden");
+      expect(await maker.splitPane("server", "pa", "right")).toBe(false);
+      expect(hub.exec.calls).toEqual([]);
+      expect(maker.state.get()).toEqual({ kind: "failed", message: "Not connected to server." });
     });
   });
 });

@@ -32,6 +32,8 @@ export type ViewedViewer = {
 
 export type Slot = {
   readonly id: string;
+  /** 並びの中の場所の id。分割・閉じるをアプリに頼むときに使う。並びの外に 1 つだけ出しているときは null。 */
+  readonly pane: string | null;
   /** 見せる場所の中の位置と大きさ。 */
   readonly rect: Rect;
   readonly content:
@@ -171,23 +173,23 @@ const START = { share: 0, px: 0 };
 const EVERYTHING: Rect = { left: START, top: START, width: WHOLE, height: WHOLE, room: { width: 0, height: 0 } };
 
 function alone(terminal: ViewedTerminal): Slot {
-  return { id: terminal.key, rect: EVERYTHING, content: { kind: "terminal", terminal } };
+  return { id: terminal.key, pane: null, rect: EVERYTHING, content: { kind: "terminal", terminal } };
 }
 
 function aloneViewer(viewer: ViewedViewer): Slot {
-  return { id: viewer.key, rect: EVERYTHING, content: { kind: "viewer", viewer } };
+  return { id: viewer.key, pane: null, rect: EVERYTHING, content: { kind: "viewer", viewer } };
 }
 
 function arrange(placed: readonly PlacedPane[], terminals: readonly ViewedTerminal[], viewers: readonly ViewedViewer[]): Slot[] {
   const shown = new Set<string>();
   return placed.map(({ pane: { id, content }, rect }) => {
     const viewer = content.kind === "mod" ? viewers.find((viewer) => viewer.id === id) : undefined;
-    if (viewer) return { id: viewer.key, rect, content: { kind: "viewer", viewer } };
-    if (content.kind !== "terminal") return { id, rect, content: { kind: "unknown" } };
+    if (viewer) return { id: viewer.key, pane: id, rect, content: { kind: "viewer", viewer } };
+    if (content.kind !== "terminal") return { id, pane: id, rect, content: { kind: "unknown" } };
     const terminal = terminals.find(({ address }) => address === content.address);
     // 同じ端末が 2 か所にあると、画面は 1 つなので、先のほうにだけ出す。
-    if (!terminal || shown.has(terminal.key)) return { id, rect, content: { kind: "unknown" } };
+    if (!terminal || shown.has(terminal.key)) return { id, pane: id, rect, content: { kind: "unknown" } };
     shown.add(terminal.key);
-    return { id: terminal.key, rect, content: { kind: "terminal", terminal } };
+    return { id: terminal.key, pane: id, rect, content: { kind: "terminal", terminal } };
   });
 }

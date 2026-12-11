@@ -7,7 +7,7 @@ import puppeteer, { type Browser, type BrowserContext, type CDPSession, type Pag
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Terminal } from "../../src/protocol/index.ts";
-import { type Attach, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
+import { type Attach, type ExecCall, FakeExecs, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
@@ -46,7 +46,7 @@ const LAYOUT = {
   ],
 };
 
-const core = { silent: false, refuseHello: null, terminals: TERMINALS, files: new FakeFiles(), layout: new FakeLayout() };
+const core = { silent: false, refuseHello: null, terminals: TERMINALS, files: new FakeFiles(), layout: new FakeLayout(), exec: new FakeExecs() };
 /** 画面と core の、今の接続。 */
 let line: FakeSocket;
 /** ほかの画面が使っている端末の大きさ。人がこの画面で選ぶまで、変わらない。 */
@@ -113,6 +113,7 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
     core.files = new FakeFiles();
     core.layout.refuse = null;
     core.layout.write(LAYOUT);
+    core.exec = new FakeExecs();
     elsewhere = {};
     problems = [];
   });
@@ -433,6 +434,87 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await page.waitForSelector('.row[data-space="notes"][aria-current="true"]');
       expect(await rowsIn(".tabs")).toEqual(["draft"]);
       expect(await page.$$eval(".slot", (slots) => slots.map((slot) => (slot as unknown as { innerText: string }).innerText.split("\n")[0]))).toEqual(["書く", "Markdown"]);
+    });
+
+    describe("見出しの分割と閉じる", () => {
+      const isDo = ({ argv }: ExecCall) => argv[0] === "herdr-app" && argv[1] === "do";
+      const doneCalls = () => core.exec.calls.filter(isDo).map(({ argv }) => [argv[2], JSON.parse(argv[3] ?? "")]);
+      /** アプリが動いていて、頼まれたら `after` の並びに書き直す。 */
+      const appRewrites = (after: object) => {
+        core.exec.answer = (call) => {
+          if (call.argv[0] === "herdr-app" && call.argv[1] === "status") return { code: 0, stdout: "{}" };
+          if (!isDo(call)) return { refuse: "spawn_failed" };
+          setTimeout(() => {
+            core.layout.write(after);
+            line.documentChanged();
+          }, 50);
+          return { code: 0, stdout: "{}" };
+        };
+      };
+      const toolsOf = (title: string) =>
+        page.$$eval(`${slotOf(title)} .pane-tools button`, (buttons) =>
+          buttons.filter((button) => getComputedStyle(button).display !== "none").map((button) => button.getAttribute("aria-label")),
+        );
+
+      test("どの見出しにも、右と下に分割・拡大・閉じるが並ぶ。右に分割を押すと、アプリに頼み、書き直した並びに新しい端末が出る", async () => {
+        const split = {
+          ...SPLIT,
+          children: [
+            block("t1", { size: { weight: 3 } }),
+            { type: "column", size: { weight: 2 }, children: [{ type: "row", children: [block("t2"), block("t4")] }, block("t3")] },
+          ],
+        };
+        appRewrites({ ...LAYOUT, spaces: [{ ...LAYOUT.spaces[0], tabs: [tab("dev", split), tab("logs", block("t4"))] }, LAYOUT.spaces[1]] });
+        await openSplit(DEVICES.desktop);
+        for (const title of ["直す", "test", "server"]) expect(await toolsOf(title)).toEqual(["Split right", "Split down", "Maximize pane", "Close pane"]);
+        await page.locator(`${slotOf("test")} [aria-label="Split right"]`).click();
+        await until(() => doneCalls().length > 0);
+        expect(doneCalls()).toEqual([["pane.split", { pane: "p-t2", direction: "right" }]]);
+        await until(async () => (await shown()).length === 4);
+        expect(await shown()).toEqual(["直す", "test", "書く", "server"]);
+      });
+
+      test("閉じるを押すと、その場所をアプリに閉じてもらう。確かめない（アプリと同じ）", async () => {
+        appRewrites({ ...LAYOUT, spaces: [{ ...LAYOUT.spaces[0], tabs: [tab("dev", { type: "row", children: [block("t1"), block("t3")] }), tab("logs", block("t4"))] }, LAYOUT.spaces[1]] });
+        await openSplit(DEVICES.desktop);
+        await page.locator(`${slotOf("test")} [aria-label="Close pane"]`).click();
+        await until(() => doneCalls().length > 0);
+        expect(doneCalls()).toEqual([["pane.close", { pane: "p-t2" }]]);
+        await until(async () => (await shown()).join() === "直す,server");
+      });
+
+      test("場所が 1 つのタブには、閉じるを出さない（タブの × で閉じる）。分割は出る", async () => {
+        await openSplit(DEVICES.desktop);
+        await page.locator('.tabs [role="tab"]:nth-child(2), .tabs .tab:nth-child(2)').click();
+        await until(async () => (await shown()).join() === "書く");
+        expect(await toolsOf("書く")).toEqual(["Split right", "Split down"]);
+      });
+
+      test("アプリが動いていなければ、何も頼まずに、そのわけを出す", async () => {
+        core.exec.answer = () => ({ refuse: "spawn_failed" });
+        await openSplit(DEVICES.desktop);
+        await page.locator(`${slotOf("test")} [aria-label="Split down"]`).click();
+        await until(() => page.$eval(".made .notice.problem", (line) => line.textContent).catch(() => null));
+        expect(await page.$eval(".made .notice.problem", (line) => line.textContent)).toContain("Herdr app isn't running, so the pane can't be split.");
+        expect(doneCalls()).toEqual([]);
+      });
+
+      test("見出しが狭いと、分割と閉じるを「…」のメニューにまとめ、そこから頼める", async () => {
+        appRewrites(LAYOUT);
+        await openSplit({ ...DEVICES.desktop, width: 760 });
+        expect(await toolsOf("test")).toEqual(["Maximize pane", "Pane actions"]);
+        await page.locator(`${slotOf("test")} [aria-label="Pane actions"]`).click();
+        const items = await page.$$eval(`${slotOf("test")} .pane-menu button`, (buttons) => buttons.map((button) => button.textContent));
+        expect(items).toEqual(["Split right", "Split down", "Close pane"]);
+        // メニューは場所の外に切れずに見える。
+        const menu = await rectOf(`${slotOf("test")} .pane-menu`);
+        const slot = await rectOf(slotOf("test"));
+        expect(menu.x).toBeGreaterThanOrEqual(slot.x);
+        await page.locator(`${slotOf("test")} .pane-menu ::-p-text(Split down)`).click();
+        await until(() => doneCalls().length > 0);
+        expect(doneCalls()).toEqual([["pane.split", { pane: "p-t2", direction: "down" }]]);
+        expect(await page.$(`${slotOf("test")} .pane-menu`)).toBeNull();
+      });
     });
 
     test("拡大ボタンで 1 つだけになり、もう 1 度押すと戻る。打つ先はつないだままで、続けて打てる", async () => {

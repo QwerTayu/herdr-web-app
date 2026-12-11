@@ -20,6 +20,7 @@ import { ChangesBody, ChangesHead, ChangesKeys, pressChangesKey } from "./Change
 import { BackButton, FileBackBar, FileTreeBody, FileTreeHead, FileTreeKeys, pressFileTreeKey, useOpenedFile } from "./FileTreeView.tsx";
 import { GitGraphBody, GitGraphHead, GitGraphKeys, pressGitKey } from "./GitGraphView.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { PaneTools, type PaneToolsProps } from "./PaneTools.tsx";
 import { MarkdownBody, MarkdownHead, MarkdownKeys, pressMarkdownKey } from "./MarkdownView.tsx";
 import { placeStyle } from "./PaneView.tsx";
 import { PdfBody, PdfHead, PdfKeys, pressPdfKey } from "./PdfView.tsx";
@@ -34,11 +35,7 @@ type Props = {
   /** 打つ先。キーは、ここに届く。 */
   readonly isTarget: boolean;
   /** 見出し。狭い画面では出さない。 */
-  readonly head: {
-    readonly zoomed: boolean;
-    /** 並べて見せるものがなければ null。 */
-    readonly toggleZoom: (() => void) | null;
-  } | null;
+  readonly head: PaneToolsProps | null;
   /** 人がここを押した。 */
   readonly choose: () => void;
 };
@@ -103,19 +100,7 @@ export function ViewerView({ viewed, rect, model, isTarget, head, choose }: Prop
             ) : (
               <span class="name">{viewerName(viewer)}</span>
             )}
-            {head.toggleZoom && (
-              <button
-                type="button"
-                class="zoom"
-                aria-label={head.zoomed ? "Restore layout" : "Maximize pane"}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  head.toggleZoom?.();
-                }}
-              >
-                <Icon name={head.zoomed ? "unzoom" : "zoom"} />
-              </button>
-            )}
+            <PaneTools {...head} />
           </header>
         )}
         <div class="body">

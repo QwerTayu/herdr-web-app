@@ -7,7 +7,7 @@ import { folderOf } from "../terminals.ts";
 import type { ViewedTerminal } from "../view.ts";
 import { SendingNotice } from "./Files.tsx";
 import { keepFocus } from "./focus.ts";
-import { Icon } from "./Icon.tsx";
+import { PaneTools, type PaneToolsProps } from "./PaneTools.tsx";
 import { ProgramIcon, StatusMark } from "./Mark.tsx";
 import { DraftNotice, endLabel, PaneNotice } from "./messages.tsx";
 import { nameOfViewed } from "./Tabs.tsx";
@@ -30,12 +30,7 @@ type Props = {
   /** 打つ先。この端末とは限らない。 */
   readonly active: Pane | null;
   /** 端末の見出し。狭い画面では出さない。 */
-  readonly head: {
-    readonly zoomed: boolean;
-    /** 並べて見せるものがなければ null。 */
-    readonly toggleZoom: (() => void) | null;
-    readonly choose: () => void;
-  } | null;
+  readonly head: (PaneToolsProps & { readonly choose: () => void }) | null;
   /** この端末の知らせの下に出すもの。 */
   readonly children: ComponentChildren;
 };
@@ -53,19 +48,7 @@ export function PaneView({ pane, viewed, rect, active, head, children }: Props) 
             <small>{viewed.terminal && folderOf(viewed.terminal)}</small>
             <EndLabel pane={pane} />
             <StatusMark status={viewed.status} />
-            {head.toggleZoom && (
-              <button
-                type="button"
-                class="zoom"
-                aria-label={head.zoomed ? "Restore layout" : "Maximize pane"}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  head.toggleZoom?.();
-                }}
-              >
-                <Icon name={head.zoomed ? "unzoom" : "zoom"} />
-              </button>
-            )}
+            <PaneTools {...head} />
           </header>
         )}
         <div class="body">

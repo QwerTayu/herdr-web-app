@@ -63,7 +63,7 @@ export const DO_SECONDS = 15;
 export const PROBE_ARGV = ["herdr-app", "status"] as const;
 
 /** アプリのコマンド 1 つ。引数は 1 つの JSON にして、argv の 1 つの要素で渡す。 */
-export function doArgv(command: "tab.new" | "space.new" | "tab.close", args: Readonly<Record<string, unknown>>): readonly string[] {
+export function doArgv(command: "tab.new" | "space.new" | "tab.close" | "pane.split" | "pane.close", args: Readonly<Record<string, unknown>>): readonly string[] {
   return ["herdr-app", "do", command, JSON.stringify(args)];
 }
 
@@ -76,6 +76,22 @@ export function doArgv(command: "tab.new" | "space.new" | "tab.close", args: Rea
  */
 export function closeCommand(tab: string, { prefix }: AppRoute): readonly string[] {
   return doArgv("tab.close", { id: `${prefix}${tab}`, confirmed: true });
+}
+
+/** 分割する向き。アプリの `pane.split` と同じく、右か下。 */
+export type SplitDirection = "right" | "down";
+
+/**
+ * アプリに場所を分けてもらうコマンド。新しい場所には、分けた場所の端末と同じフォルダで、シェルが始まる。
+ * `pane` は、並びの中の場所の id に、アプリでのマシンの呼び名を付けたもの（`tab.close` の `id` と同じ）。
+ */
+export function splitCommand(pane: string, direction: SplitDirection, { prefix }: AppRoute): readonly string[] {
+  return doArgv("pane.split", { pane: `${prefix}${pane}`, direction });
+}
+
+/** アプリに場所を閉じてもらうコマンド。アプリは、その場所の端末も終わらせる。 */
+export function paneCloseCommand(pane: string, { prefix }: AppRoute): readonly string[] {
+  return doArgv("pane.close", { pane: `${prefix}${pane}` });
 }
 
 /**
@@ -213,6 +229,39 @@ export class Maker {
     this.#state.set({ kind: "working", what: "close" });
     try {
       await this.#closeTab(machine, tab);
+      this.#state.set({ kind: "idle" });
+      return true;
+    } catch (error) {
+      this.#state.set({ kind: "failed", message: messageOf(error) });
+      return false;
+    }
+  }
+
+  /** 人が見出しの分割のボタンを押した。アプリに分けてもらう。分けられなければ、`state` にわけを出して false。 */
+  splitPane(machine: string, pane: string, direction: SplitDirection): Promise<boolean> {
+    return this.#askApp("add", machine, (route) => splitCommand(pane, direction, route));
+  }
+
+  /** 人が見出しの × を押した。アプリに場所を閉じてもらう。その場所の端末も終わる。 */
+  closePane(machine: string, pane: string): Promise<boolean> {
+    return this.#askApp("close", machine, (route) => paneCloseCommand(pane, route));
+  }
+
+  /**
+   * アプリに頼むだけのこと。終わったら、アプリが並びを書き直し、画面はそれに従う。
+   * ブラウザは文書 `herdr-app` を書かないので、アプリが答えなければ、できない。
+   */
+  async #askApp(what: "add" | "close", machine: string, command: (route: AppRoute) => readonly string[]): Promise<boolean> {
+    if (this.#state.get().kind === "working") return false;
+    this.#state.set({ kind: "working", what });
+    const done = what === "add" ? "split" : "closed";
+    try {
+      const target = this.#machine(machine);
+      if (target.state.get().kind !== "online") throw new MakeError(`Not connected to ${target.name}.`);
+      const route = await this.#answeringApp(machine);
+      if (!route) throw new MakeError(`Herdr app isn't running, so the pane can't be ${done}.`);
+      const result = await afterSending(this.#machine(route.machine).exec(command(route), { timeout: DO_SECONDS }), done);
+      readAppDone(result, done);
       this.#state.set({ kind: "idle" });
       return true;
     } catch (error) {
