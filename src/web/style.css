@@ -105,7 +105,7 @@ small {
   color: var(--dim);
 }
 
-:is(.program, .zoom, .tool, .fold) svg {
+:is(.program, .zoom, .tool, .fold, .alert .dismiss) svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -2847,4 +2847,133 @@ small {
   text-align: start;
   content-visibility: visible;
   contain-intrinsic-size: none;
+}
+
+/* 見ていない端末の知らせ（ui/Alerts.tsx）。端末の右下に、下から積む。狭い画面では幅いっぱい。 */
+.alerts {
+  position: absolute;
+  right: calc(14px + var(--right));
+  bottom: 14px;
+  z-index: 14;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 8px;
+  width: 340px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+[data-wide="false"] .alerts {
+  left: calc(10px + var(--left));
+  right: calc(10px + var(--right));
+  bottom: 10px;
+  width: auto;
+  max-width: none;
+}
+
+/* 狭い画面の一覧では、画面の下に出す。 */
+.workspace > .alerts {
+  bottom: calc(10px + var(--bottom));
+  max-height: 50%;
+}
+
+.alert {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  background: #252526;
+  border: 1px solid var(--input);
+  border-left: 3px solid var(--status, var(--input));
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.4);
+  font-size: 12px;
+  color: var(--fg);
+  animation: alert-in 0.18s ease-out;
+}
+
+.alert .open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  padding: 6px 4px 6px 10px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.alert b {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.alert .open span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sub);
+}
+
+.alert .dismiss {
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 30px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.alert :is(.open, .dismiss):hover {
+  color: var(--fg);
+}
+
+.alert.rest {
+  justify-content: center;
+  padding: 6px 10px;
+  color: var(--link);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* 指で使う画面では、× を押せる幅にする。 */
+@media (any-pointer: coarse) {
+  .alert {
+    min-height: 40px;
+  }
+
+  .alert .dismiss {
+    width: 44px;
+  }
+}
+
+@keyframes alert-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alert {
+    animation: none;
+  }
 }

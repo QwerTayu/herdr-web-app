@@ -214,12 +214,14 @@ export class App {
       this.#rest();
       void this.#confirm();
     }, CHECK_MS);
+    const state = this.#state.get();
+    // 隠れている間に届いた「完了」の知らせは、戻ってきてから消え始める。
+    if (state.kind === "ready") state.workspace.alerts.hold("page", document.visibilityState !== "visible");
     if (document.visibilityState !== "visible") return;
     // 画面が見えるようになったのは、人がこのページに戻ってきたということ。
     this.#touched();
     this.wake();
     // 隠れている間は、見ていないので既読にしない。戻ってきたら、見えているものを既読にする。
-    const state = this.#state.get();
     if (state.kind === "ready") state.workspace.markSeen();
   }
 
@@ -274,6 +276,7 @@ export class App {
       };
       const workspace = this.#createWorkspace(reply.machines.map((name) => new Machine(name, barred)));
       const ready: Ready = { kind: "ready", workspace };
+      workspace.alerts.hold("page", document.visibilityState !== "visible");
       // 隠れている間に送り終えたら、次に調べるのを待たずに切る。
       workspace.panes.sendingTo.subscribe(() => this.#rest());
       this.#state.set(ready);

@@ -66,6 +66,16 @@ export function findTerminal(sources: readonly Source[], place: Place): ListedTe
   return key === null ? null : (survey(sources).get(key) ?? null);
 }
 
+/** 全部のマシンの端末。同じ端末は 1 つにまとめてある。並びがまだ読めていないマシンの端末は入らない。 */
+export function listedTerminals(sources: readonly Source[]): readonly ListedTerminal[] {
+  return [...survey(sources).values()];
+}
+
+/** `key` の端末の開き方と、あるタブ。もうなければ null。 */
+export function listedTerminal(sources: readonly Source[], key: string): ListedTerminal | null {
+  return survey(sources).get(key) ?? null;
+}
+
 /** `ListedTerminal.key` と同じもの。もうない端末でも決まる。並びがまだ読めていないマシンの端末は null。 */
 export function terminalKey(sources: readonly Source[], { machine, address }: Place): string | null {
   const layout = sources.find(({ name }) => name === machine)?.layout;

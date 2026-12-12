@@ -1,11 +1,12 @@
 import type { Space, Tab } from "../protocol/index.ts";
 import { AgentChecks } from "./agents.ts";
-import { placePanes, seenTurn, terminalsOf, visibleTerminalsOf } from "./layout.ts";
+import { Alerts, type Watched } from "./alerts.ts";
+import { placePanes, seenTurn, spaceName, terminalsOf, visibleTerminalsOf } from "./layout.ts";
 import type { Machine } from "./machine.ts";
 import { type Made, Maker } from "./maker.ts";
 import { forgetSelection, goTo, type Selection } from "./navigation.ts";
 import { HostInfoCache } from "./open-choice.ts";
-import { type ListedTerminal, type Source, sourceOf, type TabPlace, terminalKey } from "./overview.ts";
+import { type ListedTerminal, listedTerminal, listedTerminals, type Source, sourceOf, type TabPlace, terminalKey } from "./overview.ts";
 import type { Pane, Target } from "./pane.ts";
 import { Panes } from "./panes.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
@@ -58,6 +59,8 @@ export class Workspace {
   readonly agents = new AgentChecks();
   /** マシンごとの OS（macOS かどうか）とホームフォルダ。端末のパスを開くときに使う。 */
   readonly hosts = new HostInfoCache();
+  /** 見ていない端末が、入力を待ち始めたか終えたことの知らせ。 */
+  readonly alerts = new Alerts();
   /** 見えている「完了」のエージェントに書く、既読の印。 */
   readonly #seen = new SeenMarks();
   /** いま見えていて、まだ既読の印を書いていない端末。 */
@@ -90,9 +93,17 @@ export class Workspace {
     this.#state = new Store<WorkspaceState>({ sources: machines.map(sourceOf), opened: null });
     this.maker = new Maker({ machines, sources: () => this.#state.get().sources, opened: (made) => this.openMade(made) });
     const update = () => this.#update();
-    this.#stops = [wide, splitSizes.changes, sidePanels.changes, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])].map((store: Readable<unknown>) =>
-      store.subscribe(update),
-    );
+    const stores = [wide, splitSizes.changes, sidePanels.changes, ...machines.flatMap(({ state, terminals, layout }) => [state, terminals, layout])];
+    this.#stops = stores.map((store: Readable<unknown>) => store.subscribe(update));
+  }
+
+  /** 人が知らせを押した。その端末がもうなければ、知らせだけを消す。 */
+  openAlert(id: number): void {
+    const alert = this.alerts.state.get().find((each) => each.id === id);
+    const listed = alert && listedTerminal(this.#state.get().sources, alert.key);
+    if (listed) this.openTerminal(listed);
+    // 開いた端末の知らせは、描き直すときに消える。開けなかったものは、ここで消す。
+    if (alert && this.alerts.state.get().includes(alert)) this.alerts.dismiss(id);
   }
 
   get state(): Readable<WorkspaceState> {
@@ -215,6 +226,7 @@ export class Workspace {
   dispose(): void {
     clearTimeout(this.#closing);
     for (const stop of this.#stops) stop();
+    this.alerts.dispose();
     this.panes.dispose();
     this.viewers.dispose();
     for (const machine of this.machines) machine.dispose();
@@ -292,7 +304,12 @@ export class Workspace {
 
   #update(): void {
     const sources = this.machines.map(sourceOf);
-    this.#state.set({ sources, opened: this.#open(sources) });
+    const opened = this.#open(sources);
+    this.#state.set({ sources, opened });
+    // 重ねた裏にある端末は、同じタブでも見ていない。
+    const slots = opened?.kind === "view" ? opened.view.slots : [];
+    const viewing = new Set(slots.flatMap(({ content }) => (content.kind === "terminal" ? [content.terminal.key] : [])));
+    this.alerts.follow(watchedIn(sources), viewing);
     // 書くと core から知らせが届き、ここへ戻ってくる。見せるものを決め終えてから書く。
     this.markSeen();
   }
@@ -382,4 +399,14 @@ export class Workspace {
     if (active) this.#lastTerminals.set(keyOf(place.machine, place.tab.id), active.address);
     this.#openedAt = { machine: place.machine, space: place.space.id, tab: place.tab.id, index: place.space.tabs.indexOf(place.tab) };
   }
+}
+
+/** 知らせを決めるための、全部の端末。space の名前は、その端末があるはじめのタブのもの。 */
+function watchedIn(sources: readonly Source[]): Watched[] {
+  return listedTerminals(sources).map(({ key, status, terminal, tabs: [place] }) => ({
+    key,
+    status,
+    space: place ? spaceName(place.space, sources.find(({ name }) => name === place.machine)?.terminals ?? []) : null,
+    message: terminal.status?.msg ?? "",
+  }));
 }

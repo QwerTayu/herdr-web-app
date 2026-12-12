@@ -10,6 +10,7 @@ import { filesIn } from "../prepare.ts";
 import { useStore } from "../store.ts";
 import type { View } from "../view.ts";
 import type { Workspace } from "../workspace.ts";
+import { Alerts } from "./Alerts.tsx";
 import { useCloseTab } from "./CloseTab.tsx";
 import { Dividers } from "./Dividers.tsx";
 import { LeftNotices, sendFiles, useNoticeKey } from "./Files.tsx";
@@ -137,6 +138,9 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
   const leftNotices = () => left.length > 0 && <LeftNotices left={left} sources={sources} back={active} />;
   /** 見えなくなった端末の知らせを、自分の知らせの下に出す端末。 */
   const host = active ?? shown?.panes.values().next().value ?? null;
+  /** 見ていない端末の知らせ。端末の側が見えていればその右下、狭い画面の一覧では一覧の下に出す。 */
+  const alerts = <Alerts workspace={workspace} go={go} />;
+  const alertsOnStage = wide || opened !== null;
   return (
     <div class="workspace" data-wide={wide} data-view={opened ? "terminal" : "list"} onDragOver={dragOver} onDrop={drop}>
       <Sidebar
@@ -251,6 +255,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
               close={() => workspace.closePanel()}
             />
           )}
+          {alertsOnStage && alerts}
           {!opened && <p class="choose">Choose a terminal</p>}
           {view?.slots.length === 0 && <p class="choose">Nothing in this tab</p>}
           {!host && (
@@ -268,6 +273,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           <KeyBar pane={active} viewer={focusedViewer} viewerKey={view?.viewer?.key ?? null} />
         )}
       </main>
+      {!alertsOnStage && alerts}
       {menu.overlay}
       {closing.overlay}
       {choice.overlay}

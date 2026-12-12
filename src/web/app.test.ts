@@ -1,5 +1,6 @@
 import type { Terminal as Xterm } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Alerts } from "./alerts.ts";
 import { App, type AppState } from "./app.ts";
 import type { Machine } from "./machine.ts";
 import { goToList } from "./navigation.ts";
@@ -716,6 +717,26 @@ describe("画面が隠れている間", () => {
       expect([openSockets(), box.state.get().kind]).toEqual([0, "paused"]);
       expect(pane.files.state.get()).toMatchObject({ kind: "failed", failures: [{ name: "a.txt", why: "disconnected" }] });
     });
+  });
+
+  test("隠れている間は、知らせの「完了」を消さずにおき、見えたら数え始める。隠れたまま開いたページも同じ", async () => {
+    const { app } = await startReady();
+    const hold = vi.spyOn(readyOf(app).workspace.alerts, "hold");
+    setVisibility("hidden");
+    setVisibility("visible");
+    expect(hold.mock.calls).toEqual([
+      ["page", true],
+      ["page", false],
+    ]);
+
+    browserDocument.visibilityState = "hidden";
+    const opening = vi.spyOn(Alerts.prototype, "hold");
+    await start();
+    setVisibility("visible");
+    expect(opening.mock.calls).toEqual([
+      ["page", true],
+      ["page", false],
+    ]);
   });
 
   test("5 分にならないうちに見えたら切らず、次に隠れたときに、また 5 分数える", async () => {
