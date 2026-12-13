@@ -296,11 +296,16 @@ export class TouchScreen {
     copy.className = "term-copy";
     copy.textContent = "Copy";
     copy.hidden = true;
-    // 押した合図が xterm に届くと、写す前に選択が消える。指のときは、ここで止めれば
-    // このボタンの click だけが残る（touchstart で preventDefault すると、その click も消える）。
-    const keep = (event: Event) => event.stopPropagation();
-    copy.addEventListener("touchstart", keep);
-    copy.addEventListener("touchend", keep);
+    // 押した合図が xterm に届くと、写す前に選択が消える。
+    // 指のときは、離したときに写す。click は離した位置で探し直すので、指を当てている間に端末の行が増えて
+    // ボタンが動くと、端末に届いて選択を消す。touchend は、指を当てたボタンに届く。
+    copy.addEventListener("touchstart", (event) => event.stopPropagation());
+    copy.addEventListener("touchend", (event) => {
+      event.stopPropagation();
+      // あとから来る click と、まねた mousedown を止める。
+      event.preventDefault();
+      this.#copyToClipboard();
+    });
     copy.addEventListener("mousedown", (event) => {
       event.preventDefault();
       event.stopPropagation();
