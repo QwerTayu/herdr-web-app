@@ -1,5 +1,15 @@
 import { forgetAgentChecks } from "./agents.ts";
-import { type Barred, type Browsers, fetchMachines, registerBrowser, signOut, unregisterBrowsers } from "./hub.ts";
+import {
+  type Barred,
+  type Browsers,
+  fetchBrowsers,
+  fetchMachines,
+  type RegisteredBrowser,
+  registerBrowser,
+  signOut,
+  unregisterBrowser,
+  unregisterBrowsers,
+} from "./hub.ts";
 import { Machine, type RestReason, retryDelay } from "./machine.ts";
 import { currentSelection, forgetLast, forgetSelection, resumeLast } from "./navigation.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
@@ -147,6 +157,23 @@ export class App {
     } else {
       this.#barred(reply);
     }
+    return true;
+  }
+
+  /** 登録したブラウザの一覧。Hub に届かなければ null。入れてもらえなければ、その画面に移って null。 */
+  async browsers(): Promise<readonly RegisteredBrowser[] | null> {
+    const reply = await fetchBrowsers().catch(() => null);
+    if (reply === null) return null;
+    if (reply.kind === "ok") return reply.browsers;
+    this.#barred(reply);
+    return null;
+  }
+
+  /** ほかのブラウザの登録を 1 つ外す。外せたかどうかわからなければ false。 */
+  async unregisterOther(id: string): Promise<boolean> {
+    const reply = await unregisterBrowser(id).catch(() => null);
+    if (reply === null) return false;
+    if (reply.kind !== "ok") this.#barred(reply);
     return true;
   }
 

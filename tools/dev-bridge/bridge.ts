@@ -70,6 +70,10 @@ export async function startBridge(
     if (path === "/api/machines") {
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ machines: Object.keys(machines) }));
+    } else if (path === "/api/browsers") {
+      // 手元のつなぎ口には、登録がない。
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ browsers: [] }));
     } else if (path.startsWith("/api/") || path.startsWith("/ws/")) {
       refuse(response, 404);
     } else {

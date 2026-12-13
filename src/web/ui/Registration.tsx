@@ -78,39 +78,16 @@ const WORDS: Record<Browsers, { readonly open: string; readonly ask: string; rea
   },
 };
 
-/** 使い終わったブラウザや、手元にないブラウザの登録を外す。押し間違えても外れないように、その場で確かめる。 */
-export function Unregister({ app }: { app: App }) {
-  /** 最後に押したほう。やめたら、フォーカスをそのボタンに戻す。 */
-  const [pressed, setPressed] = useState<{ readonly browsers: Browsers; readonly asking: boolean } | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => opener.current?.focus(), [pressed]);
-
-  if (pressed?.asking) {
-    const cancel = () => {
-      app.keepRegistration();
-      setPressed({ ...pressed, asking: false });
-    };
-    return <Ask app={app} browsers={pressed.browsers} onCancel={cancel} />;
-  }
-  return (["this", "all"] as const).map((browsers) => (
-    <button
-      key={browsers}
-      type="button"
-      class="unregister"
-      ref={browsers === pressed?.browsers ? opener : null}
-      onClick={() => setPressed({ browsers, asking: true })}
-    >
-      {WORDS[browsers].open}
-    </button>
-  ));
-}
-
 type AskProps = { readonly app: App; readonly browsers: Browsers; readonly onCancel: () => void };
 
-function Ask({ app, browsers, onCancel }: AskProps) {
+/** このブラウザか、すべてのブラウザの登録を外す前に、その場で確かめる。押し間違えても外れないように。 */
+export function Ask({ app, browsers, onCancel }: AskProps) {
   const [step, setStep] = useState<"asking" | "sending" | "failed">("asking");
   const cancel = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => cancel.current?.focus(), []);
+  // 送っている間はボタンが使えず、フォーカスが外れる。答えが来たら Cancel に戻す。
+  useLayoutEffect(() => {
+    if (step !== "sending") cancel.current?.focus();
+  }, [step]);
 
   const { open, ask, confirm } = WORDS[browsers];
   const text = {

@@ -124,17 +124,18 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(await rectOf(".stage")).toEqual(before);
   });
 
-  test.each([
-    ["Remove this browser's registration", "Remove"],
-    ["Remove all browsers' registrations", "Remove all"],
-  ])("登録のない手元のサーバーで「%s」を押しても、外せなかったと出るだけで、端末を使い続けられる", async (...labels) => {
+  test("登録のない手元のサーバーで、設定から「すべて外す」を押しても、外せなかったと出るだけで、閉じれば端末を使い続けられる", async () => {
     await openPage(DEVICES.desktop);
-    for (const label of labels) {
+    await page.locator("::-p-aria(Settings)").click();
+    await page.waitForFunction('document.querySelector(".settings")?.innerText.includes("No browsers are registered here.")');
+    for (const button of [".settings .remove-all", ".settings .unregister-ask .all"]) {
       await page.waitForFunction("document.getAnimations().length === 0");
-      await page.locator(`::-p-aria([name="${label}"][role="button"])`).click();
+      await page.locator(button).click();
     }
     await page.waitForFunction('document.body.innerText.includes("unclear whether it was removed")');
     expect(page.url()).toBe(bridge.url);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction('!document.querySelector(".settings")');
     const channel = await choose("t1");
     await page.keyboard.type("ls");
     await until(() => line.typed(channel) === "ls");
@@ -147,21 +148,23 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
   });
 
   test("「すべてのブラウザの登録を外す」を素早く 2 回押しても、確かめを飛ばして外さない", async () => {
-    // 一覧が画面より長いと、「すべて外す」が同じ場所に出る。2 つめの .unregister が「すべて外す」。
-    await openPage({ ...DEVICES.iphone, height: 300 });
+    // 確かめは「すべて外す」のボタンの場所に出る。
+    await openPage(DEVICES.iphone);
     await page.waitForSelector('[data-address="t2"]');
+    await page.locator("::-p-aria(Settings)").click();
+    await page.waitForSelector(".settings .remove-all");
     const posts: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
     });
-    await page.evaluate('document.querySelector(".unregister + .unregister").scrollIntoView()');
-    const { x, y, width, height } = await rectOf(".unregister + .unregister");
+    const { x, y, width, height } = await rectOf(".settings .remove-all");
     const tap = () => page.touchscreen.tap(x + width * 0.9, y + height / 2);
     await tap();
     await tap();
     await page.waitForFunction('document.querySelector(".unregister-ask") && document.getAnimations().length === 0');
     expect(posts).toEqual([]);
-    await tap();
+    const confirm = await rectOf(".settings .unregister-ask .all");
+    await page.touchscreen.tap(confirm.x + confirm.width / 2, confirm.y + confirm.height / 2);
     await until(() => posts.length > 0);
     expect(posts).toEqual(["/api/unregister-all"]);
   });

@@ -1,7 +1,8 @@
 import { DisconnectedError, type Transport, type TransportReceiver } from "../protocol/index.ts";
+import { thisBrowser } from "./browser-label.ts";
 
 // Hub と画面の間の約束。`GET /api/machines`、`GET /ws/<マシン名>`、`POST /api/register`、`POST /api/unregister`、
-// `POST /api/unregister-all`。
+// `POST /api/unregister-all`、`POST /api/browsers`、`POST /api/unregister-browser`。
 
 /** Hub が WebSocket を閉じるときの番号。ほかに 1000（向こうが終わった）、1011 と 1006（そのほか）がある。 */
 export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4003, misconfigured: 4004 } as const;
@@ -34,7 +35,21 @@ export type Browsers = "this" | "all";
 
 export type UnregisterReply = { readonly kind: "ok" } | Barred;
 
-// 次の 3 つは、Hub に届かないときと、ほかの答えのときは reject する。
+/** 登録したブラウザの一覧の 1 行。時刻は 1970 年からのミリ秒。 */
+export interface RegisteredBrowser {
+  readonly id: string;
+  /** v1.2.0 より前に登録したものは null。 */
+  readonly browser: string | null;
+  readonly registeredAt: number;
+  readonly usedAt: number | null;
+  readonly expiresAt: number;
+  /** このブラウザのもの。 */
+  readonly current: boolean;
+}
+
+export type BrowsersReply = { readonly kind: "ok"; readonly browsers: readonly RegisteredBrowser[] } | Barred;
+
+// 次の関数は、Hub に届かないときと、ほかの答えのときは reject する。
 
 export async function fetchMachines(): Promise<MachinesReply> {
   const response = await ask("/api/machines");
@@ -48,7 +63,8 @@ export async function fetchMachines(): Promise<MachinesReply> {
 }
 
 export async function registerBrowser(code: string): Promise<RegisterReply> {
-  const response = await ask("/api/register", { method: "POST", body: JSON.stringify({ code }) });
+  const body = JSON.stringify({ code, browser: thisBrowser() });
+  const response = await ask("/api/register", { method: "POST", body });
   if (response.ok) return { kind: "ok" };
   if (needsSignIn(response)) return { kind: "signInNeeded" };
   const { reason, problem, retryAfterSeconds } = await readRefusal(response);
@@ -62,11 +78,49 @@ export async function unregisterBrowsers(browsers: Browsers): Promise<Unregister
   const path = browsers === "all" ? "/api/unregister-all" : "/api/unregister";
   const response = await ask(path, { method: "POST" });
   if (response.ok) return { kind: "ok" };
+  return barredBy(path, response);
+}
+
+export async function fetchBrowsers(): Promise<BrowsersReply> {
+  const response = await ask("/api/browsers", { method: "POST" });
+  if (response.ok) return { kind: "ok", browsers: readBrowsers(await response.json()) };
+  return barredBy("/api/browsers", response);
+}
+
+/** ほかのブラウザの登録を 1 つ外す。このブラウザのものは、`unregisterBrowsers("this")` で外す。 */
+export async function unregisterBrowser(id: string): Promise<UnregisterReply> {
+  const path = "/api/unregister-browser";
+  const response = await ask(path, { method: "POST", body: JSON.stringify({ id }) });
+  if (response.ok) return { kind: "ok" };
+  return barredBy(path, response);
+}
+
+/** 登録したブラウザだけが使える経路の、断った答え。 */
+async function barredBy(path: string, response: Response): Promise<Barred> {
   if (needsSignIn(response)) return { kind: "signInNeeded" };
   const { reason, problem } = await readRefusal(response);
   if (reason === "register") return { kind: "registrationNeeded" };
   if (reason === "misconfigured") return { kind: "misconfigured", problem: String(problem) };
   throw new Error(`${path} returned ${response.status}`);
+}
+
+function readBrowsers(body: unknown): RegisteredBrowser[] {
+  const browsers = typeof body === "object" && body !== null && "browsers" in body ? body.browsers : null;
+  if (Array.isArray(browsers) && browsers.every(isRegisteredBrowser)) return browsers;
+  throw new Error("Can't read the answer of /api/browsers");
+}
+
+function isRegisteredBrowser(row: unknown): row is RegisteredBrowser {
+  if (typeof row !== "object" || row === null) return false;
+  const { id, browser, registeredAt, usedAt, expiresAt, current } = row as Record<string, unknown>;
+  return (
+    typeof id === "string" &&
+    (browser === null || typeof browser === "string") &&
+    typeof registeredAt === "number" &&
+    (usedAt === null || typeof usedAt === "number") &&
+    typeof expiresAt === "number" &&
+    typeof current === "boolean"
+  );
 }
 
 /**

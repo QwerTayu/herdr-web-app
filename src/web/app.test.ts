@@ -201,7 +201,7 @@ describe("登録", () => {
     const { app, letIn } = await startUnregistered();
     letIn();
     await app.register("123456");
-    expect(hub.posts).toEqual([["/api/register", { code: "123456" }]]);
+    expect(hub.posts).toEqual([["/api/register", { code: "123456", browser: "Browser" }]]);
     expect(app.state.get().kind).toBe("ready");
     expect(hub.sockets).toHaveLength(2);
   });
@@ -209,7 +209,7 @@ describe("登録", () => {
   test.each(["123 456", " 123456\n", "１２３４５６"])("%j は 123456 として送る", async (text) => {
     const { app } = await startUnregistered();
     await app.register(text);
-    expect(hub.posts).toEqual([["/api/register", { code: "123456" }]]);
+    expect(hub.posts).toEqual([["/api/register", { code: "123456", browser: "Browser" }]]);
   });
 
   test.each(["", "12345", "1234567", "12345a", "-12345"])("%j は番号でないので、送らない", async (text) => {

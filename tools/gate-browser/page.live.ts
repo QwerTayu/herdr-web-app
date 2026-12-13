@@ -139,6 +139,16 @@ async function showList(): Promise<void> {
   if (await page.$('[data-wide="false"][data-view="terminal"]')) await button("‹ List").click();
 }
 
+/** 一覧の終わりの Settings から、登録したブラウザの一覧を開く。 */
+async function openSettings(): Promise<void> {
+  await showList();
+  await button("Settings").click();
+  await page.waitForSelector(".settings .remove-all");
+}
+
+/** 設定の窓の、このブラウザの行の Remove。 */
+const THIS_REMOVE = ".settings .browser-row:has(.this-browser) .remove";
+
 /** 一覧から端末を選び、1 行打つ。 */
 async function useTerminal(viewport: Viewport, text: string): Promise<void> {
   await showList();
@@ -344,17 +354,17 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await useTerminal(viewport, "secret");
     page = await open(context, viewport);
     await page.goto(HUB);
-    await showList();
-    await button("Remove this browser's registration").click();
+    await openSettings();
+    await page.locator(THIS_REMOVE).click();
     await shown("log out of Access too?");
     await shoot(`${name}-7-unregister`);
     const heights = await page.$$eval(".unregister-ask button", (nodes: any[]) => nodes.map((node) => node.getBoundingClientRect().height));
     assert.ok(heights.length === 2 && heights.every((height) => height >= 44), String(heights));
     await button("Cancel").click();
-    await page.waitForSelector(".unregister");
+    await page.waitForSelector(THIS_REMOVE);
 
     edge.signedIn = false;
-    await button("Remove this browser's registration").click();
+    await page.locator(THIS_REMOVE).click();
     await button("Remove").click();
     await shown("been removed yet.");
     assert.equal((await registrationCookies(context)).length, 1);
@@ -367,7 +377,8 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await shown("fake>", other);
     await page.bringToFront();
 
-    await button("Remove this browser's registration").click();
+    await openSettings();
+    await page.locator(THIS_REMOVE).click();
     await button("Remove").click();
     const startedAt = performance.now();
     await shown("logged out");
@@ -392,7 +403,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
   });
 
   await step("すべての登録を外すと、置いてきたブラウザの端末も、隠れて接続を休んでいるものも消え、登録し直しになる", async () => {
-    const opener = "Remove all browsers' registrations";
+    const opener = "Remove all browsers…";
     await forgetCodes();
     assert.equal(await register(phone.code()), 204);
     const here = page;
@@ -407,8 +418,15 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await page.bringToFront();
     await shown("Connected");
 
-    const [single, all] = await rectsOf(".unregister");
-    assert.ok(single.height >= 44 && all.height >= 44 && all.top - single.bottom >= 16, JSON.stringify([single, all]));
+    const [settings] = await rectsOf(".settings-open");
+    assert.ok(settings.height >= 44, JSON.stringify(settings));
+    await openSettings();
+    // この窓の 3 つの登録（ここ・置いてきたもの・隠れたもの）が出る。
+    const rows = await page.$$eval(".settings .browser-row", (nodes: any[]) => nodes.map((node) => node.textContent));
+    assert.equal(rows.length, 3, JSON.stringify(rows));
+    assert.ok(rows[0].includes("This browser"), JSON.stringify(rows));
+    const [all] = await rectsOf(".settings .remove-all");
+    assert.ok(!viewport.hasTouch || all.height >= 44, JSON.stringify(all));
     await shoot(`${name}-9-list`);
     await press(viewport, opener);
     await shown("Remove the registrations of all browsers, including this one");
@@ -453,15 +471,17 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await useTerminal(viewport, "secret");
       if (viewport.hasTouch) await button("‹ List").click();
     };
-    const unregister = async (opener: string, confirm: string) => {
-      await button(opener).click();
+    /** 一覧が出てから、`trouble` で答えが届かないようにして外す。 */
+    const unregister = async (browsers: "this" | "all", trouble: () => unknown) => {
+      await openSettings();
+      await trouble();
+      await (browsers === "all" ? button("Remove all browsers…") : page.locator(THIS_REMOVE)).click();
       // 「すべて外す」は、出てすぐには押せない。
       await page.waitForFunction("document.getAnimations().length === 0");
-      await button(confirm).click();
+      await button(browsers === "all" ? "Remove all" : "Remove").click();
     };
     await registerAgain();
-    edge.losesAnswers = true;
-    await unregister("Remove all browsers' registrations", "Remove all");
+    await unregister("all", () => (edge.losesAnswers = true));
     await shown("unclear whether the other browsers' registrations were removed.");
     edge.losesAnswers = false;
     await expectNoTerminals();
@@ -475,11 +495,10 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await signIn();
 
     await registerAgain();
-    await page.setOfflineMode(true);
-    await unregister("Remove this browser's registration", "Remove");
+    await unregister("this", () => page.setOfflineMode(true));
     await shown("No answer from the Hub, so");
     await button("Cancel").click();
-    await page.waitForSelector(".unregister");
+    await page.waitForSelector(THIS_REMOVE);
     // ほかのタブからの知らせ。やめたあとなので、ログアウトはしない。
     await page.evaluate('new BroadcastChannel("herdr-web-app").postMessage({ kind: "registrationNeeded" })');
     await shown("Register this browser");
@@ -487,8 +506,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await page.reload();
     await shown("Connected");
 
-    edge.losesAnswers = true;
-    await unregister("Remove this browser's registration", "Remove");
+    await unregister("this", () => (edge.losesAnswers = true));
     await shown("logged out");
     edge.losesAnswers = false;
     await expectNoTerminals();
@@ -610,11 +628,11 @@ async function testApp(): Promise<void> {
     await shown("Register this browser");
   });
 
-  await step("一覧の終わりでは、登録を外すボタンの上に「読み直す」がある", async () => {
+  await step("一覧の終わりでは、設定のボタンの上に「読み直す」がある", async () => {
     assert.equal(await register(phone.code()), 204);
     await shown("Connected");
-    const [reload, single] = [...(await rectsOf(".reload")), ...(await rectsOf(".unregister"))];
-    assert.ok(reload.height >= 44 && single.top - reload.bottom >= 16, JSON.stringify([reload, single]));
+    const [reload, settings] = [...(await rectsOf(".reload")), ...(await rectsOf(".settings-open"))];
+    assert.ok(reload.height >= 44 && settings.top - reload.bottom >= 16, JSON.stringify([reload, settings]));
     await shoot("app-2-list");
     await reloadWith("Reload");
     await shown("Connected");
@@ -648,10 +666,12 @@ async function testApp(): Promise<void> {
   });
 
   await step("登録を外してログアウトしても、窓の中でログインの画面に着き、ログインし直すと戻る", async () => {
-    await button("‹ List").click();
     const cookies = async () => (await page.browserContext().cookies()).map(({ name }) => name).sort();
     assert.deepEqual(await cookies(), ["CF_Authorization", "__Host-registration"]);
-    await button("Remove this browser's registration").click();
+    await openSettings();
+    // 登録したときに、ブラウザの種類も送っている。
+    assert.doesNotMatch(await page.$eval(".settings .browser-row:has(.this-browser) .browser-name", (node: any) => node.textContent), /Unknown browser/);
+    await page.locator(THIS_REMOVE).click();
     await button("Remove").click();
     await page.waitForSelector("#enter");
     assert.equal(new URL(page.url()).hostname, access.teamDomain);

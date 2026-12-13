@@ -105,7 +105,7 @@ small {
   color: var(--dim);
 }
 
-:is(.program, .zoom, .tool, .fold, .alert .dismiss) svg {
+:is(.program, .zoom, .tool, .fold, .alert .dismiss, .settings-open, .settings-close) svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -1153,7 +1153,7 @@ small {
 }
 
 .scroll > .reload,
-.unregister {
+.settings-open {
   width: 100%;
   min-height: 44px;
   margin-top: 16px;
@@ -2975,5 +2975,203 @@ small {
 @media (prefers-reduced-motion: reduce) {
   .alert {
     animation: none;
+  }
+}
+
+/* 設定の窓。左の側面の終わりのボタンで開く。 */
+.settings-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.dialog.settings {
+  width: min(620px, calc(100% - 32px));
+  height: min(440px, calc(var(--view-height, 100dvh) - 32px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.dialog.settings header {
+  align-items: center;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--input);
+}
+
+.settings-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--sub);
+}
+
+.settings-close:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.settings-nav {
+  flex: none;
+  width: 140px;
+  padding: 8px 0;
+  border-right: 1px solid var(--input);
+}
+
+.settings-nav button {
+  width: 100%;
+  height: 30px;
+  padding: 0 16px;
+  text-align: left;
+  color: var(--sub);
+}
+
+.settings-nav button[aria-current="true"] {
+  background: var(--selected);
+  color: var(--fg);
+}
+
+.settings-pane {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.settings-pane h3 {
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sub);
+}
+
+.settings-pane .link {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.browser-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.browser-row:first-child {
+  border-top: 0;
+}
+
+.browser-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.this-browser {
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--link);
+}
+
+.browser-dates {
+  grid-column: 1;
+  font-size: 11.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.browser-row .remove,
+.remove-all {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  color: var(--fg);
+}
+
+.browser-row .remove {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+.browser-row .remove:hover,
+.remove-all:hover {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.remove-all {
+  margin-top: 12px;
+  color: var(--error);
+}
+
+/* 行の中の確かめは、行の幅いっぱいに出す。 */
+.browser-row .unregister-ask {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  padding: 8px 0 0;
+}
+
+.settings-pane .unregister-ask .this {
+  color: var(--error);
+}
+
+/* 狭い画面では全面のシートにし、区画は上に横に並べる。 */
+.dialog.settings.sheet {
+  width: 100%;
+  height: calc(var(--view-height, 100dvh) - env(safe-area-inset-top, 0px) - 12px);
+  padding: 0 0 var(--bottom);
+}
+
+.dialog.settings.sheet .settings-body {
+  flex-direction: column;
+}
+
+.dialog.settings.sheet .settings-nav {
+  display: flex;
+  width: auto;
+  gap: 6px;
+  padding: 8px calc(14px + var(--right)) 8px calc(14px + var(--left));
+  border-right: 0;
+  border-bottom: 1px solid var(--input);
+  overflow-x: auto;
+}
+
+.dialog.settings.sheet .settings-nav button {
+  width: auto;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 16px;
+}
+
+.dialog.settings.sheet .settings-pane {
+  padding: 12px calc(14px + var(--right)) 16px calc(14px + var(--left));
+}
+
+@media (any-pointer: coarse) {
+  .browser-row .remove,
+  .remove-all {
+    min-height: 44px;
   }
 }

@@ -21,7 +21,8 @@ import { MACHINE_LABEL, Waiting } from "./messages.tsx";
 import { MakerNotice, NewButton, useNewMenu } from "./NewMenu.tsx";
 import { useOpenChoice } from "./OpenChoice.tsx";
 import { EndLabel, OtherPlace, PaneView } from "./PaneView.tsx";
-import { RegistrationForm, Unregister } from "./Registration.tsx";
+import { RegistrationForm } from "./Registration.tsx";
+import { Settings } from "./Settings.tsx";
 import { sidePanels } from "../side-panels.ts";
 import { PanelButtons, PanelSheet, SheetButton, SidePanel } from "./SidePanel.tsx";
 import { Reload } from "./Reload.tsx";
@@ -155,7 +156,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         }
         plus={(!wide || !target) && <NewButton control={menu} target={null} />}
       >
-        <Unregister app={app} />
+        <Settings app={app} sheet={!wide} />
       </Sidebar>
       <main class="main" aria-label="Terminal">
         <div class="top">

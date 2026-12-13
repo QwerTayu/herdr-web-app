@@ -1,0 +1,204 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { App } from "../app.ts";
+import type { Browsers, RegisteredBrowser } from "../hub.ts";
+import { browserDates, browserName, sortBrowsers } from "../registered.ts";
+import { trapTab } from "./focus.ts";
+import { Icon } from "./Icon.tsx";
+import { Ask } from "./Registration.tsx";
+
+// 設定の窓。区画を左に並べ、右に中身を出す。狭い画面では、下から出る全面のシートにする。
+// 今の区画は Browsers だけ。知らせの位置・文字の大きさ・版の区画は、あとで足す。
+
+/** 左の側面の終わりに置く、開くボタンと窓。 */
+export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    app.keepRegistration();
+    opener.current?.focus({ preventScroll: true });
+  };
+  return (
+    <>
+      <button ref={opener} type="button" class="settings-open" onClick={() => setOpen(true)}>
+        <Icon name="sliders" />
+        Settings
+      </button>
+      {open && <SettingsWindow app={app} sheet={sheet} close={close} />}
+    </>
+  );
+}
+
+function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close: () => void }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => root.current?.focus({ preventScroll: true }), []);
+  // 押したボタンが消えるか使えなくなると、フォーカスは body に落ちる。そこで打たれた Esc と Tab も、窓が受ける。
+  useEffect(() => {
+    const stray = (event: KeyboardEvent) => {
+      if (event.target === document.body) keyDown(event);
+    };
+    document.addEventListener("keydown", stray);
+    return () => document.removeEventListener("keydown", stray);
+  });
+  const keyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      return close();
+    }
+    trapTab(root.current, event);
+  };
+  return (
+    <>
+      <div class="scrim" onClick={close} />
+      <div
+        ref={root}
+        class={sheet ? "dialog settings sheet" : "dialog settings"}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        tabIndex={-1}
+        onKeyDown={keyDown}
+      >
+        <header>
+          <h2>Settings</h2>
+          <button type="button" class="settings-close" aria-label="Close" onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+        <div class="settings-body">
+          <nav class="settings-nav" aria-label="Sections">
+            <button type="button" aria-current="true">
+              Browsers
+            </button>
+          </nav>
+          <section class="settings-pane" aria-labelledby="settings-browsers">
+            <h3 id="settings-browsers">Registered browsers</h3>
+            <BrowserList app={app} />
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}
+
+type Listing =
+  | { readonly kind: "loading" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "shown"; readonly browsers: readonly RegisteredBrowser[] };
+
+/** 確かめているもの。`this` と `all` は、このブラウザの登録も外れるので、外したあとにログアウトする。 */
+type Asking = { readonly kind: "one"; readonly id: string } | { readonly kind: Browsers };
+
+function BrowserList({ app }: { app: App }) {
+  const [listing, setListing] = useState<Listing>({ kind: "loading" });
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const load = async () => {
+    setListing({ kind: "loading" });
+    const browsers = await app.browsers();
+    // 入れてもらえなければ、もう別の画面に移っている。
+    setListing(browsers === null ? { kind: "failed" } : { kind: "shown", browsers: sortBrowsers(browsers) });
+  };
+  useEffect(() => void load(), []);
+  /** やめたら、確かめを開いたボタンにフォーカスを戻す。 */
+  const back = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (asking !== null || back.current === null) return;
+    document.querySelector<HTMLElement>(back.current)?.focus();
+    back.current = null;
+  }, [asking]);
+  const cancel = () => {
+    app.keepRegistration();
+    const id = asking?.kind === "one" ? asking.id : listing.kind === "shown" ? listing.browsers.find(({ current }) => current)?.id : undefined;
+    back.current = asking?.kind === "all" ? ".settings .remove-all" : `.settings [data-id="${id}"] .remove`;
+    setAsking(null);
+  };
+
+  if (listing.kind === "loading") return <p class="muted">Loading…</p>;
+  if (listing.kind === "failed") {
+    return (
+      <p class="problem" role="alert">
+        No answer from the Hub.{" "}
+        <button type="button" class="link" onClick={() => void load()}>
+          Try again
+        </button>
+      </p>
+    );
+  }
+  return (
+    <>
+      {/* 登録を使わない手元のつなぎ口だけ。 */}
+      {listing.browsers.length === 0 && <p class="muted">No browsers are registered here.</p>}
+      <ul class="browsers">
+        {listing.browsers.map((row) => (
+          <li key={row.id} class="browser-row" data-id={row.id}>
+            <div class="browser-name">
+              {browserName(row)}
+              {row.current && <span class="this-browser">This browser</span>}
+            </div>
+            <div class="browser-dates">{browserDates(row)}</div>
+            {!isAsking(asking, row) && (
+              <button
+                type="button"
+                class="remove"
+                aria-label={`Remove ${browserName(row)}`}
+                onClick={() => setAsking(row.current ? { kind: "this" } : { kind: "one", id: row.id })}
+              >
+                Remove
+              </button>
+            )}
+            {asking?.kind === "this" && row.current && <Ask app={app} browsers="this" onCancel={cancel} />}
+            {asking?.kind === "one" && asking.id === row.id && (
+              <AskOne app={app} row={row} onCancel={cancel} onRemoved={() => (setAsking(null), void load())} />
+            )}
+          </li>
+        ))}
+      </ul>
+      {asking?.kind === "all" ? (
+        <Ask app={app} browsers="all" onCancel={cancel} />
+      ) : (
+        <button type="button" class="remove-all" onClick={() => setAsking({ kind: "all" })}>
+          Remove all browsers…
+        </button>
+      )}
+    </>
+  );
+}
+
+const isAsking = (asking: Asking | null, row: RegisteredBrowser) =>
+  (asking?.kind === "this" && row.current) || (asking?.kind === "one" && asking.id === row.id);
+
+type AskOneProps = { readonly app: App; readonly row: RegisteredBrowser; readonly onCancel: () => void; readonly onRemoved: () => void };
+
+/** ほかのブラウザの登録を外す前に、その行の中で確かめる。 */
+function AskOne({ app, row, onCancel, onRemoved }: AskOneProps) {
+  const [step, setStep] = useState<"asking" | "sending" | "failed">("asking");
+  const cancel = useRef<HTMLButtonElement>(null);
+  // 送っている間はボタンが使えず、フォーカスが外れる。答えが来たら Cancel に戻す。
+  useLayoutEffect(() => {
+    if (step !== "sending") cancel.current?.focus();
+  }, [step]);
+  const name = browserName(row);
+  const text = {
+    asking: `Remove ${name}? Its open terminals stop within about 15 seconds. To use it again, it needs a new code from your authenticator app.`,
+    sending: "Removing…",
+    failed: "No answer from the Hub, so it's unclear whether it was removed. Remove it again.",
+  }[step];
+  const remove = async () => {
+    setStep("sending");
+    if (await app.unregisterOther(row.id)) onRemoved();
+    else setStep("failed");
+  };
+  return (
+    <div class="notice unregister-ask" role="group" aria-label={`Remove ${name}`}>
+      <p role="alert" class={step === "failed" ? "problem" : ""}>
+        {text}
+      </p>
+      <button type="button" ref={cancel} disabled={step === "sending"} onClick={onCancel}>
+        Cancel
+      </button>
+      <button type="button" class="this" disabled={step === "sending"} onClick={() => void remove()}>
+        Remove
+      </button>
+    </div>
+  );
+}
