@@ -916,10 +916,11 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
 
     await openSpace(DEVICES.desktop);
     await untilMarkdown();
+    // 200 枚を読むので、CI では 10 秒を越えることがある（手元では 4 秒ほど）。
     await page.waitForFunction(`(() => {
       const root = document.querySelector(".markdown-host")?.shadowRoot;
       return (root?.querySelectorAll(".md-local-image img") ?? []).length >= ${MAX_MARKDOWN_IMAGES};
-    })()`);
+    })()`, { timeout: 25_000 });
 
     const summary = (await page.evaluate(`(() => {
       const root = document.querySelector(".markdown-host").shadowRoot;
