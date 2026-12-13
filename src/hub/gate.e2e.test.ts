@@ -81,18 +81,18 @@ const post = (path: string, sent: Sent = {}) =>
 const upgrade = (path: string, sent: Sent = {}) =>
   send(path, { ...sent, headers: { Upgrade: "websocket", Origin: ORIGIN, ...sent.headers } });
 
-async function register(code: string, sent: Sent = {}) {
+async function register(code: string, sent: Sent = {}, browser?: unknown) {
   secrets.add(code);
-  const response = await post("/api/register", { ...sent, body: { code } });
+  const response = await post("/api/register", { ...sent, body: { code, browser } });
   const set = response.headers.get("Set-Cookie");
   const body = response.status === 204 ? null : await response.json();
   return { status: response.status, body, set, cookie: set?.split(";")[0] ?? null, response };
 }
 
 /** 登録できることを前提に、新しい登録の Cookie を作る。 */
-async function newBrowser(sent: Sent = {}): Promise<string> {
+async function newBrowser(sent: Sent = {}, browser?: unknown): Promise<string> {
   await forgetCodes(sent.hub);
-  const { status, cookie } = await register(phone.code(), sent);
+  const { status, cookie } = await register(phone.code(), sent, browser);
   if (status !== 204 || cookie === null) throw new Error(`登録できない: ${status}`);
   return cookie;
 }
@@ -642,6 +642,132 @@ describe("すべてのブラウザの登録を、一度に外す", () => {
       expect([response.status, await response.text(), response.headers.get("Set-Cookie")]).toEqual([status, body, null]);
       for (const browser of registered) expect((await send("/api/machines", browser)).status).toBe(200);
     });
+  });
+});
+
+describe("登録したブラウザの一覧と、1 つずつ外すこと", () => {
+  const tokenOf = (sub: string) => access.token({ claims: { sub } });
+  const hashOf = (cookie: string) => createHash("sha256").update(cookie.split("=")[1] ?? "").digest("base64url");
+  const list = async (sent: Sent) => {
+    const response = await post("/api/browsers", sent);
+    // 確かめるのはテストの中なので、形は決めない。
+    return { status: response.status, body: (await response.json()) as any };
+  };
+
+  test("その人の登録だけを、新しい順に、種類・登録した日・使った日・切れる日と一緒に出す。登録の Cookie は出さない", async () => {
+    const token = await tokenOf("lister");
+    const before = Date.now();
+    const phoneCookie = await newBrowser({ token }, "Safari · iPhone");
+    const pcCookie = await newBrowser({ token }, "Chrome · macOS");
+    await newBrowser({ token: await tokenOf("someone-else") }, "Firefox · Linux");
+
+    const { status, body } = await list({ cookie: pcCookie, token });
+    expect(status).toBe(200);
+    expect(body.browsers.map(({ browser, current }: { browser: string; current: boolean }) => [browser, current])).toEqual([
+      ["Chrome · macOS", true],
+      ["Safari · iPhone", false],
+    ]);
+    for (const row of body.browsers) {
+      expect(row.id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(row.registeredAt).toBeGreaterThanOrEqual(before);
+      expect(row.usedAt).toBeGreaterThanOrEqual(row.registeredAt);
+      expect(row.expiresAt).toBe(row.registeredAt + 30 * 24 * 60 * 60 * 1000);
+    }
+    const text = JSON.stringify(body);
+    for (const cookie of [phoneCookie, pcCookie]) {
+      expect(text).not.toContain(cookie.split("=")[1]);
+      expect(text).not.toContain(hashOf(cookie));
+    }
+  });
+
+  test.each<[string, unknown]>([
+    ["改行を含む", "Chrome\nmacOS"],
+    ["61 文字", "x".repeat(61)],
+    ["文字列でない", { name: "Chrome" }],
+  ])("種類が%sときは、種類なしで登録する", async (_, browser) => {
+    const token = await tokenOf("odd-label");
+    const cookie = await newBrowser({ token }, browser);
+    const { body } = await list({ cookie, token });
+    expect(body.browsers.find(({ current }: { current: boolean }) => current).browser).toBeNull();
+  });
+
+  test("使った時刻は、使うと書き直す。1 分より細かくは書き直さない", async () => {
+    const token = await tokenOf("user");
+    const cookie = await newBrowser({ token });
+    const hash = hashOf(cookie);
+    await sql("UPDATE registrations SET used_at = ? WHERE token_hash = ?", 1000, hash);
+    const before = Date.now();
+    expect((await send("/api/machines", { cookie, token })).status).toBe(200);
+    const [row] = await sql("SELECT used_at FROM registrations WHERE token_hash = ?", hash);
+    const used = Number(row?.used_at);
+    expect(used).toBeGreaterThanOrEqual(before);
+    expect((await send("/api/machines", { cookie, token })).status).toBe(200);
+    expect(await sql("SELECT used_at FROM registrations WHERE token_hash = ?", hash)).toEqual([{ used_at: used }]);
+  });
+
+  test("ほかのブラウザの登録を外すと、そのブラウザは入れなくなり、つながっている接続も終わる。頼んだブラウザの Cookie は消さない", { timeout: 60_000 }, async () => {
+    const token = await tokenOf("remover");
+    const [here, there] = [await newBrowser({ token }), await newBrowser({ token })];
+    const connection = await open(there, token);
+    const { body } = await list({ cookie: here, token });
+    const { id } = body.browsers.find(({ current }: { current: boolean }) => !current);
+
+    const response = await post("/api/unregister-browser", { cookie: here, token, body: { id } });
+    expect([response.status, response.headers.get("Set-Cookie")]).toEqual([204, null]);
+    await expectRefused({ cookie: there, token }, 403, "register");
+    await waitFor("接続が閉じる", () => connection.closeCode() !== null, 20_000);
+    expect((await send("/api/machines", { cookie: here, token })).status).toBe(200);
+    expect((await list({ cookie: here, token })).body.browsers).toHaveLength(1);
+  });
+
+  describe("断ったときは、どの登録も残す", () => {
+    /** ほかの人の登録の id と、その人の Cookie。 */
+    let victim: { id: string; cookie: string; token: string };
+
+    beforeAll(async () => {
+      const token = await tokenOf("victim");
+      const cookie = await newBrowser({ token });
+      const { body } = await list({ cookie, token });
+      victim = { id: body.browsers[0].id, cookie, token };
+    });
+
+    test.each<[string, number, () => ReturnType<typeof send>]>([
+      ["ほかの人の登録の id", 204, () => post("/api/unregister-browser", { cookie: mine, body: { id: victim.id } })],
+      ["登録していないブラウザから", 403, () => post("/api/unregister-browser", { body: { id: victim.id }, token: victim.token })],
+      ["id の形が違う", 400, () => post("/api/unregister-browser", { cookie: victim.cookie, token: victim.token, body: { id: "x" } })],
+      ["ログインしていない", 401, () => post("/api/unregister-browser", { cookie: victim.cookie, token: null, body: { id: victim.id } })],
+      ["ほかのサイトから", 403, () => post("/api/unregister-browser", { cookie: victim.cookie, token: victim.token, headers: { Origin: EVIL }, body: { id: victim.id } })],
+    ])("%s", async (_, status, ask) => {
+      expect((await ask()).status).toBe(status);
+      expect((await send("/api/machines", { cookie: victim.cookie, token: victim.token })).status).toBe(200);
+    });
+
+    test("一覧も、登録していないブラウザ・ログインしていない・ほかのサイトからは断る", async () => {
+      const { cookie, token } = victim;
+      expect(await list({ token })).toEqual({ status: 403, body: { reason: "register" } });
+      expect(await list({ cookie, token: null })).toEqual({ status: 401, body: { reason: "signIn" } });
+      expect(await list({ cookie, token, headers: { Origin: EVIL } })).toEqual({ status: 403, body: { reason: "foreignPage" } });
+      expect((await send("/api/browsers", { cookie, token, headers: { Origin: ORIGIN } })).status).toBe(405);
+    });
+  });
+
+  test("v1.2.0 より前の登録も、Gate が動き直すと一覧に出る。種類と使った日は空で、登録した日は切れる日の 30 日前", async () => {
+    const token = await tokenOf("old-timer");
+    const cookie = await newBrowser({ token }, "Chrome · macOS");
+    const rows = await sql("SELECT token_hash, subject, expires_at FROM registrations");
+    await sql("DROP TABLE registrations");
+    await sql("CREATE TABLE registrations (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires_at INTEGER NOT NULL)");
+    for (const row of rows) await sql("INSERT INTO registrations VALUES (?, ?, ?)", String(row.token_hash), String(row.subject), Number(row.expires_at));
+    await main.hub.getWorker().evictDurableObject("GATE", { name: "gate" });
+
+    const { body } = await list({ cookie, token });
+    const [old] = body.browsers;
+    expect(old).toMatchObject({ browser: null, current: true });
+    expect(old.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(old.registeredAt).toBe(old.expiresAt - 30 * 24 * 60 * 60 * 1000);
+    // 一覧を読んだのも使ったうちなので、使った日は入る。
+    expect(old.usedAt).toBeGreaterThan(0);
+    expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
   });
 });
 

@@ -20,7 +20,8 @@ export const admit: Admit = async (request, env) => {
 const register: Route = async (request, env) => {
   const visitor = await identify(request, env);
   if (visitor.kind !== "signedIn") return visitor.response;
-  const code = await readCode(request);
+  const body = await readBody(request);
+  const code = readCode(body);
   if (code === null) return refuse("badRequest");
 
   const token = newToken();
@@ -29,6 +30,7 @@ const register: Route = async (request, env) => {
     subject: visitor.subject,
     tokenHash: hashOf(token),
     replaces: readTokenHash(request),
+    browser: readBrowser(body),
   });
   switch (result.kind) {
     case "accepted":
@@ -61,11 +63,39 @@ const unregisterAll: Route = async (request, env) => {
   return new Response(null, { status: 204, headers: { "Set-Cookie": EXPIRED_COOKIE } });
 };
 
-/** 登録を変える経路。POST だけを受ける。初めの 2 つは、まだ登録していないブラウザも使う。 */
+/** ログインしている人の、登録したブラウザの一覧。登録したブラウザからだけ受ける。 */
+const browsers: Route = async (request, env) => {
+  const visitor = await identify(request, env);
+  if (visitor.kind !== "signedIn") return visitor.response;
+  const registration = readTokenHash(request);
+  const list = registration === null ? null : await gateOf(env).browsersOf(registration, visitor.subject);
+  return list === null ? refuse("register") : Response.json({ browsers: list });
+};
+
+/**
+ * ログインしている人の、ほかのブラウザの登録を 1 つ外す。つながっている接続は、Relay が気づいて切る。
+ * すべてを外すのと同じく、登録したブラウザからだけ受ける。
+ */
+const unregisterOne: Route = async (request, env) => {
+  const visitor = await identify(request, env);
+  if (visitor.kind !== "signedIn") return visitor.response;
+  const id = readId(await readBody(request));
+  if (id === null) return refuse("badRequest");
+  const registration = readTokenHash(request);
+  if (registration === null || !(await gateOf(env).unregisterById(registration, visitor.subject, id))) return refuse("register");
+  return new Response(null, { status: 204 });
+};
+
+/**
+ * 門番が自分で答える経路。POST だけを受ける。初めの 2 つは、まだ登録していないブラウザも使う。
+ * 一覧も、ほかの経路と同じく Origin を確かめたいので POST にする。
+ */
 export const registrationRoutes: ReadonlyMap<string, Route> = new Map([
   ["/api/register", register],
   ["/api/unregister", unregister],
   ["/api/unregister-all", unregisterAll],
+  ["/api/browsers", browsers],
+  ["/api/unregister-browser", unregisterOne],
 ]);
 
 type Visitor =
@@ -93,8 +123,20 @@ function isFromOurPage(request: Request): boolean {
   return (from === null || from === own) && (site === null || site === "same-origin" || site === "none");
 }
 
-async function readCode(request: Request): Promise<string | null> {
+async function readBody(request: Request): Promise<Record<string, unknown>> {
   const body: unknown = await request.json().catch(() => null);
-  const code = typeof body === "object" && body !== null && "code" in body ? body.code : null;
+  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+}
+
+function readCode({ code }: Record<string, unknown>): string | null {
   return typeof code === "string" && /^[0-9]{6}$/.test(code) ? code : null;
+}
+
+/** 画面が送る、ブラウザの種類。見せるだけなので、読めなければ黙って捨てる。 */
+function readBrowser({ browser }: Record<string, unknown>): string | null {
+  return typeof browser === "string" && /^[^\p{C}\p{Zl}\p{Zp}]{1,60}$/u.test(browser) ? browser : null;
+}
+
+function readId({ id }: Record<string, unknown>): string | null {
+  return typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : null;
 }
