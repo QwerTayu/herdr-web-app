@@ -491,6 +491,23 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await page.waitForSelector(".dialog.open-choice .choice-option");
   });
 
+  test("iPad: Copy に指を当てている間に行が増えて、ボタンが動いても写せる", async () => {
+    await openPage(DEVICES.ipad);
+    const word = await textPoint(WORDS_LINE, 8);
+    const finger = await longPress(word.x, word.y);
+    await until(async () => (await selectionRows()) > 0);
+    await finger.end();
+    const box = await page.$eval(".term-touch .term-copy", (node) => node.getBoundingClientRect().toJSON());
+    const tap = await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2);
+    // agent が動いている間は、こうして画面が送られる。
+    sockets.find((socket) => socket.attaches.length > 0)?.data(channelOf(), "\r\nnew 1\r\nnew 2\r\n$ ");
+    await until(async () => (await page.$eval(".term-touch .term-copy", (node) => node.getBoundingClientRect().y)) < box.y);
+    await tap.end();
+    await until(async () => (await copied()).length === 1);
+    expect(await copied()).toEqual(["me"]);
+    await until(async () => (await selectionRows()) === 0);
+  });
+
   test("iPad: 長押しで選び、Copy で写せる", async () => {
     await openPage(DEVICES.ipad);
     const word = await textPoint(WORDS_LINE, 8);
