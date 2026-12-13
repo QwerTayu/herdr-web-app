@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-14
+
+### Fixed
+
+- On a touch screen, **Copy** on a terminal selection copies even when new lines arrive while the finger is on it. Before, the new lines moved the button away from the finger, the tap went to the terminal, and the selection was cleared without copying anything.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added
