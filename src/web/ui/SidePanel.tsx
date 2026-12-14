@@ -85,7 +85,8 @@ export function PanelSheet({ viewed, model, show, close }: SheetProps) {
       </div>
       <div class="sheet-body">
         {/* シートが端末を覆う間は、シートを打つ先にする。端末にフォーカスが残ると、ソフトキーボードが出たままになり、打った文字が隠れた端末に届く。 */}
-        <ViewerView viewed={viewed} rect={FILL} model={model} isTarget head={null} choose={() => {}} />
+        {/* 作り直すのは中身だけ。シートごと作り直すと、下から出てくる動きが替えるたびに走り、押しているボタンが指の下から動く。 */}
+        <ViewerView key={viewed.key} viewed={viewed} rect={FILL} model={model} isTarget head={null} choose={() => {}} />
       </div>
     </section>
   );

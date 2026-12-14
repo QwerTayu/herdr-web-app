@@ -239,7 +239,6 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
           </div>
           {!wide && panel && (
             <PanelSheet
-              key={panel.key}
               viewed={panel}
               model={sheetModel}
               show={(kind) => workspace.showPanel(kind)}

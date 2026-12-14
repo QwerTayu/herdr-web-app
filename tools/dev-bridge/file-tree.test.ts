@@ -758,8 +758,15 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
 
       // 同じものを押しても閉じない。
       await tap(".sheet-kinds .panel-button:nth-child(1)");
+      // 中身を替えても、シートは下から出直さず、Done は指の下から動かない。出直す動きがあれば、その初めで止まるようにしておく。
+      const cdp = await page.createCDPSession();
+      await cdp.send("Animation.enable");
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
       await tap(".sheet-kinds .panel-button:nth-child(3)");
       await until(async () => JSON.stringify(await pressed()) === JSON.stringify(["false", "false", "true"]));
+      const sheet = await rectOf(".panel-sheet");
+      expect([sheet.x, sheet.y, sheet.width, sheet.height]).toEqual([stage.x, stage.y, stage.width, stage.height]);
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
 
       await tap(".sheet-done");
       await until(async () => (await page.$(".panel-sheet")) === null);
