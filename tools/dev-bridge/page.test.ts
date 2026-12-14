@@ -15,6 +15,8 @@ import { makePng, noise, PDF, UNREADABLE_HEIC, withExif } from "./sample-files.t
 const ROOT = join(import.meta.dirname, "../..");
 /** dist/web は、同時に動くほかのテストが読む。 */
 const BUILT = "dist/page-test";
+/** あれば、見出しの写しを PNG で残す。 */
+const SHOTS = process.env.SHOTS_DIR;
 
 const core = { silent: false, refuseHello: null, terminals: [terminal("t1"), terminal("t2")], files: new FakeFiles() };
 /** 画面と core の、今の接続。 */
@@ -398,6 +400,44 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await openPage(viewport);
     await page.waitForSelector(".list .version");
     expect(await page.$eval(".list .version", (node) => node.textContent)).toBe(`v${APP_VERSION}`);
+  });
+
+  test.each([
+    ["desktop", DEVICES.desktop],
+    ["iphone", DEVICES.iphone],
+  ] as const)("Settings のボタンは、一覧の見出しの題のすぐ右にあり、押すと窓が開き、閉じるとボタンに戻る（%s）", async (name, viewport) => {
+    await openPage(viewport);
+    await page.waitForSelector('[data-address="t1"]');
+    const opener = '::-p-aria([name="Settings"][role="button"])';
+    const place = await page.$eval(opener, (node) => {
+      const title = node.previousElementSibling;
+      const [button, heading] = [node, title].map((one) => one?.getBoundingClientRect());
+      return {
+        header: node.parentElement?.matches(".list > header") ?? false,
+        title: title?.textContent,
+        text: node.textContent,
+        tip: node.getAttribute("title"),
+        gap: (button?.left ?? 0) - (heading?.right ?? 0),
+        sameRow: Math.abs((button?.top ?? 0) + (button?.height ?? 0) / 2 - (heading?.top ?? 0) - (heading?.height ?? 0) / 2) < 2,
+        height: button?.height,
+      };
+    });
+    expect(place).toMatchObject({ header: true, title: "Herdr", text: "", tip: "Settings", sameRow: true });
+    expect(place.gap).toBeGreaterThanOrEqual(0);
+    expect(place.gap).toBeLessThan(8);
+    expect(place.height).toBeGreaterThanOrEqual(44);
+    // 一覧の終わりには、もう出さない。
+    expect(await page.$$eval(".list .scroll .settings-open", (nodes) => nodes.length)).toBe(0);
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: join(SHOTS, `settings-header-${name}.png`) as `${string}.png`, clip: await rectOf(".list > .bar") });
+    }
+
+    await page.locator(opener).click();
+    await page.waitForSelector('.settings[role="dialog"]');
+    await page.keyboard.press("Escape");
+    await page.waitForFunction('!document.querySelector(".settings")');
+    expect(await page.evaluate(FOCUSED)).toBe("Settings");
   });
 
   test("「すべてのブラウザの登録を外す」を素早く 2 回押しても、確かめを飛ばして外さない", async () => {

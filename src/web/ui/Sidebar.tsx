@@ -34,14 +34,14 @@ type SidebarProps = {
   readonly go: Go;
   /** 一覧の上に出す知らせ。 */
   readonly notice: ComponentChildren;
+  /** 見出しの、題のすぐ右に置く設定のボタン。 */
+  readonly settings: ComponentChildren;
   /** 見出しの右端に置く「+」。 */
   readonly plus?: ComponentChildren;
-  /** 一覧の終わりに出すもの。 */
-  readonly children?: ComponentChildren;
 };
 
 /** Herdr アプリの側面と同じに、上が space、下がエージェント。狭い画面では、2 つを段で替える。 */
-export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps) {
+export function Sidebar({ workspace, go, notice, settings, plus }: SidebarProps) {
   const { sources, opened } = useStore(workspace.state);
   const wide = useStore(workspace.wide);
   const [picked, pick] = useState<"spaces" | "agents">("spaces");
@@ -66,7 +66,6 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
         <MachineGroup key={machine.name} machine={machine} terminals={unplaced.get(machine.name) ?? []} {...choice} />
       ))}
       <Reload />
-      {children}
       <small class="version">v{APP_VERSION}</small>
     </>
   );
@@ -83,6 +82,7 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
           &gt;_
         </span>
         <h1>Herdr</h1>
+        {settings}
         {plus}
       </header>
       {!wide && hasLayout && (

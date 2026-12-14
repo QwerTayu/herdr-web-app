@@ -139,7 +139,7 @@ async function showList(): Promise<void> {
   if (await page.$('[data-wide="false"][data-view="terminal"]')) await button("‹ List").click();
 }
 
-/** 一覧の終わりの Settings から、登録したブラウザの一覧を開く。 */
+/** 一覧の見出しの Settings から、登録したブラウザの一覧を開く。 */
 async function openSettings(): Promise<void> {
   await showList();
   await button("Settings").click();
@@ -628,11 +628,11 @@ async function testApp(): Promise<void> {
     await shown("Register this browser");
   });
 
-  await step("一覧の終わりでは、設定のボタンの上に「読み直す」がある", async () => {
+  await step("一覧の終わりに「読み直す」があり、設定のボタンは見出しにある", async () => {
     assert.equal(await register(phone.code()), 204);
     await shown("Connected");
-    const [reload, settings] = [...(await rectsOf(".reload")), ...(await rectsOf(".settings-open"))];
-    assert.ok(reload.height >= 44 && settings.top - reload.bottom >= 16, JSON.stringify([reload, settings]));
+    const [reload, settings] = [...(await rectsOf(".reload")), ...(await rectsOf(".list > .bar > .settings-open"))];
+    assert.ok(reload.height >= 44 && settings.height >= 44, JSON.stringify([reload, settings]));
     await shoot("app-2-list");
     await reloadWith("Reload");
     await shown("Connected");

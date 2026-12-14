@@ -154,10 +154,9 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
             {leftNotices()}
           </>
         }
+        settings={<Settings app={app} sheet={!wide} />}
         plus={(!wide || !target) && <NewButton control={menu} target={null} />}
-      >
-        <Settings app={app} sheet={!wide} />
-      </Sidebar>
+      />
       <main class="main" aria-label="Terminal">
         <div class="top">
           {!wide && (

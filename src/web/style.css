@@ -1238,8 +1238,7 @@ small {
   }
 }
 
-.scroll > .reload,
-.settings-open {
+.scroll > .reload {
   width: 100%;
   min-height: 44px;
   margin-top: 16px;
@@ -3096,12 +3095,32 @@ small {
   }
 }
 
-/* 設定の窓。左の側面の終わりのボタンで開く。 */
+/* 設定の窓。一覧の見出しの、題のすぐ右のボタンで開く。ボタンは、右端の「+」と同じ大きさ。 */
+.list > .bar > h1 {
+  flex: none;
+}
+
 .settings-open {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 0 -6px;
+  border-radius: 10px;
+  color: var(--sub);
+}
+
+@media (hover: hover) {
+  .settings-open:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+}
+
+.settings-open svg {
+  width: 18px;
+  height: 18px;
 }
 
 .dialog.settings {

@@ -13,7 +13,7 @@ import { Ask } from "./Registration.tsx";
 // 設定の窓。区画を左に並べ、右に中身を出す。狭い画面では、下から出る全面のシートにし、区画は上に横に並べる。
 // Browsers のほかは、このブラウザだけの設定（preferences.ts）。
 
-/** 左の側面の終わりに置く、開くボタンと窓。 */
+/** 一覧の見出しの、題のすぐ右に置く、開くボタンと窓。 */
 export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -24,9 +24,8 @@ export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
   };
   return (
     <>
-      <button ref={opener} type="button" class="settings-open" onClick={() => setOpen(true)}>
+      <button ref={opener} type="button" class="settings-open" aria-label="Settings" title="Settings" onClick={() => setOpen(true)}>
         <Icon name="sliders" />
-        Settings
       </button>
       {open && <SettingsWindow app={app} sheet={sheet} close={close} />}
     </>
