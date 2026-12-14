@@ -256,7 +256,7 @@ Some things worth knowing before you register a second device:
 - A registration lasts 30 days and using it does not extend it.
 - Five wrong codes in a row lock registration for 15 minutes, then 30 minutes, an hour, and so on up to 24 hours. The count is shared across every browser.
 - To install it on a home screen, follow "[Install it as an app](usage.md#install-it-as-an-app)" in docs/usage.md. On an iPhone the app is a separate browser and needs its own registration.
-- On a shared computer, open Settings at the end of the terminal list when you finish, and under Browsers press Remove on this browser's row. It logs you out of Access too. Anything typed in that browser runs in your terminals, so keep sensitive work for your own devices. See "[The three gates](hub.md#the-three-gates)" in docs/hub.md.
+- On a shared computer, when you finish, open Settings, the sliders button beside "Herdr" at the top of the terminal list, and under Browsers press Remove on this browser's row. It logs you out of Access too. Anything typed in that browser runs in your terminals, so keep sensitive work for your own devices. See "[The three gates](hub.md#the-three-gates)" in docs/hub.md.
 
 ## Receive feedback (optional)
 
