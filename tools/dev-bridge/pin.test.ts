@@ -133,8 +133,11 @@ describe.skipIf(!existsSync(CHROME))("Agents の時間とピン", { timeout: 30_
     expect(await page.$eval('.agents li.agent:has([data-address="t2"]) .since', (node) => getComputedStyle(node).visibility)).toBe("hidden");
   });
 
-  test("PC: ピンにマウスを乗せても、その行は乗せたときの色のまま", async () => {
+  test("PC: ピンにマウスを乗せても、その行は乗せたときの色のまま", async (context) => {
     await open("desktop");
+    // 行の色は、マウスのある画面（hover: hover）だけで変わる。Linux の headless の Chrome（CI）はマウスがないと答え、
+    // CDP の Emulation.setEmulatedMedia でも hover は変えられない。そのときは確かめようがないので飛ばす。
+    context.skip(!(await page.evaluate('matchMedia("(hover: hover)").matches')), "this Chrome has no hover (no mouse)");
     const background = () => page.$eval('.agents [data-address="t2"]', (node) => getComputedStyle(node).backgroundColor);
     const plain = await background();
     await page.hover('.agents [data-address="t2"]');
