@@ -1672,6 +1672,17 @@ small {
   caret-color: CanvasText;
   -webkit-touch-callout: default;
 
+  /* /Rotate のあるページ。pdf.js は文字を回す前のページの上に置き、層の大きさも回す前のままにして、この角度を付ける。 */
+  &[data-main-rotation="90"] {
+    transform: rotate(90deg) translateY(-100%);
+  }
+  &[data-main-rotation="180"] {
+    transform: rotate(180deg) translate(-100%, -100%);
+  }
+  &[data-main-rotation="270"] {
+    transform: rotate(270deg) translateX(-100%);
+  }
+
   :is(span, br) {
     position: absolute;
     color: transparent;

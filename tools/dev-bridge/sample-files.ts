@@ -131,6 +131,8 @@ export type PdfPage = {
   readonly band?: readonly [number, number, number];
   /** 行の下に、200pt 四方で置く JPEG 2000 の絵。 */
   readonly jpx?: Buffer;
+  /** 見せるときに時計回りに回す角度（ページの /Rotate）。 */
+  readonly rotate?: 90 | 180 | 270;
 };
 
 /**
@@ -160,7 +162,7 @@ export function makePdf(pages: readonly PdfPage[], password?: string): Buffer {
     return add(Buffer.concat([Buffer.from(`<< ${dictionary} /Length ${data.length} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]));
   };
 
-  const kids = pages.map(({ width = 595, height = 842, lines, band, jpx }) => {
+  const kids = pages.map(({ width = 595, height = 842, lines, band, jpx, rotate }) => {
     const text = lines.map((line, index) => {
       const ascii = /^[\x20-\x7e]*$/.test(line);
       const codes = [...line].map((char) => (char.codePointAt(0) ?? 0).toString(16).padStart(4, "0")).join("");
@@ -176,7 +178,8 @@ export function makePdf(pages: readonly PdfPage[], password?: string): Buffer {
     const contents = stream("", Buffer.from([...paint, ...text, ...place].join("\n"), "latin1"));
     const fonts = `/Font << /F1 ${latin} 0 R /F2 ${japanese} 0 R >>`;
     const images = picture ? ` /XObject << /Im1 ${picture} 0 R >>` : "";
-    return add(`<< /Type /Page /Parent ${list} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << ${fonts}${images} >> /Contents ${contents} 0 R >>`);
+    const turned = rotate ? ` /Rotate ${rotate}` : "";
+    return add(`<< /Type /Page /Parent ${list} 0 R /MediaBox [0 0 ${width} ${height}]${turned} /Resources << ${fonts}${images} >> /Contents ${contents} 0 R >>`);
   });
   objects[list - 1] = `<< /Type /Pages /Kids [${kids.map((kid) => `${kid} 0 R`).join(" ")}] /Count ${kids.length} >>`;
   const encrypt = lock && add(lock.dictionary);

@@ -51,6 +51,8 @@ const layoutWith = (...names: string[]) => ({
 const PAGE_COLORS = (index: number): [number, number, number] => [((index * 37) % 100) / 100, 0.55, 0.75];
 const numbered = (count: number, size: Partial<PdfPage> = {}): PdfPage[] =>
   Array.from({ length: count }, (_, index) => ({ ...size, lines: [`Page ${index + 1}`], band: PAGE_COLORS(index) }));
+/** /Rotate で回して見せるページの角度。 */
+const ROTATIONS = [90, 180, 270] as const;
 /** 日本語だけの行がある PDF。3 行目は、漢字・ひらがな・カタカナだけ。 */
 const JAPANESE: PdfPage[] = [{ lines: ["Japanese PDF", "日本語の PDF です。", "漢字とひらがなとカタカナ"], band: [0.2, 0.4, 0.8] }];
 
@@ -127,6 +129,7 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
     writeFileSync(onDisk("hundred.pdf"), makePdf(numbered(100)));
     writeFileSync(onDisk("broken.pdf"), "これは PDF ではありません。\n");
     writeFileSync(onDisk("locked.pdf"), makePdf([{ lines: ["Secret"] }], "pass"));
+    for (const rotate of ROTATIONS) writeFileSync(onDisk(`rotate-${rotate}.pdf`), makePdf([{ lines: ["Rotated page"], rotate }]));
     if (existsSync(SIPS)) {
       writeFileSync(onDisk("red.png"), makePng(32, 32, () => [220, 30, 60]));
       spawnSync(SIPS, ["-s", "format", "jp2", onDisk("red.png"), "--out", onDisk("red.jp2")]);
@@ -266,6 +269,52 @@ describe.skipIf(!existsSync(CHROME))("PDF のビューアー", { timeout: 30_000
       expect(await drag(first)).toBe("Japanese PDF");
       expect(await drag(second)).toBe("日本語の PDF です。");
       await shoot("pc-pdf-select");
+    });
+
+    test.each(ROTATIONS)("/Rotate %i のページでも、文字の層を描いた字の上に重ねる", async (rotate) => {
+      core.layout.write(layoutWith(`rotate-${rotate}.pdf`));
+      await openSpace(DEVICES.desktop);
+      await untilDrawn();
+      const spans = '.viewer .page[data-page="1"] .textLayer span';
+      await page.waitForSelector(spans);
+      type Box = Record<"left" | "top" | "right" | "bottom", number>;
+      // 描いた字（黒っぽい画素）を囲む箱を、画面の座標で。
+      const ink = await page.$eval(drawnPage(1), (canvas) => {
+        const element = canvas as HTMLCanvasElement;
+        const { data } = (element.getContext("2d") as CanvasRenderingContext2D).getImageData(0, 0, element.width, element.height);
+        const box = { left: Number.POSITIVE_INFINITY, top: Number.POSITIVE_INFINITY, right: 0, bottom: 0 };
+        for (let at = 0; at < data.length; at += 4) {
+          if ((data[at] ?? 255) >= 100 || (data[at + 1] ?? 255) >= 100 || (data[at + 2] ?? 255) >= 100) continue;
+          const x = (at / 4) % element.width;
+          const y = Math.floor(at / 4 / element.width);
+          Object.assign(box, { left: Math.min(box.left, x), top: Math.min(box.top, y), right: Math.max(box.right, x + 1), bottom: Math.max(box.bottom, y + 1) });
+        }
+        const shown = element.getBoundingClientRect();
+        const per = shown.width / element.width;
+        return { left: shown.x + box.left * per, top: shown.y + box.top * per, right: shown.x + box.right * per, bottom: shown.y + box.bottom * per };
+      });
+      // 文字の span を囲む箱。
+      const text = await page.$$eval(spans, (nodes) => {
+        const boxes = nodes.filter((node) => node.textContent?.trim()).map((node) => node.getBoundingClientRect());
+        return {
+          left: Math.min(...boxes.map((box) => box.left)),
+          top: Math.min(...boxes.map((box) => box.top)),
+          right: Math.max(...boxes.map((box) => box.right)),
+          bottom: Math.max(...boxes.map((box) => box.bottom)),
+        };
+      });
+      const sheet = await rectOf(drawnPage(1));
+      const inside = (box: Box) =>
+        box.left >= sheet.x - 1 && box.top >= sheet.y - 1 && box.right <= sheet.x + sheet.width + 1 && box.bottom <= sheet.y + sheet.height + 1;
+      const middle = (box: Box) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2].map(Math.round);
+      expect(inside(ink)).toBe(true);
+      expect(inside(text)).toBe(true);
+      // 字の形はフォントで少し違うので、真ん中どうしが 24pt の字の半分より近いことで見る。
+      const [inkX = 0, inkY = 0] = middle(ink);
+      const [textX = 0, textY = 0] = middle(text);
+      const half = (12 * Math.max(sheet.width, sheet.height)) / 842;
+      expect(Math.abs(textX - inkX)).toBeLessThan(half);
+      expect(Math.abs(textY - inkY)).toBeLessThan(half);
     });
 
     test.skipIf(!existsSync(SIPS))("JPEG 2000 の絵を、WebAssembly を使わずに描く", async () => {
