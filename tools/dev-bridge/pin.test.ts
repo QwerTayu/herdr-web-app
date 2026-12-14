@@ -133,6 +133,25 @@ describe.skipIf(!existsSync(CHROME))("Agents の時間とピン", { timeout: 30_
     expect(await page.$eval('.agents li.agent:has([data-address="t2"]) .since', (node) => getComputedStyle(node).visibility)).toBe("hidden");
   });
 
+  test("PC: ピンにマウスを乗せても、その行は乗せたときの色のまま", async () => {
+    await open("desktop");
+    const background = () => page.$eval('.agents [data-address="t2"]', (node) => getComputedStyle(node).backgroundColor);
+    const plain = await background();
+    await page.hover('.agents [data-address="t2"]');
+    const hovered = await background();
+    expect(hovered).not.toBe(plain);
+    await page.hover(pinOf("t2"));
+    expect(await background()).toBe(hovered);
+
+    // 選んだ行は、乗せても選んだ色のまま。
+    await page.click('.agents [data-address="t2"]');
+    await page.waitForSelector('.agents [data-address="t2"][aria-current="true"]');
+    await page.mouse.move(0, 0);
+    const selected = await background();
+    await page.hover(pinOf("t2"));
+    expect(await background()).toBe(selected);
+  });
+
   test("アプリが留めたエージェントは、Pinned に Unpin のボタン付きで出る", async () => {
     core.terminals = [agent("t1", "working", 12), agent("t2", "idle", 1, { "herdr.pinned": "1" })];
     await open("desktop");

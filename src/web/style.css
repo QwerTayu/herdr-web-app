@@ -406,6 +406,8 @@ small {
 
 @media (hover: hover) {
   .row:hover,
+  /* 行の上に重ねたピンに乗せても、行の色はそのまま。:where で、選んだ行の色より弱くする。 */
+  :where(li.agent:hover) > .row,
   .tab:hover,
   .zoom:hover,
   .tool:hover {
