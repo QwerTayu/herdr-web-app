@@ -1,5 +1,5 @@
 // Herdr アプリの md-preview の場所を、headless の Chrome と本番と同じ CSP ヘッダーの下で開いて確かめる。
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +55,9 @@ const REMOTE: Readonly<Record<string, Buffer>> = {
   "https://img.example.com/bomb.svg": EVIL_SVG,
 };
 const execs: { readonly argv: readonly string[]; readonly on?: string }[] = [];
+/** 今動いている sh と、同時に動いていた数のいちばん多いとき。 */
+let running = 0;
+let mostRunning = 0;
 
 /** 一時のフォルダを読む、決まった形の sh（sh -c <文> sh <パス> ...）は本物で動かし、curl は外のネットワークに出さずにテストの画像を返す。 */
 const exec: FakeExec = async (params) => {
@@ -81,10 +84,21 @@ const exec: FakeExec = async (params) => {
   if (program !== "sh" || !isOnDisk) {
     return { error: { code: -32602, message: "動かさない", data: { kind: "invalid_params", hint: "" } } };
   }
-  const ran = spawnSync(program, args);
+  // 本物の core と同じに、頼まれたものを並べて動かし、待つ間も止めない。止めると、画面が一度に頼む 4 枚の画像を
+  // 1 つずつしか読めず、同じプロセスの中のサーバーと Chrome とのやり取りも待たせる。
+  running++;
+  mostRunning = Math.max(mostRunning, running);
+  const ran = await new Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }>((resolve) => {
+    const child = spawn(program, args);
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (piece: Buffer) => stdout.push(piece));
+    child.stderr.on("data", (piece: Buffer) => stderr.push(piece));
+    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }));
+  }).finally(() => running--);
   return {
     result: {
-      code: ran.status,
+      code: ran.code,
       signal: null,
       stdout: ran.stdout.toString("base64"),
       stderr: ran.stderr.toString("base64"),
@@ -147,6 +161,7 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
 
   beforeEach(() => {
     execs.length = 0;
+    mostRunning = 0;
     problems = [];
     externalRequests = [];
   });
@@ -925,11 +940,13 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
 
     await openSpace(DEVICES.desktop);
     await untilMarkdown();
-    // 200 枚を読むので、CI では 10 秒を越えることがある（手元では 4 秒ほど）。
+    // 1 枚に sh を 3 回動かし、200 枚で 600 回になる。手元では 1.5 秒ほど、CPU を 2 倍の数で取り合うと 11 秒ほどかかる。
     await page.waitForFunction(`(() => {
       const root = document.querySelector(".markdown-host")?.shadowRoot;
       return (root?.querySelectorAll(".md-local-image img") ?? []).length >= ${MAX_MARKDOWN_IMAGES};
     })()`, { timeout: 25_000 });
+    // 画面は何枚かを並べて読み、core も並べて動かす。1 枚ずつ待たない。
+    expect(mostRunning).toBeGreaterThan(1);
 
     const summary = (await page.evaluate(`(() => {
       const root = document.querySelector(".markdown-host").shadowRoot;
