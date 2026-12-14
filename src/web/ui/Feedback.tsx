@@ -15,8 +15,6 @@ const MAX_IMAGES = 3;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT = 10_000;
 
-const TYPES: Readonly<Record<string, string>> = { ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif" };
-
 type Attached = { readonly id: number; readonly blob: Blob; readonly url: string };
 
 type Draft = { readonly text: string; readonly about: boolean; readonly images: readonly Attached[] };
@@ -61,21 +59,21 @@ export function Feedback({ app }: { app: App }) {
     if (picked.length > room) setNotice(`Up to ${MAX_IMAGES} images.`);
     for (const one of picked.slice(0, Math.max(0, room))) {
       const prepared = await prepare(one, new Date());
-      const type = prepared.kind === "ready" ? TYPES[prepared.name.slice(prepared.name.lastIndexOf("."))] : undefined;
-      if (prepared.kind !== "ready" || !type || !prepared.name.startsWith("image-")) {
-        setNotice("Only images can be attached.");
+      // 撮った場所などの記録を、このブラウザでは除けなかった。送ると、それも届く。
+      if (prepared.kind === "ready" && prepared.keepsRecords) {
+        setNotice("This browser can't remove the location and other details from that image, so it wasn't attached.");
         continue;
       }
-      // 撮った場所などの記録を、このブラウザでは除けなかった。送ると、それも届く。
-      if (prepared.keepsRecords) {
-        setNotice("This browser can't remove the location and other details from that image, so it wasn't attached.");
+      // 添えるのは、記録を落として作り直した画像だけ。
+      if (prepared.kind !== "ready" || prepared.remadeAs === null) {
+        setNotice("Only images can be attached.");
         continue;
       }
       if (prepared.bytes.length > MAX_IMAGE_BYTES) {
         setNotice("That image is too large to attach.");
         continue;
       }
-      const blob = new Blob([prepared.bytes.slice()], { type });
+      const blob = new Blob([prepared.bytes.slice()], { type: prepared.remadeAs });
       const now = draft.get();
       if (now.images.length >= MAX_IMAGES) break;
       set({ images: [...now.images, { id: nextId++, blob, url: URL.createObjectURL(blob) }] });

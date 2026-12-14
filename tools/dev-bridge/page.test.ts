@@ -191,6 +191,8 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       folder = mkdtempSync(join(tmpdir(), "herdr-feedback-"));
       writeFileSync(join(folder, "shot.png"), makePng(40, 30, noise));
       writeFileSync(join(folder, "notes.txt"), "not an image");
+      // 画面が作り直した画像と同じ形の名前の、画像でないもの。
+      writeFileSync(join(folder, "image-1.png"), "not an image either");
     });
     afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
@@ -252,6 +254,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       ]);
       expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value)).toBe("");
       expect(await page.$(".feedback-image")).toBeNull();
+    });
+
+    test("画像でないものは、作り直した画像と同じ形の名前でも添えない", async () => {
+      await openFeedback(DEVICES.desktop);
+      const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator("::-p-text(Add image)").click()]);
+      await chooser.accept([join(folder, "image-1.png")]);
+      await page.waitForSelector(".feedback-image, .feedback .problem");
+      expect(await page.$(".feedback-image")).toBeNull();
+      expect(await page.$eval(".feedback .problem", (node) => node.textContent)).toBe("Only images can be attached.");
     });
 
     test("添えないことにすると、文だけを送る。書きかけは、窓を閉じて開き直しても残る", async () => {

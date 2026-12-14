@@ -3,7 +3,15 @@ import { ConfigError } from "./config.ts";
 import { FEEDBACK_LIMITS, feedbackEmail, readFeedback, readFeedbackConfig } from "./feedback.ts";
 
 const mail = { send: async () => ({ messageId: "x" }) } as unknown as SendEmail;
-const png = (bytes = 8) => new File([new Uint8Array(bytes)], "shot.png", { type: "image/png" });
+/** 初めのバイトが `head` で、全部で `bytes` バイトのファイル。 */
+const imageFile = (type: string, head: readonly number[], bytes: number) => {
+  const content = new Uint8Array(bytes);
+  content.set(head.slice(0, bytes));
+  return new File([content], "shot", { type });
+};
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0];
+const png = (bytes = 16) => imageFile("image/png", PNG_HEAD, bytes);
 
 function form(fields: Record<string, string | File | readonly File[]>): FormData {
   const data = new FormData();
@@ -36,13 +44,23 @@ describe("readFeedbackConfig", () => {
 describe("readFeedback", () => {
   test("文と、添えた版・ブラウザ・画面の大きさと、画像を読む。画像の名前は送られたものを使わない", async () => {
     const read = await readFeedback(
-      form({ text: "パネルが切れる", version: "1.3.0", browser: "Safari · iPad", screen: "1180×820", image: [png(), png(4)] }),
+      form({ text: "パネルが切れる", version: "1.3.0", browser: "Safari · iPad", screen: "1180×820", image: [png(), png(12)] }),
     );
     expect(read?.text).toBe("パネルが切れる");
     expect(read?.about).toEqual({ version: "1.3.0", browser: "Safari · iPad", screen: "1180×820" });
     expect(read?.images.map(({ name, type, bytes }) => [name, type, bytes.byteLength])).toEqual([
-      ["image-1.png", "image/png", 8],
-      ["image-2.png", "image/png", 4],
+      ["image-1.png", "image/png", 16],
+      ["image-2.png", "image/png", 12],
+    ]);
+  });
+
+  test("JPEG と GIF も、初めのバイトが種類と合えば読む", async () => {
+    const jpeg = imageFile("image/jpeg", JPEG_HEAD, 16);
+    const gif = imageFile("image/gif", [...new TextEncoder().encode("GIF89a")], 16);
+    const read = await readFeedback(form({ text: "ok", image: [jpeg, gif] }));
+    expect(read?.images.map(({ name, type }) => [name, type])).toEqual([
+      ["image-1.jpg", "image/jpeg"],
+      ["image-2.gif", "image/gif"],
     ]);
   });
 
@@ -61,6 +79,9 @@ describe("readFeedback", () => {
     ["SVG", { text: "ok", image: new File(["<svg/>"], "a.svg", { type: "image/svg+xml" }) }],
     ["種類が constructor", { text: "ok", image: new File(["#!/bin/sh"], "run.sh", { type: "constructor" }) }],
     ["種類が __proto__", { text: "ok", image: new File(["#!/bin/sh"], "run.sh", { type: "__proto__" }) }],
+    ["PNG と言うのに中身が画像でない", { text: "ok", image: new File(["#!/bin/sh"], "image-1.png", { type: "image/png" }) }],
+    ["PNG と言うのに中身が JPEG", { text: "ok", image: imageFile("image/png", JPEG_HEAD, 16) }],
+    ["PNG の初めのバイトが途中まで", { text: "ok", image: png(4) }],
     ["画像が大きすぎる", { text: "ok", image: png(FEEDBACK_LIMITS.imageBytes + 1) }],
     ["画像が空", { text: "ok", image: png(0) }],
     ["画像の欄が文字", { text: "ok", image: "not a file" }],

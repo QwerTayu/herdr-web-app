@@ -791,7 +791,7 @@ describe("フィードバック", () => {
   test("登録したブラウザから、文と画像を送れる。メールを送ったわけの記録に、書いた文は出ない", async () => {
     const token = await tokenOf("writer");
     const cookie = await newBrowser({ token });
-    const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+    const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" });
     const response = await sendFeedback({ cookie, token }, feedback({ text: "秘密の感想", version: "1.3.0", browser: "Chrome · macOS", screen: "1280×800", image: png }));
     expect(response.status).toBe(204);
     expect(await sentCount("writer")).toBe(1);

@@ -14,11 +14,14 @@ export const FEEDBACK_LIMITS = {
   perHour: 10,
 } as const;
 
-/** 受ける画像の種類と、付ける名前の拡張子。Map にするのは、constructor や __proto__ の種類を通さないため。 */
-const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
-  ["image/png", "png"],
-  ["image/jpeg", "jpg"],
-  ["image/gif", "gif"],
+/**
+ * 受ける画像の種類と、付ける名前の拡張子と、中身の初めのバイト（1 バイトを 1 文字にしたもの）。
+ * 画面が言う種類だけでは、中身が画像かはわからない。Map にするのは、constructor や __proto__ の種類を通さないため。
+ */
+const IMAGE_TYPES: ReadonlyMap<string, { readonly extension: string; readonly head: RegExp }> = new Map([
+  ["image/png", { extension: "png", head: /^\x89PNG\r\n\x1a\n/ }],
+  ["image/jpeg", { extension: "jpg", head: /^\xff\xd8\xff/ }],
+  ["image/gif", { extension: "gif", head: /^GIF8[79]a/ }],
 ]);
 
 export interface FeedbackConfig {
@@ -80,9 +83,11 @@ export async function readFeedback(form: FormData): Promise<Feedback | null> {
   const images: FeedbackImage[] = [];
   for (const [index, file] of files.entries()) {
     if (typeof file === "string") return null;
-    const extension = IMAGE_TYPES.get(file.type);
-    if (!extension || file.size === 0 || file.size > FEEDBACK_LIMITS.imageBytes) return null;
-    images.push({ name: `image-${index + 1}.${extension}`, type: file.type, bytes: await file.arrayBuffer() });
+    const kind = IMAGE_TYPES.get(file.type);
+    if (!kind || file.size === 0 || file.size > FEEDBACK_LIMITS.imageBytes) return null;
+    const bytes = await file.arrayBuffer();
+    if (!kind.head.test(String.fromCharCode(...new Uint8Array(bytes, 0, Math.min(8, bytes.byteLength))))) return null;
+    images.push({ name: `image-${index + 1}.${kind.extension}`, type: file.type, bytes });
   }
   return { text, about, images };
 }

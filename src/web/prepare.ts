@@ -9,8 +9,15 @@ export type Picked = { readonly file: File; readonly isFolder: boolean };
 export type Refusal = "folder" | "empty" | "tooBig" | "unreadable";
 
 export type Prepared =
-  /** `keepsRecords` は、撮った場所などの記録がありそうなのに、このブラウザでは除けないもの。 */
-  | { readonly kind: "ready"; readonly name: string; readonly bytes: Uint8Array; readonly keepsRecords: boolean }
+  | {
+      readonly kind: "ready";
+      readonly name: string;
+      readonly bytes: Uint8Array;
+      /** 記録を落として作り直した画像の種類（image/png など）。作り直していなければ null で、`bytes` は元のファイルのまま。 */
+      readonly remadeAs: string | null;
+      /** 撮った場所などの記録がありそうなのに、このブラウザでは除けないもの。 */
+      readonly keepsRecords: boolean;
+    }
   | { readonly kind: "refused"; readonly why: Refusal };
 
 /** ここまでの PNG と GIF は、画質を落とさずに送る。1 Mbps の回線で 15 秒ほどかかる。 */
@@ -36,7 +43,7 @@ export async function prepare({ file, isFolder }: Picked, now: Date): Promise<Pr
     if ((image ?? file).size > MAX_PUT_BYTES) return { kind: "refused", why: "tooBig" };
     const bytes = new Uint8Array(await (image ?? file).arrayBuffer());
     const name = image ? `image-${stampOf(now)}${EXTENSION[image.type]}` : safeName(file.name, now);
-    return { kind: "ready", name, bytes, keepsRecords: type !== null && image === null };
+    return { kind: "ready", name, bytes, remadeAs: image?.type ?? null, keepsRecords: type !== null && image === null };
   } catch {
     // 選んだあとで消えたか、読む権限がない。
     return { kind: "refused", why: "unreadable" };
