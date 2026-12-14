@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-14
+
+### Added
+
+- Each agent in the **Agents** list shows how long ago its state changed (`<1m`, `12m`, `3h`, `2d`), as in the Herdr app. Seeing a finished agent doesn't restart the count.
+- A pin button on each agent in the Agents list keeps it at the top under **Pinned**. The pin is the same one the Herdr app shows. On a PC the pin appears in place of the time on the row under the pointer, or when Tab reaches it. On a touch screen it is always shown between the time and the status mark. Terminals that an agent started, shown under it, have neither.
+
+### Fixed
+
+- In Chrome on Windows and Linux, Ctrl+C copies the selected terminal text. Before, nothing was copied, because Chrome saw no selected text in the page.
+- Settings > Feedback:
+  - Text with line breaks is counted as on the screen. Before, a long text with line breaks could be refused by the Hub and the screen said "No answer from the Hub".
+  - When the Hub can't read what was sent, the screen says so and keeps the text.
+  - Only images the screen redrew are attached, and the Hub checks that each image is the kind it claims to be.
+  - Wrong feedback settings on the Hub only turn feedback off, with the reason in the Hub's logs. Before, pressing Send closed the connections in every tab.
+  - A browser that isn't registered is asked to register before it learns whether feedback is set up.
+  - Moving to another section while sending keeps Send disabled, and the text and images are thrown away when this browser's registration is removed.
+- In the Settings window, Tab stops at the feedback text and the About link, and no longer gets stuck after **Add image**.
+- On an iPhone, opening Files, Changes or Graph as a sheet moves the focus into the sheet, so typed keys no longer reach the hidden terminal. Opening a terminal from a notice or the list closes the sheet.
+- On a PDF page with a rotation, the selectable text lies over the drawn text.
+- The HTML viewer says that images are not shown, including images embedded in the file. Links in SVG (`xlink:href`) and in declarative shadow DOM can no longer be followed.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added
