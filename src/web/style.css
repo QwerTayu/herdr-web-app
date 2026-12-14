@@ -1308,6 +1308,12 @@ small {
   max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* 指を受けるのは、見えている知らせだけ。出るのを待っている知らせ（.late）の間は、下の端末が受ける。 */
+  pointer-events: none;
+}
+
+.notices > * {
+  pointer-events: auto;
 }
 
 .notices > .notice,

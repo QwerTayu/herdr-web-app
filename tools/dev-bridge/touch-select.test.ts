@@ -387,6 +387,24 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     expect(await page.evaluate("document.activeElement?.inputMode")).toBe("");
   });
 
+  test("iPhone: 出るのを待っている知らせの下の行を触っても、端末に戻る", async () => {
+    await openPage(DEVICES.iphone);
+    await pressKey("Keyboard");
+    await until(async () => (await keyboardShown()) === "true");
+    // 知らせ（.late）が、出るのを待っている間のまま止まるように、画面の動きを止める。
+    const cdp = await page.createCDPSession();
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+
+    // 入力欄を開くと端末が低くなり、新しい大きさが合うまで、端末の上に知らせが重なる。
+    await page.$eval('.keys [aria-label="Input"]', (node) => (node as HTMLButtonElement).click());
+    await page.waitForSelector(".notices .notice.late");
+    const row = await page.$eval(".xterm-rows > div", (node) => node.getBoundingClientRect().toJSON());
+    await page.touchscreen.tap(row.x + row.width / 4, row.y + row.height / 2);
+    await until(async () => (await keyboardShown()) === "true");
+    expect(await page.evaluate("document.activeElement?.className")).toBe("xterm-helper-textarea");
+  });
+
   test("iPhone: なぞると遡り、長押しのあとのなぞりは選択を広げる", async () => {
     await openPage(DEVICES.iphone);
     const onScreen = (text: string) => page.evaluate(`document.querySelector(".xterm-screen").textContent.includes(${JSON.stringify(text)})`);
