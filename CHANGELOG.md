@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-14
+
+### Added
+
+- **Settings** > **Feedback** sends what you write, and up to three images, by email to the address set for this Hub. You can choose to include the version, the kind of browser and the window size. Images are cleaned and shrunk before they are sent, as for files sent to a terminal: location and other details are dropped. Replies are not received. Each user can send up to 10 per hour. The text is not written to the Hub's logs.
+- A Hub without the feedback setup says so in Settings > Feedback and keeps what you wrote. The setup is in docs/setup.md, "Receive feedback".
+
+### Changed
+
+- The docs now describe removing registrations from Settings > Browsers.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
