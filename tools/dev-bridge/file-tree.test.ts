@@ -127,7 +127,8 @@ const until = <T>(read: () => T, timeout = 10_000) => vi.waitUntil(read, { timeo
 
 /**
  * 書いた人の CSS と、落とすもの（スクリプト・on 属性・移動・外の読み込み・リンク）を入れた HTML。
- * スクリプトが動けば、画面のタイトルを書き換える。
+ * スクリプトが動けば、画面のタイトルを書き換える。リンクは、SVG の xlink:href と、iframe の中で
+ * shadow root になる template の中にも置く。
  */
 const REPORT_HTML = [
   "<!doctype html><html><head>",
@@ -140,6 +141,8 @@ const REPORT_HTML = [
   '<p id="lead">All 42 checks passed.</p>',
   '<img src="chart.png" onerror="parent.document.title = \'pwned\'">',
   '<a href="https://example.com/next">Next</a>',
+  '<svg width="60" height="20"><a xlink:href="https://example.com/svg"><text y="15">Chart</text></a></svg>',
+  '<div><template shadowrootmode="open"><a href="https://example.com/shadow">Shadow</a></template></div>',
   "</body></html>",
 ].join("\n");
 
@@ -447,6 +450,9 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       expect(csp).not.toContain("data:");
       expect(frame.srcdoc).not.toMatch(/<script|refresh|<link|onerror|href=/i);
       expect(frame.srcdoc).toContain('title="https://example.com/next"');
+      expect(frame.srcdoc).toContain('title="https://example.com/svg"');
+      // template は中身ごと落とす。DOMParser は shadow root を作らず、中身は querySelectorAll に見えないまま残る。
+      expect(frame.srcdoc).not.toMatch(/<template|example\.com\/shadow/);
 
       // 書いた人の CSS は効き、本文が描ける。
       const inside = page.frames().find((each) => each.parentFrame() === page.mainFrame() && each !== page.mainFrame());
