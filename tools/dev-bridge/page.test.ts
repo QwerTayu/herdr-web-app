@@ -45,6 +45,14 @@ const box: Connect = (receive, closed) => {
 /** ほかのテストと同時に動くと、Chrome が答えるまでに間があく。 */
 const until = <T>(read: () => T) => vi.waitUntil(read, { timeout: 10_000 });
 
+/** フォーカスのある要素の名前。ボタンとリンクは読み上げる名前、欄は種類。 */
+const FOCUSED = `(() => {
+  const node = document.activeElement;
+  if (node.localName === "input") return node.type;
+  if (node.localName === "textarea") return "textarea";
+  return node.getAttribute("aria-label") ?? node.textContent.trim();
+})()`;
+
 describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_000 }, () => {
   let bridge: Bridge;
   let browser: Browser;
@@ -349,6 +357,31 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await page.waitForFunction('document.querySelector(".feedback")?.innerText.includes("Sent. Thank you.")');
       expect(await sent()).toEqual([[["text", "ok"]]]);
     });
+
+    test("Tab で、書く欄・画像・添えるか・送るを順に回り、窓の頭に戻る。隠れたファイルの欄では止まらない", async () => {
+      await openFeedback(DEVICES.desktop);
+      await page.type(".feedback textarea", "tab");
+      const visited: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        await page.keyboard.press("Tab");
+        visited.push((await page.evaluate(FOCUSED)) as string);
+      }
+      expect(visited).toEqual(["Add image", "checkbox", "Send", "Close", "Browsers", "Notices", "Text size", "About", "Feedback", "textarea"]);
+    });
+  });
+
+  test("設定の About のリンクにも、Tab で移れる", async () => {
+    await openPage(DEVICES.desktop);
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(About)").click();
+    await page.waitForSelector(".about-version");
+    const visited: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      visited.push((await page.evaluate(FOCUSED)) as string);
+    }
+    // 押した About のボタンから回る。
+    expect(visited).toEqual(["Feedback", "What's new (GitHub releases)", "Close", "Browsers", "Notices", "Text size", "About", "Feedback"]);
   });
 
   test("Feedback: この Hub で送れないときは、書いた文を残してわけを出す", async () => {

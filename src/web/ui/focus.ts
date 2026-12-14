@@ -14,16 +14,17 @@ export const isTyping = (target: EventTarget | null) => target instanceof HTMLTe
 export const keepFocus = (event: Event) => event.preventDefault();
 
 /** 中で止まるフォーカスの行き先。 */
-const STOPS = "button:not(:disabled), input:not(:disabled)";
+const STOPS = "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]";
 
 /**
  * 小窓やメニューが開いている間は、フォーカスを中に閉じ込める。抜けると、後ろの端末に移り、
  * 開いたまま打った文字や Esc が端末に届いてしまう。行き先がなければ、器そのものに戻す。
+ * 描かれていない要素（`hidden` のファイルの欄など）は、フォーカスを受けないので飛ばす。
  */
 export function trapTab(root: HTMLElement | null, event: KeyboardEvent): void {
   if (event.key !== "Tab" || !root) return;
   event.preventDefault();
-  const stops = [...root.querySelectorAll<HTMLElement>(STOPS)];
+  const stops = [...root.querySelectorAll<HTMLElement>(STOPS)].filter((stop) => stop.getClientRects().length > 0);
   if (stops.length === 0) return root.focus({ preventScroll: true });
   const at = stops.indexOf(document.activeElement as HTMLElement);
   const next = event.shiftKey ? (at < 0 ? stops.length - 1 : at - 1) : at + 1;
