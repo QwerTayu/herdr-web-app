@@ -820,6 +820,20 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(async () => !(await isShown(PAD)));
       });
 
+      test("次の描画が遅れても、開いてすぐ入力欄を触ると、閉じる", async () => {
+        await openPage(DEVICES.iphone);
+        await choose("t1");
+        await press("Input");
+        await turnTo(1);
+        // 負荷で次の描画が遅れたときと同じに、requestAnimationFrame の呼び返しを止める。
+        await page.evaluate("window.requestAnimationFrame = () => 0");
+        await press("Arrows");
+        expect([await isShown(PAD), await isFocused(FIELD)]).toEqual([true, true]);
+        const { x, y } = await rectOf(FIELD);
+        await page.touchscreen.tap(x + 20, y + 20);
+        await until(async () => !(await isShown(PAD)));
+      });
+
       test("指の動きなしに押されても（VoiceOver など）、1 度だけ送る", async () => {
         await openPage(DEVICES.iphone);
         const channel = await choose("t1");

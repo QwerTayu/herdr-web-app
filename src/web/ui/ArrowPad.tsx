@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { BarKeys } from "../bar-keys.ts";
 import type { Arrow } from "../keys.ts";
 import { Icon, type IconName } from "./Icon.tsx";
@@ -14,7 +14,8 @@ type Props = { readonly keys: BarKeys; readonly disabled: boolean; readonly clos
 
 /** 帯の上に開く矢印。続けて押せるように、端末か、下に隠れる入力欄を触るまで開いておく。 */
 export function ArrowPad({ keys, disabled, close }: Props) {
-  useEffect(() => {
+  // 開いたらすぐ聞く。useEffect は次の描画のあとに動くので、描画が遅れると、その前に触った指を逃す。
+  useLayoutEffect(() => {
     const closeBy = ({ target }: Event) => {
       if (target instanceof Element && target.closest(".stage, .write textarea")) close();
     };
