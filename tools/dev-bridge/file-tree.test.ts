@@ -771,6 +771,38 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await page.waitForSelector(".panel-sheet .git-graph, .panel-sheet .viewer");
     });
 
+    test.each([1, 2, 3])("iPhone で端末に打っている間にシートを開くと、フォーカスはシートに移り、打った文字は隠れた端末に届かない（%i 番めの中身）", async (kind) => {
+      await openPage(DEVICES.iphone);
+      await page.waitForSelector(".bar .sheet-button");
+      await page.waitForSelector(".xterm-screen");
+      /** core に届いた、打った文字のすべて。 */
+      const typed = () => sockets.flatMap((socket) => socket.attaches.map((attach) => socket.typed(attach.channel))).join("");
+      const shows = (kind: number) => until(async () => (await pressed()).indexOf("true") === kind - 1);
+      // シートは、前に開いていた中身で開く。
+      await tap(".bar .sheet-button");
+      await page.waitForSelector(".panel-sheet");
+      await tap(`.sheet-kinds .panel-button:nth-child(${kind})`);
+      await shows(kind);
+      await tap(".sheet-done");
+      await until(async () => (await page.$(".panel-sheet")) === null);
+      await tap(".xterm-screen");
+      await page.keyboard.type("a");
+      await until(() => typed() === "a");
+
+      await tap(".bar .sheet-button");
+      await page.waitForSelector(".panel-sheet");
+      await shows(kind);
+      expect(await page.evaluate('document.activeElement.closest(".panel-sheet") !== null')).toBe(true);
+      await page.keyboard.type("zz");
+      // 届いた順に並ぶので、閉じてから打った b だけが a に続けば、シートで打った文字は届いていない。
+      await tap(".sheet-done");
+      await until(async () => (await page.$(".panel-sheet")) === null);
+      await tap(".xterm-screen");
+      await page.keyboard.type("b");
+      await until(() => typed().endsWith("b"));
+      expect(typed()).toBe("ab");
+    });
+
     test("iPhone で、ほかの space に移るとシートは閉じ、戻っても閉じたまま始める", async () => {
       await openPage(DEVICES.iphone);
       await page.waitForSelector(".bar .sheet-button");
