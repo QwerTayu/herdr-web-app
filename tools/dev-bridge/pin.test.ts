@@ -138,6 +138,23 @@ describe.skipIf(!existsSync(CHROME))("Agents の時間とピン", { timeout: 30_
     expect(await page.$('.agents [aria-current="true"]')).toBeNull();
   });
 
+  // 状態のない端末の行に出すと、指の画面では印がないぶん時間が右へずれ、ピンと重なった。押しても、Pinned には移らなかった。
+  test.for(["desktop", "iphone"] as const)(
+    "%s: エージェントが始めた端末の行には、アプリと同じく、時間もピンも出さない。エージェントでない端末も、エージェントも",
+    async (device) => {
+      const helpers = [terminal("t5", { title: "t5", parent: "t1" }), { ...agent("t6", "idle", 2), parent: "t1" }];
+      core.terminals = [agent("t1", "working", 12), ...helpers];
+      core.layout.write({
+        spaces: [{ id: "web", name: "web", tabs: [{ id: "dev", name: "dev", root: { type: "row", children: ["t1", "t5", "t6"].map(block) } }] }],
+      });
+      await open(device);
+      const parts = await page.$$eval(".agents li.agent", (rows) =>
+        rows.map((row) => `${row.querySelector(".row")?.getAttribute("data-address")} ${row.querySelectorAll(".since, .pin").length}`),
+      );
+      expect(parts).toEqual(["t1 2", "t5 0", "t6 0"]);
+    },
+  );
+
   test("iPhone: 乗せられないので、どの行にも、時間と並んでピンが出る。指で押せる", async () => {
     await open("iphone");
     for (const address of ["t1", "t2", "t3"]) expect(await isShown(pinOf(address))).toBe(true);

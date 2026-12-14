@@ -268,6 +268,8 @@ function Agents({ groups, sources, pin, ...choice }: AgentsProps) {
   const now = useNow();
   const sourceOf = (machine: string | undefined) => sources.find(({ name }) => name === machine);
   const row = (listed: Agent | Helper, name: string, detail: string, depth: number) => {
+    // Herdr アプリと同じく、時間とピンは上のエージェントの行だけに出す。下の行は、留めても上へ移らない。
+    const top = depth === 0;
     const pinned = isPinned(listed.terminal);
     const { statusMs } = listed.terminal;
     const action = pinned ? "Unpin" : "Pin to the top";
@@ -285,12 +287,14 @@ function Agents({ groups, sources, pin, ...choice }: AgentsProps) {
           name={name}
           detail={detail}
           depth={depth}
-          aside={since}
+          aside={top && since}
           isOnline={sourceOf(listed.routes[0].machine)?.online ?? false}
         />
-        <button type="button" class="pin" aria-label={action} title={action} onMouseDown={keepFocus} onClick={() => pin(listed, !pinned)}>
-          <Icon name={pinned ? "unpin" : "pin"} />
-        </button>
+        {top && (
+          <button type="button" class="pin" aria-label={action} title={action} onMouseDown={keepFocus} onClick={() => pin(listed, !pinned)}>
+            <Icon name={pinned ? "unpin" : "pin"} />
+          </button>
+        )}
       </li>
     );
   };
