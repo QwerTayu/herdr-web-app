@@ -25,7 +25,7 @@ export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
   return (
     <>
       <button ref={opener} type="button" class="settings-open" aria-label="Settings" title="Settings" onClick={() => setOpen(true)}>
-        <Icon name="sliders" />
+        <Icon name="gear" />
       </button>
       {open && <SettingsWindow app={app} sheet={sheet} close={close} />}
     </>
