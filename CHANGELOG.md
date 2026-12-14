@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-15
+
+### Fixed
+
+- Touching the top rows of a terminal while a notice is about to appear reaches the terminal. Before, on an iPhone, coming back from the input box to the terminal could fail.
+- On an iPhone, switching between Files, Changes and Graph keeps the sheet in place. Before, the sheet slid up again, and a quick tap on **Done** could miss it.
+- **Arrows** closes when the terminal or the input box is touched right after it opens. Before, a touch in the first moment was missed and Arrows stayed open.
+
 ## [1.5.0] - 2026-12-14
 
 ### Changed
