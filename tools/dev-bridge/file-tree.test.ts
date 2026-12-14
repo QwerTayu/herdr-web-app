@@ -277,6 +277,15 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
     const { x, y, width, height } = await rectOf(selector);
     await page.touchscreen.tap(x + width / 2, y + height / 2);
   };
+  /**
+   * 上の段のボタンでシートを開き、下から出てくる動きが終わるのを待つ。動いている間に中のボタンの場所を測って押すと、
+   * 指を離すのが遅れたとき（負荷のある実行）には、ボタンが上に動いたあとで、下の別のものに当たる。
+   */
+  const openSheet = async () => {
+    await tap(".bar .sheet-button");
+    await page.waitForSelector(".panel-sheet");
+    await page.$eval(".panel-sheet", (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)));
+  };
   /** 名前で行を押す。 */
   const pressRow = async (name: string) => {
     const at = (await names()).indexOf(name);
@@ -786,8 +795,7 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       const typed = () => sockets.flatMap((socket) => socket.attaches.map((attach) => socket.typed(attach.channel))).join("");
       const shows = (kind: number) => until(async () => (await pressed()).indexOf("true") === kind - 1);
       // シートは、前に開いていた中身で開く。
-      await tap(".bar .sheet-button");
-      await page.waitForSelector(".panel-sheet");
+      await openSheet();
       await tap(`.sheet-kinds .panel-button:nth-child(${kind})`);
       await shows(kind);
       await tap(".sheet-done");
@@ -796,8 +804,7 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       await page.keyboard.type("a");
       await until(() => typed() === "a");
 
-      await tap(".bar .sheet-button");
-      await page.waitForSelector(".panel-sheet");
+      await openSheet();
       await shows(kind);
       expect(await page.evaluate('document.activeElement.closest(".panel-sheet") !== null')).toBe(true);
       await page.keyboard.type("zz");
