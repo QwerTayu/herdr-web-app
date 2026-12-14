@@ -58,6 +58,11 @@ export type Agent = ListedTerminal & {
   readonly helpers: readonly Helper[];
 };
 
+/** Herdr アプリがピン留めを書くラベル。中身があれば留めてある。アプリとブラウザで同じピンを見る。 */
+export const PIN_LABEL = "herdr.pinned";
+
+export const isPinned = (terminal: Terminal): boolean => Boolean(terminal.labels[PIN_LABEL]);
+
 export type AgentGroup = { readonly kind: "pinned" | AgentStatus; readonly agents: readonly Agent[] };
 
 /** その端末の開き方と、あるタブ。もうない端末と、並びがまだ読めていないマシンの端末は null。 */
@@ -112,7 +117,7 @@ export function agentGroups(sources: readonly Source[]): readonly AgentGroup[] {
   const agents = entries.flatMap((entry) => {
     if (entry.status === null || entry.tabs.length === 0) return [];
     const helpers = helpersOf(entry.key, entry.key, 1);
-    const pinned = Boolean(entry.terminal.labels["herdr.pinned"]);
+    const pinned = isPinned(entry.terminal);
     // 下にあるものが終えても、まだ作業しているエージェントは「作業中」のまま。
     const below = helpers.map(({ status }) => (status === "done" ? "idle" : status));
     return [{ ...entry, status: entry.status, pinned, helpers, urgency: worstStatus([entry.status, ...below]) }];

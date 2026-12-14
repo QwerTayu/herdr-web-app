@@ -47,6 +47,8 @@ const PATHS = {
   list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
   /** 設定。 */
   sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
+  pin: "M12 17v5M9 3h6M10 3v7l-4 4v3h12v-3l-4-4V3",
+  unpin: "M12 17v5M9 3h6M10 3v4M14 3v7l4 4v3H6v-3l4-4M3 3l18 18",
 } as const;
 
 export type IconName = keyof typeof PATHS;

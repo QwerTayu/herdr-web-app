@@ -3,7 +3,18 @@ import { useEffect, useState } from "preact/hooks";
 import type { Space } from "../../protocol/index.ts";
 import { spaceName, spaceStatus, worstStatus } from "../layout.ts";
 import type { Machine } from "../machine.ts";
-import { type Agent, type AgentGroup, agentGroups, type Helper, type ListedTerminal, type Source, unplacedTerminals } from "../overview.ts";
+import { duration } from "../duration.ts";
+import {
+  type Agent,
+  type AgentGroup,
+  agentGroups,
+  type Helper,
+  isPinned,
+  type ListedTerminal,
+  PIN_LABEL,
+  type Source,
+  unplacedTerminals,
+} from "../overview.ts";
 import { groupSpaces, readFoldedGroups, storeFoldedGroups } from "../space-groups.ts";
 import { spaceRepos } from "../space-repos.ts";
 import { useStore } from "../store.ts";
@@ -41,7 +52,14 @@ export function Sidebar({ workspace, go, notice, plus, children }: SidebarProps)
   const choice: Choice = { selected: view?.active?.key ?? null, open: (terminal) => go(() => workspace.openTerminal(terminal)) };
 
   const spaces = hasLayout && <Spaces sources={sources} machines={workspace.machines} view={view} open={(machine, space) => go(() => workspace.openSpace(machine, space))} />;
-  const agents = hasLayout && <Agents groups={groups} sources={sources} {...choice} />;
+  // 留めたかどうかは、core がラベルの変わりを知らせてから一覧に出る。書けなければ、一覧はそのまま。
+  const pin = ({ routes: [{ machine, address }] }: ListedTerminal, pinned: boolean) => {
+    workspace.machines
+      .find(({ name }) => name === machine)
+      ?.label(address, { [PIN_LABEL]: pinned ? "1" : "" })
+      .catch(() => {});
+  };
+  const agents = hasLayout && <Agents groups={groups} sources={sources} pin={pin} {...choice} />;
   const rest = (
     <>
       {workspace.machines.map((machine) => (
@@ -202,9 +220,11 @@ type RowProps = Choice & {
   readonly isOnline: boolean;
   /** 右へずらす段の数。 */
   readonly depth?: number;
+  /** 状態の印の左に置くもの。 */
+  readonly aside?: ComponentChildren;
 };
 
-function Row({ listed, name, detail, isOnline, depth = 0, selected, open }: RowProps) {
+function Row({ listed, name, detail, isOnline, depth = 0, aside, selected, open }: RowProps) {
   return (
     <button
       type="button"
@@ -219,20 +239,61 @@ function Row({ listed, name, detail, isOnline, depth = 0, selected, open }: RowP
       <ProgramIcon terminal={listed.terminal} />
       <span class="name">{name}</span>
       <small>{detail}</small>
+      {aside}
       <StatusMark status={listed.status} idle />
     </button>
   );
 }
 
-type AgentsProps = Choice & { readonly groups: readonly AgentGroup[]; readonly sources: readonly Source[] };
+type AgentsProps = Choice & {
+  readonly groups: readonly AgentGroup[];
+  readonly sources: readonly Source[];
+  /** 端末を一覧の上に留める、または外す。 */
+  readonly pin: (terminal: ListedTerminal, pinned: boolean) => void;
+};
 
-function Agents({ groups, sources, ...choice }: AgentsProps) {
+/** 経過時間を書き直す間隔。分より細かくは出さない。 */
+const CLOCK_MS = 30_000;
+
+function useNow(): number {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), CLOCK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+function Agents({ groups, sources, pin, ...choice }: AgentsProps) {
+  const now = useNow();
   const sourceOf = (machine: string | undefined) => sources.find(({ name }) => name === machine);
-  const row = (listed: Agent | Helper, name: string, detail: string, depth: number) => (
-    <li key={listed.key}>
-      <Row {...choice} listed={listed} name={name} detail={detail} depth={depth} isOnline={sourceOf(listed.routes[0].machine)?.online ?? false} />
-    </li>
-  );
+  const row = (listed: Agent | Helper, name: string, detail: string, depth: number) => {
+    const pinned = isPinned(listed.terminal);
+    const { statusMs } = listed.terminal;
+    const action = pinned ? "Unpin" : "Pin to the top";
+    // Herdr アプリと同じく、状態が変わってからの時間。人が見て「完了」が「待機」になっても、数え直さない。
+    const since = (
+      <span class="since" title={statusMs === null ? undefined : new Date(statusMs).toLocaleString()}>
+        {statusMs === null ? "" : duration(now - statusMs)}
+      </span>
+    );
+    return (
+      <li key={listed.key} class="agent">
+        <Row
+          {...choice}
+          listed={listed}
+          name={name}
+          detail={detail}
+          depth={depth}
+          aside={since}
+          isOnline={sourceOf(listed.routes[0].machine)?.online ?? false}
+        />
+        <button type="button" class="pin" aria-label={action} title={action} onMouseDown={keepFocus} onClick={() => pin(listed, !pinned)}>
+          <Icon name={pinned ? "unpin" : "pin"} />
+        </button>
+      </li>
+    );
+  };
   const rowsOf = (agent: Agent) => {
     const [place] = agent.tabs;
     const space = place ? spaceName(place.space, sourceOf(place.machine)?.terminals ?? []) : "";
