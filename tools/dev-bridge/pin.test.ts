@@ -97,7 +97,7 @@ describe.skipIf(!existsSync(CHROME))("Agents の時間とピン", { timeout: 30_
     );
   const headings = () => page.$$eval(".agents h3", (heads) => heads.map((head) => head.textContent));
   const pinOf = (address: string) => `.agents li.agent:has([data-address="${address}"]) .pin`;
-  const isShown = (selector: string) => page.$eval(selector, (node) => getComputedStyle(node).display !== "none");
+  const isShown = (selector: string) => page.$eval(selector, (node) => getComputedStyle(node).opacity === "1");
   const pinned = () => line.labelled.map(({ terminal: address, labels }) => `${address} ${JSON.stringify(labels)}`);
 
   test("状態が変わってからの時間を、アプリと同じ書き方で出す。core が時刻を言わなければ空", async () => {
@@ -121,6 +121,16 @@ describe.skipIf(!existsSync(CHROME))("Agents の時間とピン", { timeout: 30_
     await page.locator(pinOf("t2")).click();
     await until(async () => !(await headings()).includes("Pinned 1"));
     expect(pinned()).toEqual(['t2 {"herdr.pinned":"1"}', 't2 {"herdr.pinned":""}']);
+  });
+
+  test("PC: Tab でピンに移れる。移るとピンが時間の代わりに出る", async () => {
+    await open("desktop");
+    await page.focus('.agents [data-address="t2"]');
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate((selector) => document.activeElement?.matches(selector), pinOf("t2"))).toBe(true);
+    expect(await isShown(pinOf("t2"))).toBe(true);
+    expect(await isShown(pinOf("t1"))).toBe(false);
+    expect(await page.$eval('.agents li.agent:has([data-address="t2"]) .since', (node) => getComputedStyle(node).visibility)).toBe("hidden");
   });
 
   test("アプリが留めたエージェントは、Pinned に Unpin のボタン付きで出る", async () => {
