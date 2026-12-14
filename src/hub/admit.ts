@@ -94,12 +94,12 @@ const unregisterOne: Route = async (request, env) => {
 const feedback: Route = async (request, env) => {
   const visitor = await identify(request, env);
   if (visitor.kind !== "signedIn") return visitor.response;
-  const config = readFeedbackConfig(env);
-  if (config === null) return refuse("feedbackOff");
   const registration = readTokenHash(request);
   const gate = gateOf(env);
-  // 登録していないブラウザからの大きな本文は、読む前に断る。
+  // 登録していないブラウザには、この Hub の設定のことを言わない。大きな本文も、読む前に断る。
   if (registration === null || (await gate.ownerOf(registration)) !== visitor.subject) return refuse("register");
+  const config = readFeedbackConfig(env);
+  if (config === null) return refuse("feedbackOff");
   const form = await request.formData().catch(() => null);
   const sent = form && (await readFeedback(form));
   if (!sent) return refuse("badRequest");

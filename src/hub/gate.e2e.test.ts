@@ -836,6 +836,14 @@ describe("フィードバック", () => {
   test("GET では受けない", async () => {
     expect((await send("/api/feedback", { cookie: mine, headers: { Origin: ORIGIN } })).status).toBe(405);
   });
+
+  test("送る設定のない Hub でも、登録していないブラウザには登録を求める。登録したブラウザには、設定がないと言う", async () => {
+    const { hub } = keep(await startHub({ vars, web }));
+    const stranger = await sendFeedback({ hub, token: await tokenOf("stranger") });
+    expect([stranger.status, await stranger.json()]).toEqual([403, { reason: "register" }]);
+    const registered = await sendFeedback({ hub, cookie: await newBrowser({ hub }) });
+    expect([registered.status, await registered.json()]).toEqual([503, { reason: "feedbackOff" }]);
+  });
 });
 
 describe("設定が足りないか間違っていれば、登録したブラウザも断る", () => {
