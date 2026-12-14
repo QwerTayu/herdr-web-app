@@ -30,6 +30,7 @@ type Step =
   | { readonly kind: "problem"; readonly text: string };
 
 const PROBLEMS = {
+  badRequest: "The Hub couldn't read this feedback.",
   tooMany: "You've sent 10 in the last hour. Try again later.",
   off: "Feedback isn't set up on this Hub.",
   sendFailed: "The Hub couldn't send the email. Try again later.",

@@ -67,8 +67,11 @@ export interface Feedback {
 
 /** 画面が送った形（multipart/form-data）を確かめる。違えば null。 */
 export async function readFeedback(form: FormData): Promise<Feedback | null> {
-  const text = form.get("text");
-  if (typeof text !== "string" || text.trim() === "" || text.length > FEEDBACK_LIMITS.text) return null;
+  const sentText = form.get("text");
+  if (typeof sentText !== "string") return null;
+  // multipart では、ブラウザが改行を CRLF にして送る。画面の欄と同じく、改行を 1 文字と数える。
+  const text = sentText.replace(/\r\n?/g, "\n");
+  if (text.trim() === "" || text.length > FEEDBACK_LIMITS.text) return null;
 
   const fields = ["version", "browser", "screen"].map((name) => form.get(name));
   let about: Feedback["about"] = null;

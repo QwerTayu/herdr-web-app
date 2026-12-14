@@ -798,6 +798,15 @@ describe("フィードバック", () => {
     expect(main.hub.getLogs().map(({ message }) => message).join("\n")).not.toContain("秘密の感想");
   });
 
+  test("画面の欄に入る 1 万字は、改行を含んでも送れる。multipart は改行を CRLF にして送る", async () => {
+    const token = await tokenOf("lines");
+    const cookie = await newBrowser({ token });
+    // 欄の値と同じく LF で書く。送るときに CRLF になり、1 行につき 1 文字増える。
+    const text = `${"x".repeat(99)}\n`.repeat(100);
+    expect(text.length).toBe(10_000);
+    expect((await sendFeedback({ cookie, token }, feedback({ text }))).status).toBe(204);
+  });
+
   test("1 人が 1 時間に送れるのは 10 通まで。形の違うものは数えない。ほかの人は送れる", async () => {
     const token = await tokenOf("chatty");
     const cookie = await newBrowser({ token });

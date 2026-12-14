@@ -217,9 +217,9 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       return () => page.evaluate("window.__feedback");
     }
 
-    async function openFeedback(viewport: Viewport) {
+    async function openFeedback(viewport: Viewport, status = 204, body = "") {
       await openPage(viewport);
-      const sent = await answerFeedback(204);
+      const sent = await answerFeedback(status, body);
       await page.reload();
       await page.locator("::-p-aria(Settings)").click();
       await page.locator(".settings-nav ::-p-text(Feedback)").click();
@@ -263,6 +263,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await page.waitForSelector(".feedback-image, .feedback .problem");
       expect(await page.$(".feedback-image")).toBeNull();
       expect(await page.$eval(".feedback .problem", (node) => node.textContent)).toBe("Only images can be attached.");
+    });
+
+    test("Hub が形を読めなかったときは、届かなかったとは言わず、書いた文を残す", async () => {
+      await openFeedback(DEVICES.desktop, 400, JSON.stringify({ reason: "badRequest" }));
+      await page.type(".feedback textarea", "keep me");
+      await page.locator(".feedback .go").click();
+      await page.waitForSelector(".feedback-send .problem");
+      expect(await page.$eval(".feedback-send .problem", (node) => node.textContent)).toBe("The Hub couldn't read this feedback.");
+      expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value)).toBe("keep me");
     });
 
     test("添えないことにすると、文だけを送る。書きかけは、窓を閉じて開き直しても残る", async () => {

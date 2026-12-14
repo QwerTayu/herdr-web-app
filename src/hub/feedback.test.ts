@@ -64,6 +64,12 @@ describe("readFeedback", () => {
     ]);
   });
 
+  test("改行は LF にそろえてから数える。画面の欄は LF で 1 文字と数え、multipart は CRLF で送る", async () => {
+    const lines = `${"x".repeat(99)}\r\n`.repeat(100);
+    expect((await readFeedback(form({ text: lines })))?.text).toBe(`${"x".repeat(99)}\n`.repeat(100));
+    expect((await readFeedback(form({ text: "a\rb\r\nc" })))?.text).toBe("a\nb\nc");
+  });
+
   test("添えるものを選ばなければ、文だけ", async () => {
     expect(await readFeedback(form({ text: "ok" }))).toEqual({ text: "ok", about: null, images: [] });
   });

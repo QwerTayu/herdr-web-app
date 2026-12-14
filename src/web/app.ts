@@ -179,12 +179,13 @@ export class App {
   }
 
   /** フィードバックを送る。入れてもらえなければ、その画面に移って `barred`。Hub に届かなければ `noAnswer`。 */
-  async sendFeedback(form: FormData): Promise<"sent" | "tooMany" | "off" | "sendFailed" | "noAnswer" | "barred"> {
+  async sendFeedback(form: FormData): Promise<"sent" | "badRequest" | "tooMany" | "off" | "sendFailed" | "noAnswer" | "barred"> {
     const reply = await sendFeedback(form).catch(() => null);
     if (reply === null) return "noAnswer";
     switch (reply.kind) {
       case "ok":
         return "sent";
+      case "badRequest":
       case "tooMany":
       case "off":
       case "sendFailed":

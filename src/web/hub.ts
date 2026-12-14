@@ -98,6 +98,8 @@ export async function unregisterBrowser(id: string): Promise<UnregisterReply> {
 export type FeedbackReply =
   | { readonly kind: "ok" }
   | Barred
+  /** Hub が、送った形を読めなかった。 */
+  | { readonly kind: "badRequest" }
   /** 1 時間に送れる数を越えた。 */
   | { readonly kind: "tooMany" }
   /** この Hub には、送る設定がない。 */
@@ -111,6 +113,7 @@ export async function sendFeedback(form: FormData): Promise<FeedbackReply> {
   // 画像を添えると大きいので、ほかより長く待つ。
   const response = await fetch(path, { method: "POST", body: form, redirect: "manual", signal: AbortSignal.timeout(60_000) });
   if (response.ok) return { kind: "ok" };
+  if (response.status === 400) return { kind: "badRequest" };
   if (response.status === 429) return { kind: "tooMany" };
   if (response.status === 503 || response.status === 502) {
     const { reason } = await readRefusal(response.clone());
