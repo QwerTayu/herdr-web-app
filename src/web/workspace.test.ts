@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Machine } from "./machine.ts";
 import { findTerminal } from "./overview.ts";
 import { Screen, type ScreenInput } from "./screen.ts";
+import { sidePanels } from "./side-panels.ts";
 import { Store } from "./store.ts";
 import { FakeHub, type FakeSocket, settle, terminal } from "./test/fake-hub.ts";
 import { Workspace } from "./workspace.ts";
@@ -723,5 +724,32 @@ describe("既読の印", () => {
     workspace.markSeen();
     await settle();
     expect(labelled()).toEqual(["t1 herdr.seen=3"]);
+  });
+});
+
+describe("狭い画面のシート", () => {
+  // 開いたパネルは、ページに 1 つの sidePanels に残る。ほかのテストに持ち越さない。
+  afterEach(() => sidePanels.close("box", "web"));
+
+  const panel = () => {
+    const state = opened();
+    return state?.kind === "view" ? (state.view.panel?.viewer.kind ?? null) : null;
+  };
+
+  test("シートを開いたまま、同じ space のほかのタブの端末の知らせを押すと、シートを閉じてその端末を見せる", async () => {
+    wide.set(false);
+    openTab("dev");
+    await mount();
+    workspace.openSheet();
+    expect([active(), panel()]).toEqual(["t1", "files"]);
+    // logs のタブの t3 のエージェントが、入力を待ち始めた。
+    hub.terminals = hub.terminals.map((each) => (each.address === "t3" ? { ...each, status: { state: "blocked", msg: "", app: "claude" } } : each));
+    socket.missed();
+    await settle();
+    const [alert] = workspace.alerts.state.get();
+    if (!alert) throw new Error("知らせが出ていない");
+    workspace.openAlert(alert.id);
+    await mount();
+    expect([active(), panel()]).toEqual(["t3", null]);
   });
 });

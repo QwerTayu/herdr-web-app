@@ -128,10 +128,14 @@ export class Workspace {
     if (tab) this.openTab({ machine, space, tab });
   }
 
-  /** 人が一覧から、端末を 1 つ選んだ。いくつものタブにあれば、今開いているタブを先に選ぶ。 */
+  /**
+   * 人が一覧か知らせから、端末を 1 つ選んだ。いくつものタブにあれば、今開いているタブを先に選ぶ。
+   * 狭い画面のシートは閉じる。同じ space の端末でも、開いたままだと、選んだ端末をシートが覆う。
+   */
   openTerminal({ key, tabs, routes }: ListedTerminal): void {
     const here = this.#view?.place;
     const place = tabs.find(({ machine, tab }) => machine === here?.machine && tab.id === here.tab.id) ?? tabs[0];
+    this.#sheet = null;
     this.#picked = key;
     this.#go(place ? { machine: place.machine, tab: place.tab.id, address: place.address, viewer: null } : { ...routes[0], tab: null, viewer: null });
     this.panes.active?.choose();
