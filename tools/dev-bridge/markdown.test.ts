@@ -157,8 +157,15 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     expect(problems).toEqual([]);
   });
 
-  /** `blockChunk` を渡すと、その名前を含むファイルだけ届かないようにする（配ったものが入れ替わったとき、通信が切れたとき）。 */
-  async function openSpace(viewport: Viewport, extraInitScript = "", blockChunk?: string): Promise<void> {
+  /**
+   * `chunk` を渡すと、その名前を含むファイルを、`release` が済むまで止めてから届ける。`release` がなければ届かない
+   * （配ったものが入れ替わったとき、通信が切れたとき）。
+   */
+  async function openSpace(
+    viewport: Viewport,
+    extraInitScript = "",
+    chunk?: { readonly name: string; readonly release?: Promise<unknown> },
+  ): Promise<void> {
     context = await browser.createBrowserContext();
     page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -169,10 +176,12 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
         externalRequests.push(url);
       }
     });
-    if (blockChunk !== undefined) {
+    if (chunk !== undefined) {
       await page.setRequestInterception(true);
       page.on("request", (request) => {
-        void (request.url().includes(blockChunk) ? request.abort() : request.continue());
+        if (!request.url().includes(chunk.name)) void request.continue();
+        else if (chunk.release) void chunk.release.then(() => request.continue());
+        else void request.abort();
       });
     }
     await page.exposeFunction("reportViolation", (what: string) => {
@@ -333,7 +342,7 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     writeFileSync(onDisk("docs/chunk.md"), "# 見出し\n\n本文。\n");
     core.layout.write(layoutWith(mdViewer("doc", "docs/chunk.md")));
 
-    await openSpace(DEVICES.ipad, "", "markdown-dom");
+    await openSpace(DEVICES.ipad, "", { name: "markdown-dom" });
     await page.waitForSelector(".viewer .state .err");
     expect(await page.$eval(".viewer .state .err", (el) => el.textContent)).toBe("Couldn't load the Markdown renderer. Reload the page.");
     // 本文は組めていない。それでも、場所が黒いままにはならない。
@@ -941,7 +950,13 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
     writeFileSync(file, `# たくさんの図\n\n${blocks.join("\n\n")}\n`);
     core.layout.write(layoutWith(mdViewer("doc", "docs/mermaid-queue.md")));
 
-    // 計測用の仮の箱（.mermaid-measure）が body に入った回数を数える。描いた図の数と同じだけ増える。
+    // 書き換えを見つけるより先に 30 枚を描き終えないよう、Mermaid の本体が届くのを、本文を捨てるまで止めておく。
+    // 1 枚目は本体を待って止まり、残りは順番待ちのまま。
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // 計測用の仮の箱（.mermaid-measure）が body に入った回数を数える。描き始めた図の数と同じだけ増える。
     await openSpace(
       DEVICES.desktop,
       `const realSetInterval = setInterval; setInterval = (fn, ms, ...rest) => realSetInterval(fn, ms === 5000 ? 250 : ms, ...rest);
@@ -953,13 +968,10 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
           }
         }
       }).observe(document, { childList: true, subtree: true });`,
+      { name: "mermaid.core", release: released },
     );
     await untilMarkdown();
-    // 1 枚目が描けた時点では、残りはまだ順番待ち。
-    await page.waitForFunction(`(() => {
-      const root = document.querySelector(".markdown-host")?.shadowRoot;
-      return Boolean(root?.querySelector('.md-mermaid-block[data-mermaid="rendered"]'));
-    })()`);
+    await page.waitForFunction("window.__measured === 1");
 
     // 図のない内容に書き換えると、前の本文（と順番待ちの図）は捨てられる。
     writeFileSync(file, "# 書き換えた\n");
@@ -970,12 +982,10 @@ describe.skipIf(!existsSync(CHROME))("md-preview", { timeout: 30_000 }, () => {
       return Boolean(root?.querySelector("article.md")?.textContent?.includes("書き換えた"));
     })()`);
 
-    const measuredAtSwap = (await page.evaluate("window.__measured")) as number;
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    const measuredAfter = (await page.evaluate("window.__measured")) as number;
-    // 走っていた 1 件が終わるだけで、捨てた図は描かない。
-    expect(measuredAfter - measuredAtSwap).toBeLessThanOrEqual(1);
-    expect(measuredAfter).toBeLessThan(blocks.length);
+    // 走っていた 1 件が終わるだけで、捨てた図は描かない。描き続けるなら、1 件が終わると次の箱がすぐに入る。
+    release();
+    await page.waitForFunction('!document.querySelector(".mermaid-measure")');
+    expect(await page.evaluate("window.__measured")).toBe(1);
   });
 
   test("Mermaid の %%{init}%% で CSS を渡す図は断り、fontFamily の指示は効かない", async () => {
