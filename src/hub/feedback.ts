@@ -14,7 +14,12 @@ export const FEEDBACK_LIMITS = {
   perHour: 10,
 } as const;
 
-const IMAGE_TYPES: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
+/** 受ける画像の種類と、付ける名前の拡張子。Map にするのは、constructor や __proto__ の種類を通さないため。 */
+const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/gif", "gif"],
+]);
 
 export interface FeedbackConfig {
   readonly mail: SendEmail;
@@ -75,7 +80,7 @@ export async function readFeedback(form: FormData): Promise<Feedback | null> {
   const images: FeedbackImage[] = [];
   for (const [index, file] of files.entries()) {
     if (typeof file === "string") return null;
-    const extension = IMAGE_TYPES[file.type];
+    const extension = IMAGE_TYPES.get(file.type);
     if (!extension || file.size === 0 || file.size > FEEDBACK_LIMITS.imageBytes) return null;
     images.push({ name: `image-${index + 1}.${extension}`, type: file.type, bytes: await file.arrayBuffer() });
   }

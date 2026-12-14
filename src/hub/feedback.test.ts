@@ -59,6 +59,8 @@ describe("readFeedback", () => {
     ["画像が多すぎる", { text: "ok", image: [png(), png(), png(), png()] }],
     ["画像でない", { text: "ok", image: new File(["#!/bin/sh"], "run.sh", { type: "text/x-sh" }) }],
     ["SVG", { text: "ok", image: new File(["<svg/>"], "a.svg", { type: "image/svg+xml" }) }],
+    ["種類が constructor", { text: "ok", image: new File(["#!/bin/sh"], "run.sh", { type: "constructor" }) }],
+    ["種類が __proto__", { text: "ok", image: new File(["#!/bin/sh"], "run.sh", { type: "__proto__" }) }],
     ["画像が大きすぎる", { text: "ok", image: png(FEEDBACK_LIMITS.imageBytes + 1) }],
     ["画像が空", { text: "ok", image: png(0) }],
     ["画像の欄が文字", { text: "ok", image: "not a file" }],
