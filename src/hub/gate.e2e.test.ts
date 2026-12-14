@@ -844,6 +844,18 @@ describe("フィードバック", () => {
     const registered = await sendFeedback({ hub, cookie: await newBrowser({ hub }) });
     expect([registered.status, await registered.json()]).toEqual([503, { reason: "feedbackOff" }]);
   });
+
+  test("送る設定が間違っていれば、設定がないと答え、直すところはログにだけ書く。ほかの経路は変わらない", async () => {
+    const { FEEDBACK_TO: _, ...withoutTo } = vars;
+    const { hub } = keep(await startHub({ vars: withoutTo, web, feedback: true }));
+    const cookie = await newBrowser({ hub });
+    const response = await sendFeedback({ hub, cookie }, feedback({ text: "秘密の感想 2" }));
+    expect([response.status, await response.json()]).toEqual([503, { reason: "feedbackOff" }]);
+    expect((await send("/api/machines", { hub, cookie })).status).toBe(200);
+    const log = hub.getLogs().map(({ message }) => message).join("\n");
+    expect(log).toContain("FEEDBACK_TO");
+    expect(log).not.toContain("秘密の感想 2");
+  });
 });
 
 describe("設定が足りないか間違っていれば、登録したブラウザも断る", () => {

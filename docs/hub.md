@@ -124,7 +124,7 @@ When a gate refuses, the reason comes back as `{"reason":"signIn"}`.
 | 400 | `badRequest` | The body has the wrong shape: no 6-digit code for registration, no text for feedback, and so on. It counts neither as a registration mistake nor toward the feedback limit |
 | 429 | `tooMany` | 10 pieces of feedback were sent in the last hour |
 | 502 | `sendFailed` | The feedback email could not be sent |
-| 503 | `feedbackOff` | This Hub has no feedback configuration (`FEEDBACK_MAIL`) |
+| 503 | `feedbackOff` | This Hub has no feedback configuration (`FEEDBACK_MAIL`), or `FEEDBACK_FROM` or `FEEDBACK_TO` is wrong. What to fix is in the `npx wrangler tail` log, and the other routes keep working |
 | 503 | `unavailable` | It cannot tell whether to let you in, because it could not fetch Access's public keys for instance |
 
 Past the gates, anything but a GET is 405, a name that is not in the config is 404, and anything but a WebSocket is 426. With a wrong configuration it returns 500 as `{"reason":"misconfigured","problem":"ACCESS_AUD is…"}`, naming what to fix, and the screen says the same. The gates' configuration is checked before it decides whether to let you in. None of these connects to a machine. Every answer but the WebSocket carries `Cache-Control: no-store` and the headers that forbid being framed and the rest.

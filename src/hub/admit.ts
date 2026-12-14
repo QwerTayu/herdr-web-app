@@ -1,7 +1,7 @@
 import { readSignIn, type SignIn } from "./access.ts";
-import { readGateConfig } from "./config.ts";
+import { ConfigError, readGateConfig } from "./config.ts";
 import { cookieFor, EXPIRED_COOKIE, hashOf, newToken, readTokenHash } from "./cookie.ts";
-import { FEEDBACK_LIMITS, feedbackEmail, readFeedback, readFeedbackConfig } from "./feedback.ts";
+import { FEEDBACK_LIMITS, type FeedbackConfig, feedbackEmail, readFeedback, readFeedbackConfig } from "./feedback.ts";
 import { gateOf } from "./gate.ts";
 import type { Admit, Env, Route } from "./hub.ts";
 import { refuse, refuseWhileLocked } from "./refusal.ts";
@@ -98,7 +98,7 @@ const feedback: Route = async (request, env) => {
   const gate = gateOf(env);
   // 登録していないブラウザには、この Hub の設定のことを言わない。大きな本文も、読む前に断る。
   if (registration === null || (await gate.ownerOf(registration)) !== visitor.subject) return refuse("register");
-  const config = readFeedbackConfig(env);
+  const config = feedbackConfigOf(env);
   if (config === null) return refuse("feedbackOff");
   const form = await request.formData().catch(() => null);
   const sent = form && (await readFeedback(form));
@@ -114,6 +114,20 @@ const feedback: Route = async (request, env) => {
   }
   return new Response(null, { status: 204 });
 };
+
+/**
+ * 送る設定。間違っていても、使えないのはフィードバックだけなので、Hub 全体の設定の間違い（500）にはしない。
+ * 画面には設定がないと答え、直すところはログにだけ書く。
+ */
+function feedbackConfigOf(env: Env): FeedbackConfig | null {
+  try {
+    return readFeedbackConfig(env);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    console.error(`Feedback is misconfigured: ${error.message}`);
+    return null;
+  }
+}
 
 /**
  * 門番が自分で答える経路。POST だけを受ける。初めの 2 つは、まだ登録していないブラウザも使う。

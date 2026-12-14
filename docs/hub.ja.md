@@ -124,7 +124,7 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
 | 400 | `badRequest` | 本文の形が違う（登録の 6 桁の番号がない、フィードバックの文がないなど）。登録の間違いにも、フィードバックの数にも数えない |
 | 429 | `tooMany` | フィードバックを 1 時間に 10 通送った |
 | 502 | `sendFailed` | フィードバックのメールを送れなかった |
-| 503 | `feedbackOff` | この Hub には、フィードバックを送る設定（`FEEDBACK_MAIL`）がない |
+| 503 | `feedbackOff` | この Hub には、フィードバックを送る設定（`FEEDBACK_MAIL`）がないか、`FEEDBACK_FROM` か `FEEDBACK_TO` が間違っている。直すところは `npx wrangler tail` のログに出る。ほかの経路は使える |
 | 503 | `unavailable` | Access の公開鍵を取れないなどで、通してよいかを確かめられない |
 
 門番を通ったあとは、GET でなければ 405、設定にない名前は 404、WebSocket でなければ 426 を返す。設定が間違っていれば、`{"reason":"misconfigured","problem":"ACCESS_AUD に…"}` の形で、直すところを書いた 500 を返し、画面にも同じことを出す。門番の設定は、通すかを決める前に確かめる。どれも、マシンにはつながない。WebSocket のほかは、どの答えにも `Cache-Control: no-store` と、枠に入れることなどを禁じるヘッダーを付ける。
