@@ -72,7 +72,7 @@ export function HtmlBody({ model, machine }: { readonly model: HtmlViewer; reado
   }
   return (
     <div class="html-preview">
-      <div class="git-note">Scripts and linked files (CSS, images) aren't loaded. Links can't be followed.</div>
+      <div class="git-note">Scripts, images and linked files (CSS, fonts) aren't loaded. Links can't be followed.</div>
       {cut}
       <iframe class="html-frame" title={path.slice(path.lastIndexOf("/") + 1)} sandbox="" referrerpolicy="no-referrer" srcdoc={frame ?? ""} />
     </div>

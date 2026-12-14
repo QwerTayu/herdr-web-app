@@ -430,7 +430,8 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       expect(await textOf(".viewer .head .name")).toBe("report.html");
       expect(await texts('.viewer .head [aria-label="Show as"] button')).toEqual(["Preview", "Source"]);
       expect(await page.$eval('.viewer .head [aria-label="Show as"] [aria-pressed="true"]', (node) => node.textContent)).toBe("Preview");
-      expect(await textOf(".html-preview .git-note")).toBe("Scripts and linked files (CSS, images) aren't loaded. Links can't be followed.");
+      // 埋めた画像（data:）も描かない。srcdoc の iframe は画面の CSP も受け継ぎ、画面の CSP は data: の画像を止める。
+      expect(await textOf(".html-preview .git-note")).toBe("Scripts, images and linked files (CSS, fonts) aren't loaded. Links can't be followed.");
 
       // iframe は sandbox（allow-scripts も allow-same-origin もなし）で、画面から中の文書には届かない。
       const frame = await page.$eval(".viewer iframe.html-frame", (node) => {
@@ -440,7 +441,10 @@ describe.skipIf(!existsSync(CHROME))("files", { timeout: 60_000 }, () => {
       expect(frame.sandbox).toBe("");
       expect(frame.reachable).toBe(false);
       // 中に CSP を置き、スクリプト・移動・外の CSS・on 属性・リンクの行き先は、渡す前に落とす。
-      expect(frame.srcdoc).toContain('http-equiv="Content-Security-Policy"');
+      const csp = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(frame.srcdoc)?.[1];
+      expect(csp).toContain("default-src 'none'");
+      // 画面の CSP が止めるものを、中の CSP で許すように見せない。
+      expect(csp).not.toContain("data:");
       expect(frame.srcdoc).not.toMatch(/<script|refresh|<link|onerror|href=/i);
       expect(frame.srcdoc).toContain('title="https://example.com/next"');
 
