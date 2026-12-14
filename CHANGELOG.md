@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-14
+
+### Added
+
+- A notice appears when an agent in a terminal you aren't viewing starts waiting for input or finishes. Pressing it opens that terminal; × dismisses it. Up to three notices are stacked, and the rest fold into "+N more". A "finished" notice goes away after 8 seconds, but not while the pointer is over the notices or the page is hidden.
+- **Settings**, at the end of the sidebar, opens a window with these sections:
+  - **Browsers** lists the browsers registered with your login: the kind of browser, when it was registered, when it was last used, and when the registration expires. Each one can be removed on its own. Browsers registered before this version show as "Unknown browser" until they register again. Removing this browser, or all browsers, still logs out of Access too.
+  - **Notices** chooses where notices appear: bottom right (the default) or top center.
+  - **Text size** sets the size of the text in terminals, from 9 to 24 px. Viewers keep their own size.
+  - **About** shows the version and links to the releases on GitHub.
+- The Notices and Text size settings are kept only in this browser.
+
+### Changed
+
+- The two buttons at the end of the sidebar that removed this browser's registration or all registrations moved into Settings, under Browsers.
+
 ## [1.1.1] - 2026-12-14
 
 ### Fixed
