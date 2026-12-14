@@ -164,7 +164,7 @@ Keep the seed file until step 9, which reads it, then delete it: `rm ~/herdr-tot
 
 **Check it.** Your authenticator app shows a 6-digit code for the new entry, changing every 30 seconds.
 
-Replacing the seed later does not disturb browsers that are already registered. If the seed leaks, replace it and then press "Remove all browsers' registrations" in a registered browser. That order matters: press it first and the leaked seed can register again in the gap.
+Replacing the seed later does not disturb browsers that are already registered. If the seed leaks, replace it and then press "Remove all browsers…" under Settings > Browsers in a registered browser. That order matters: press it first and the leaked seed can register again in the gap.
 
 ## 8. Write `wrangler.jsonc`
 
@@ -256,7 +256,18 @@ Some things worth knowing before you register a second device:
 - A registration lasts 30 days and using it does not extend it.
 - Five wrong codes in a row lock registration for 15 minutes, then 30 minutes, an hour, and so on up to 24 hours. The count is shared across every browser.
 - To install it on a home screen, follow "[Install it as an app](usage.md#install-it-as-an-app)" in docs/usage.md. On an iPhone the app is a separate browser and needs its own registration.
-- On a shared computer, press "Remove this browser's registration" at the end of the terminal list when you finish. It logs you out of Access too. Anything typed in that browser runs in your terminals, so keep sensitive work for your own devices. See "[The three gates](hub.md#the-three-gates)" in docs/hub.md.
+- On a shared computer, open Settings at the end of the terminal list when you finish, and under Browsers press Remove on this browser's row. It logs you out of Access too. Anything typed in that browser runs in your terminals, so keep sensitive work for your own devices. See "[The three gates](hub.md#the-three-gates)" in docs/hub.md.
+
+## Receive feedback (optional)
+
+Settings > Feedback mails the text and up to three images to an address you choose. Replies are not received. Without this setup the screen just says "Feedback isn't set up on this Hub.", and nothing else changes.
+
+1. In the Cloudflare dashboard, go to **Compute** > **Email Service** > **Email Sending**, press **Onboard Domain**, and choose the domain to send from (the Hub's domain is fine). It adds MX, SPF and DKIM records on `cf-bounce.<domain>`, and a DMARC record (`p=reject`) on `_dmarc.<domain>` if there is none yet. The domain's own MX records are not changed. If other services send mail for that domain, check first that the DMARC record is acceptable.
+2. Under **Compute** > **Email Service** > **Email Routing** > **Destination Addresses**, add the address that receives feedback, and press **Verify email address** in the email that arrives. On the Workers Free plan, mail goes only to verified addresses.
+3. In `wrangler.jsonc`, uncomment `send_email` and set `destination_address` to the receiving address. Add `FEEDBACK_FROM` (an address on the domain from step 1 that receives nothing, such as `no-reply@<domain>`) and `FEEDBACK_TO` (the address from step 2) to `vars`.
+4. Deploy again with `npx wrangler deploy`, send one piece of feedback from Settings > Feedback, and check that it arrives.
+
+Each user can send up to 10 per hour. Images are cleaned and shrunk as for files sent to a terminal: location and other details are dropped, and large ones are made smaller. The text is not written to the Hub's logs.
 
 ## What the free plan allows
 

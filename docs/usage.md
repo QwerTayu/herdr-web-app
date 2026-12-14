@@ -23,7 +23,7 @@ Only in the installed app:
 - "Reload" appears at the end of the terminal list, on the registration screen, and on "Can't reach the Hub". With no browser bar there is no other way to reload.
 - Removing the registration or pressing "Log out" logs you out of Access and returns to the login screen. In a tab you end on Cloudflare's logout page instead.
 
-**Removing the registration does not remove the icon.** When you stop using it, remove the registration inside the app first, then delete the icon. Delete the icon first and the registration alone stays in the Hub for up to 30 days. Another browser can clear it with "Remove all browsers' registrations".
+**Removing the registration does not remove the icon.** When you stop using it, remove the registration inside the app first, then delete the icon. Delete the icon first and the registration alone stays in the Hub for up to 30 days. Another browser can clear it with Remove on its row under Settings > Browsers.
 
 ## The screen
 

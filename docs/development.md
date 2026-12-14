@@ -34,7 +34,7 @@ npm run dev                                  # the screen and the Worker, on thi
 
 The commands to start it are in [Run it on this machine](setup.md#run-it-on-this-machine) in docs/setup.md.
 
-`npm run dev` uses an entry for this machine only, `src/hub/dev.ts`. It listens on 127.0.0.1 alone and passes only pages of the same origin. Open `/api/machines` in the address bar or with curl and you get 403. It reads nothing from the production settings. It does not use Access or registration, so it needs no `TOTP_SECRET`, and "Remove this browser's registration" and "Remove all browsers' registrations" fail.
+`npm run dev` uses an entry for this machine only, `src/hub/dev.ts`. It listens on 127.0.0.1 alone and passes only pages of the same origin. Open `/api/machines` in the address bar or with curl and you get 403. It reads nothing from the production settings. It does not use Access or registration, so it needs no `TOTP_SECRET`, Settings > Browsers cannot read the list, and removing registrations and Feedback fail.
 
 `SSH_KEY` reaches the Worker only, not the side that builds the screen. The `build` in `wrangler.jsonc` does not call vite directly but goes through `node tools/build-web.ts`, and that tool takes `SSH_KEY` out of the environment before it starts vite.
 

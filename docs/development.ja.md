@@ -34,7 +34,7 @@ npm run dev                                  # 画面と Worker を手元で動�
 
 動かすコマンドは、[docs/setup.ja.md](setup.ja.md) の「[手元で動かす](setup.ja.md#手元で動かす)」にある。
 
-`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。`/api/machines` をアドレス欄や curl で開くと 403 になる。本番の設定からは読まない。Access と登録は使わないので、`TOTP_SECRET` は要らず、「このブラウザの登録を外す」と「すべてのブラウザの登録を外す」は失敗する。
+`npm run dev` は、手元だけの入口（`src/hub/dev.ts`）を使う。127.0.0.1 だけで待ち、同じ origin のページだけを通す。`/api/machines` をアドレス欄や curl で開くと 403 になる。本番の設定からは読まない。Access と登録は使わないので、`TOTP_SECRET` は要らず、Settings の Browsers は一覧を読めず、登録を外す操作と Feedback は失敗する。
 
 `SSH_KEY` が渡るのは Worker だけで、画面を組み立てる側には渡らない。`wrangler.jsonc` の `build` は vite を直に呼ばず `node tools/build-web.ts` を通し、この道具が `SSH_KEY` を環境から外してから vite を起動する。
 

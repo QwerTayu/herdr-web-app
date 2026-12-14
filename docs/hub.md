@@ -40,8 +40,9 @@ The registration rules:
 - A code that was used, and any code before it, does not work. To register two devices in a row, wait for the next code.
 - Five wrong codes in a row and even the right code is refused for 15 minutes. After that each wrong code doubles the wait, to 30 minutes, then an hour, and stops at 24 hours. A code that arrives while it refuses is neither checked nor counted. The right code puts it back to the start. The count is shared across all browsers.
 - The chance of hitting the code at random is 3 in a million per try, because the codes either side are accepted too. Tried without a pause all year, only 375 tries get checked, 12 in the first 32 hours and one a day after that, so 1 − (1 − 0.000003)^375 = 0.11%. Every registration of your own puts it back to the start, which adds about 10 tries per registration. To try at all, you must log in to Access first.
-- To remove a registration, press "Remove this browser's registration" at the end of the terminal list. It logs you out of Access too, so the next person at a shared computer cannot even reach the registration screen. If the account you log in to Access with, a Google account for instance, is still logged in on that computer, that account can get into Access again, so log out of it too. Access invalidates the other JWTs it issued to this user as well, so other devices may have to log in again. Other tabs in the same browser drop the terminals' contents, names and folders at once and move to the registration screen. A tab the notice did not reach, and a registration 30 days old, lose the connection in about 15 seconds and go the way "When terminal contents are dropped" below describes. When the Hub cannot check the registration, it carries on once, and after a second time it cuts the connection within 35 seconds of the last successful check.
-- "Remove all browsers' registrations" removes every registration of the same user, including the browser you pressed it in. That browser ends as above. The others lose the connection in about 15 seconds and drop their contents as "When terminal contents are dropped" describes. Only a registered browser can press it. If logging in to Access were enough, a login left on a shared computer could lock the other browsers out.
+- To remove a registration, open Settings at the end of the terminal list, and under Browsers press Remove on this browser's row (the one marked This browser). It logs you out of Access too, so the next person at a shared computer cannot even reach the registration screen. If the account you log in to Access with, a Google account for instance, is still logged in on that computer, that account can get into Access again, so log out of it too. Access invalidates the other JWTs it issued to this user as well, so other devices may have to log in again. Other tabs in the same browser drop the terminals' contents, names and folders at once and move to the registration screen. A tab the notice did not reach, and a registration 30 days old, lose the connection in about 15 seconds and go the way "When terminal contents are dropped" below describes. When the Hub cannot check the registration, it carries on once, and after a second time it cuts the connection within 35 seconds of the last successful check.
+- Remove on another browser's row under Browsers removes that browser's registration only. That browser loses the connection in about 15 seconds and drops its contents as "When terminal contents are dropped" describes. The registration and cookie of the browser you pressed it in stay. Only a registered browser can press it.
+- "Remove all browsers…" under Browsers removes every registration of the same user, including the browser you pressed it in. That browser ends as above. The others lose the connection in about 15 seconds and drop their contents as "When terminal contents are dropped" describes. Only a registered browser can press it. If logging in to Access were enough, a login left on a shared computer could lock the other browsers out.
 - If the answer to a removal does not arrive, it may or may not have been removed in the Hub. The screen remembers what you asked for and asks the Hub whether the registration is still there.
   - If the registration is gone, "this browser" logs you out of Access as you asked. "All browsers" says on the registration screen that there is no telling whether the other browsers' registrations were removed.
   - If the registration is still there, or you press Cancel, it forgets what you asked. It does not log you out later when the registration expires.
@@ -72,7 +73,7 @@ Come back to a screen that was resting or stopped and the old contents are there
 
 **None of this has been tried in production yet.**
 
-In a registered browser you have, an iPhone for instance, press "Remove all browsers' registrations" at the end of the terminal list. Every browser loses its connection to the machine in about 15 seconds. What is left on screen goes as "When terminal contents are dropped" above says. Register each browser you keep using again, one at a time, with a code from your authenticator app. Even with no registered browser at hand, if you can get the code you can register any browser and then press it.
+In a registered browser you have, an iPhone for instance, open Settings at the end of the terminal list and press "Remove all browsers…" under Browsers. If you can tell which row is the browser you left behind, Remove on that row removes just that one. Every browser loses its connection to the machine in about 15 seconds. What is left on screen goes as "When terminal contents are dropped" above says. Register each browser you keep using again, one at a time, with a code from your authenticator app. Even with no registered browser at hand, if you can get the code you can register any browser and then press it.
 
 When you cannot get a registered browser, stop it from Cloudflare's dashboard, in this order.
 
@@ -86,7 +87,7 @@ When you cannot get a registered browser, stop it from Cloudflare's dashboard, i
 
 When you cannot do 1, remove yourself from the Access policy before 2. Until you put it back, you cannot get in from any device either.
 
-This cuts the login and the connections, not the registrations. As soon as a registered browser is back in your hands, or you can register one, press "Remove all browsers' registrations". Until you do, the browser you left behind connects to the terminals, as long as it can log in to Access, until its registration expires 30 days later.
+This cuts the login and the connections, not the registrations. As soon as a registered browser is back in your hands, or you can register one, press Remove on the row of the browser you left behind, or "Remove all browsers…", under Settings > Browsers. Until you do, the browser you left behind connects to the terminals, as long as it can log in to Access, until its registration expires 30 days later.
 
 ## Daily connection time
 
@@ -107,6 +108,9 @@ A screen resting from its connections reads `/api/machines` every 5 minutes, so 
 | `POST /api/register` | Origin, JWT | 204 and the registration cookie, if the body's `{"code":"123456"}` is right |
 | `POST /api/unregister` | Origin, JWT | 204. Removes this browser's registration and clears the cookie. With no registration, or another user's, it is still 204 and clears the cookie |
 | `POST /api/unregister-all` | Origin, JWT, registration | 204. Removes every browser's registration for this user and clears this browser's cookie. It does not touch another user's registrations, or the state that is refusing registration |
+| `POST /api/browsers` | Origin, JWT, registration | `{"browsers":[{"id","browser","registeredAt","usedAt","expiresAt","current"}]}`, this user's registrations that have not expired. Times are milliseconds since 1970. `browser` is null for registrations made before v1.2.0. Neither the registration cookie nor its hash comes back |
+| `POST /api/unregister-browser` | Origin, JWT, registration | Removes the registration whose id is in the body's `{"id":"…"}` and returns 204. Another user's id is a 204 that changes nothing. This browser's cookie stays |
+| `POST /api/feedback` | Origin, JWT, registration | Mails the multipart/form-data fields `text` (up to 10,000 characters), optionally `version`, `browser` and `screen`, and `image` (up to 3 PNG, JPEG or GIF files of up to 5 MiB each) to the contact address, and returns 204. Up to 10 per user per hour. The text is not logged |
 
 When a gate refuses, the reason comes back as `{"reason":"signIn"}`.
 
@@ -117,7 +121,10 @@ When a gate refuses, the reason comes back as `{"reason":"signIn"}`.
 | 403 | `foreignPage` | It came from another page, or not over https |
 | 403 | `wrongCode` | The code is wrong or already used |
 | 429 | `locked` | Registration is refused after repeated mistakes. `retryAfterSeconds` says for how long |
-| 400 | `badRequest` | The registration body has no 6-digit code. Not counted as a mistake |
+| 400 | `badRequest` | The body has the wrong shape: no 6-digit code for registration, no text for feedback, and so on. It counts neither as a registration mistake nor toward the feedback limit |
+| 429 | `tooMany` | 10 pieces of feedback were sent in the last hour |
+| 502 | `sendFailed` | The feedback email could not be sent |
+| 503 | `feedbackOff` | This Hub has no feedback configuration (`FEEDBACK_MAIL`) |
 | 503 | `unavailable` | It cannot tell whether to let you in, because it could not fetch Access's public keys for instance |
 
 Past the gates, anything but a GET is 405, a name that is not in the config is 404, and anything but a WebSocket is 426. With a wrong configuration it returns 500 as `{"reason":"misconfigured","problem":"ACCESS_AUD is…"}`, naming what to fix, and the screen says the same. The gates' configuration is checked before it decides whether to let you in. None of these connects to a machine. Every answer but the WebSocket carries `Cache-Control: no-store` and the headers that forbid being framed and the rest.
