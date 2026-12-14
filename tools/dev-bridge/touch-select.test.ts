@@ -72,6 +72,8 @@ const exec: FakeExec = async ({ argv }) => {
 
 const core = { silent: false, refuseHello: null, terminals: [...TERMINALS], files: new FakeFiles(), layout: new FakeLayout(), exec };
 const sockets: FakeSocket[] = [];
+/** false の間、core は頼まれた大きさにしたと知らせない（遅い回線の、知らせが届くまでの間）。 */
+let answersResize = true;
 
 const box: Connect = (receive, closed) => {
   const socket = new FakeSocket("ws://core/ws/box", core);
@@ -82,6 +84,7 @@ const box: Connect = (receive, closed) => {
   const answered = new Set<Attach>();
   return {
     write(bytes) {
+      const before = socket.frames.length;
       socket.send(bytes);
       for (const attach of socket.attaches) {
         if (answered.has(attach)) continue;
@@ -89,6 +92,11 @@ const box: Connect = (receive, closed) => {
         socket.event("size", attach.terminal, { cols: attach.cols, rows: attach.rows });
         attach.accept();
         socket.data(attach.channel, OUTPUT);
+      }
+      // 本物の core と同じに、頼まれた大きさにしたと知らせる。
+      for (const frame of socket.frames.slice(before)) {
+        const attach = socket.attaches.find(({ channel }) => channel === frame.channel);
+        if (frame.kind === "resize" && attach && answersResize) socket.event("size", attach.terminal, { cols: frame.cols, rows: frame.rows });
       }
     },
     end() {},
@@ -121,6 +129,7 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
   beforeEach(() => {
     sockets.length = 0;
     problems = [];
+    answersResize = true;
   });
 
   afterEach(async () => {
@@ -371,6 +380,9 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     // 鉛筆（2 ページめ）で入力欄を開き、端末を触って戻る。キーボードは出たまま。
     await page.$eval('.keys [aria-label="Input"]', (node) => (node as HTMLButtonElement).click());
     await page.waitForSelector(".write textarea:focus");
+    // 入力欄の分だけ低くなった大きさを core に伝え、合ったと知らされる。ほかの画面の大きさという知らせは残らない。
+    await until(() => sockets.some((socket) => socket.frames.some((frame) => frame.kind === "resize")));
+    await until(async () => (await page.$(".notices .notice")) === null);
     // 入力欄は端末の下側に重なるので、いちばん上の行を触る。
     const row = await page.$eval(".xterm-rows > div", (node) => node.getBoundingClientRect().toJSON());
     await page.touchscreen.tap(row.x + row.width / 4, row.y + row.height / 2);
@@ -396,7 +408,8 @@ describe.skipIf(!existsSync(CHROME))("指で端末の文字を選ぶ", { timeout
     await cdp.send("Animation.enable");
     await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
 
-    // 入力欄を開くと端末が低くなり、新しい大きさが合うまで、端末の上に知らせが重なる。
+    // 入力欄を開くと端末が低くなり、新しい大きさが合ったと core が知らせるまで、端末の上に知らせが重なる。
+    answersResize = false;
     await page.$eval('.keys [aria-label="Input"]', (node) => (node as HTMLButtonElement).click());
     await page.waitForSelector(".notices .notice.late");
     const row = await page.$eval(".xterm-rows > div", (node) => node.getBoundingClientRect().toJSON());
