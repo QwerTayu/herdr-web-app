@@ -387,7 +387,10 @@ export class Screen {
     }).watch(element);
   }
 
-  /** Ctrl+V と、選んだ文字があるときの Ctrl+C を、打鍵にせずにブラウザに任せる。`^V` は Ctrl+Shift+V で送る。 */
+  /**
+   * Ctrl+V を打鍵にせずにブラウザに任せ、選んだ文字があるときの Ctrl+C は、選んだ文字を自分でクリップボードに書く。`^V` は Ctrl+Shift+V で送る。
+   * Ctrl+C をブラウザに任せると、Chrome は入力欄に選んだ文字がないのでコピーできないと見て、何もしない（端末の文字は canvas に描いてある）。
+   */
   #useCtrlForClipboard(element: HTMLElement): void {
     let copying = false;
     // false を返すと、xterm は何もせず、ブラウザがいつもの動きをする。
@@ -402,7 +405,15 @@ export class Screen {
       if (key === "V") return false;
       if (key !== "C" || event.shiftKey) return true;
       // 写すと選択が消える。押し続けたときの繰り返しで、続けて ^C を送らない。
-      if (event.type === "keydown" && !event.repeat) copying = this.#xterm.hasSelection();
+      if (event.type === "keydown" && !event.repeat) {
+        copying = this.#xterm.hasSelection();
+        if (copying) {
+          const text = this.#xterm.getSelection();
+          this.#xterm.clearSelection();
+          void navigator.clipboard?.writeText(text).catch(() => {});
+        }
+      }
+      if (copying) event.preventDefault();
       return !copying;
     });
     element.addEventListener("copy", () => this.#xterm.clearSelection());

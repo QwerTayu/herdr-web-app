@@ -1540,11 +1540,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       write: (text: string) => page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`),
     };
 
-    /** `command` は、ページが止めなければ、その OS のブラウザがすること。動かしている OS にかかわらず、させる。 */
-    async function press(key: string, command: string, { shift = false, times = 1 } = {}): Promise<void> {
+    /**
+     * `command` は、ページが止めなければ、その OS のブラウザがすること。動かしている OS にかかわらず、させる。
+     * null なら、キーを押すだけにする。命令を直に起こすと、Chrome がコピーできると見るか（入力欄に選んだ文字があるか）を
+     * 飛ばして copy イベントが出るので、Windows の Chrome で写せないことを見逃す。
+     */
+    async function press(key: string, command: string | null, { shift = false, times = 1 } = {}): Promise<void> {
       await page.keyboard.down("Control");
       if (shift) await page.keyboard.down("Shift");
-      for (let i = 0; i < times; i++) await page.keyboard.down(key as "c", { commands: [command] });
+      for (let i = 0; i < times; i++) await page.keyboard.down(key as "c", { commands: command ? [command] : [] });
       await page.keyboard.up(key as "c");
       if (shift) await page.keyboard.up("Shift");
       await page.keyboard.up("Control");
@@ -1565,10 +1569,10 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
 
     test.each(["Win32", "Linux x86_64"])("%s では、ブラウザと同じように写して貼り付ける", async (platform) => {
       const channel = await openSelected(platform);
-      await press("c", "Copy", { times: 3 });
+      await press("c", null, { times: 3 });
       await page.waitForFunction('!document.querySelector(".xterm-selection div")');
       expect(await clipboard.read()).toBe("hello");
-      await press("c", "Copy");
+      await press("c", null);
       await until(() => line.typed(channel) === "\x03");
 
       await clipboard.write("pasted");
