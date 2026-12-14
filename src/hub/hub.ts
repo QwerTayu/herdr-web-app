@@ -15,6 +15,10 @@ export interface Env {
   readonly MESH?: Fetcher;
   readonly RELAY: DurableObjectNamespace<Relay>;
   readonly GATE: DurableObjectNamespace<Gate>;
+  /** フィードバックを送る send_email のバインディングと、差出人・宛先。なければ使わない。 */
+  readonly FEEDBACK_MAIL?: SendEmail;
+  readonly FEEDBACK_FROM?: unknown;
+  readonly FEEDBACK_TO?: unknown;
 }
 
 /** 門番の答え。通さなければ、`response` をブラウザに返す。 */

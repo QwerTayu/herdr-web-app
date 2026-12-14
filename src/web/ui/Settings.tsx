@@ -5,6 +5,7 @@ import { type AlertsPlace, alertsPlace, TEXT_SIZE, textSize } from "../preferenc
 import { browserDates, browserName, sortBrowsers } from "../registered.ts";
 import { useStore } from "../store.ts";
 import { APP_VERSION } from "../version.ts";
+import { Feedback } from "./Feedback.tsx";
 import { trapTab } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { Ask } from "./Registration.tsx";
@@ -37,6 +38,7 @@ const SECTIONS = [
   { key: "notices", label: "Notices" },
   { key: "text", label: "Text size" },
   { key: "about", label: "About" },
+  { key: "feedback", label: "Feedback" },
 ] as const;
 
 type Section = (typeof SECTIONS)[number]["key"];
@@ -96,6 +98,7 @@ function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close
             {section === "notices" && <NoticePlace />}
             {section === "text" && <TextSize />}
             {section === "about" && <About />}
+            {section === "feedback" && <Feedback app={app} />}
           </section>
         </div>
       </div>

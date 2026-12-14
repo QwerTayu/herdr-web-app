@@ -18,6 +18,8 @@ export async function startHub(options: {
   readonly main?: string;
   /** false なら、MESH のバインディングを付けない。 */
   readonly mesh?: boolean;
+  /** true なら、フィードバックを送る send_email のバインディング（FEEDBACK_MAIL）を付ける。手元では送らずに記録だけする。 */
+  readonly feedback?: boolean;
 }): Promise<LocalHub> {
   const { vpc_networks: _, secrets: __, build: ___, routes: ____, ...config } = example;
   const hub = createTestHarness({
@@ -30,6 +32,7 @@ export async function startHub(options: {
           // 本番の入口には、Cloudflare を通ったときと同じ https で届いたことにする。
           ...(options.main === undefined ? { dev: { upstream_protocol: "https" as const } } : {}),
           services: options.mesh === false ? [] : [{ binding: "MESH", service: "mesh" }],
+          ...(options.feedback ? { send_email: [{ name: "FEEDBACK_MAIL" }] } : {}),
           assets: { ...config.assets, directory: options.web },
         },
       },

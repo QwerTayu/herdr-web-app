@@ -61,6 +61,13 @@
     { "tag": "v2", "new_sqlite_classes": ["Gate"] }
   ],
 
+  // Settings の Feedback から、書いた文と画像を問い合わせのアドレスへメールで送る。使うときだけ、
+  // 下の send_email のコメントを外し、vars に FEEDBACK_FROM（差出人。返信を受けないアドレスでよい）と
+  // FEEDBACK_TO（宛先）を足す。差出人は Email Sending に足したドメインのアドレスにし、宛先は
+  // Email Routing の Destination Addresses で確かめ済みのアドレスにする。手順は docs/setup.ja.md の「フィードバックを受け取る」。
+  // 足さなければ、画面の Feedback は「この Hub では送れない」と出す。
+  // "send_email": [{ "name": "FEEDBACK_MAIL", "destination_address": "contact@example.com" }],
+
   // ssh2 を Workers で動かすための差し替え。わけは AGENTS.md の「Workers で ssh2 を動かす」
   "alias": {
     "./crypto/build/Release/sshcrypto.node": "./src/hub/shims/no-native.cjs",

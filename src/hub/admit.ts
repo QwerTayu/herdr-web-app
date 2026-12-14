@@ -1,6 +1,7 @@
 import { readSignIn, type SignIn } from "./access.ts";
 import { readGateConfig } from "./config.ts";
 import { cookieFor, EXPIRED_COOKIE, hashOf, newToken, readTokenHash } from "./cookie.ts";
+import { FEEDBACK_LIMITS, feedbackEmail, readFeedback, readFeedbackConfig } from "./feedback.ts";
 import { gateOf } from "./gate.ts";
 import type { Admit, Env, Route } from "./hub.ts";
 import { refuse, refuseWhileLocked } from "./refusal.ts";
@@ -87,6 +88,34 @@ const unregisterOne: Route = async (request, env) => {
 };
 
 /**
+ * Settings の Feedback から届いた文と画像を、メールで送る。登録したブラウザからだけ受ける。
+ * 送れる数を数えるのは、中身を確かめたあと。形の違うものでは、数を減らさない。
+ */
+const feedback: Route = async (request, env) => {
+  const visitor = await identify(request, env);
+  if (visitor.kind !== "signedIn") return visitor.response;
+  const config = readFeedbackConfig(env);
+  if (config === null) return refuse("feedbackOff");
+  const registration = readTokenHash(request);
+  const gate = gateOf(env);
+  // 登録していないブラウザからの大きな本文は、読む前に断る。
+  if (registration === null || (await gate.ownerOf(registration)) !== visitor.subject) return refuse("register");
+  const form = await request.formData().catch(() => null);
+  const sent = form && (await readFeedback(form));
+  if (!sent) return refuse("badRequest");
+  const turn = await gate.takeFeedbackTurn(registration, visitor.subject, FEEDBACK_LIMITS.perHour);
+  if (turn !== "ok") return refuse(turn);
+  try {
+    await config.mail.send(feedbackEmail(config, sent));
+  } catch (error) {
+    // 送れなかったわけ（E_RATE_LIMIT_EXCEEDED など）は残す。書いた文は残さない。
+    console.error(`Couldn't send feedback: ${error instanceof Error ? error.message : error}`);
+    return refuse("sendFailed");
+  }
+  return new Response(null, { status: 204 });
+};
+
+/**
  * 門番が自分で答える経路。POST だけを受ける。初めの 2 つは、まだ登録していないブラウザも使う。
  * 一覧も、ほかの経路と同じく Origin を確かめたいので POST にする。
  */
@@ -96,6 +125,7 @@ export const registrationRoutes: ReadonlyMap<string, Route> = new Map([
   ["/api/unregister-all", unregisterAll],
   ["/api/browsers", browsers],
   ["/api/unregister-browser", unregisterOne],
+  ["/api/feedback", feedback],
 ]);
 
 type Visitor =

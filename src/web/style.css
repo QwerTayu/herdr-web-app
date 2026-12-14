@@ -3181,6 +3181,8 @@ small {
 
 .dialog.settings.sheet .settings-nav button {
   width: auto;
+  flex: none;
+  white-space: nowrap;
   height: 32px;
   padding: 0 14px;
   border-radius: 16px;
@@ -3327,5 +3329,147 @@ small {
   .text-size > button:not(.link) {
     min-width: 44px;
     height: 44px;
+  }
+}
+
+/* フィードバック。 */
+.feedback {
+  display: grid;
+  gap: 10px;
+}
+
+.feedback h3 {
+  margin-bottom: 0;
+}
+
+.feedback textarea {
+  width: 100%;
+  min-height: 110px;
+  padding: 8px;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.feedback textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.feedback-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.feedback-image {
+  position: relative;
+  width: 72px;
+  height: 52px;
+}
+
+.feedback-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 1px solid var(--input);
+  border-radius: 4px;
+}
+
+.feedback-image button {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--raise);
+  border: 1px solid var(--input);
+  color: var(--fg);
+}
+
+.feedback-image svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+}
+
+.feedback-add,
+.feedback-send .go {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+}
+
+.feedback-add {
+  border: 1px solid var(--input);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.feedback-about {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+}
+
+.feedback-about input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.feedback-details {
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.feedback-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.feedback-send .go {
+  padding: 0 18px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.feedback-send .go:disabled {
+  opacity: 0.5;
+}
+
+.feedback-send p {
+  flex: 1;
+  min-width: 12ch;
+  font-size: 11.5px;
+}
+
+@media (any-pointer: coarse) {
+  .feedback-add,
+  .feedback-send .go {
+    min-height: 44px;
+  }
+
+  /* 小さいと、Safari が拡大する。 */
+  .feedback textarea {
+    font-size: 16px;
   }
 }

@@ -6,6 +6,7 @@ import {
   fetchMachines,
   type RegisteredBrowser,
   registerBrowser,
+  sendFeedback,
   signOut,
   unregisterBrowser,
   unregisterBrowsers,
@@ -175,6 +176,23 @@ export class App {
     if (reply === null) return false;
     if (reply.kind !== "ok") this.#barred(reply);
     return true;
+  }
+
+  /** フィードバックを送る。入れてもらえなければ、その画面に移って `barred`。Hub に届かなければ `noAnswer`。 */
+  async sendFeedback(form: FormData): Promise<"sent" | "tooMany" | "off" | "sendFailed" | "noAnswer" | "barred"> {
+    const reply = await sendFeedback(form).catch(() => null);
+    if (reply === null) return "noAnswer";
+    switch (reply.kind) {
+      case "ok":
+        return "sent";
+      case "tooMany":
+      case "off":
+      case "sendFailed":
+        return reply.kind;
+      default:
+        this.#barred(reply);
+        return "barred";
+    }
   }
 
   /** 人が、登録を外すのをやめた。 */

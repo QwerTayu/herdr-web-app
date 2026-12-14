@@ -74,6 +74,11 @@ export async function startBridge(
       // 手元のつなぎ口には、登録がない。
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ browsers: [] }));
+    } else if (path === "/api/feedback") {
+      // 手元のつなぎ口からは、メールを送らない。
+      response.statusCode = 503;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ reason: "feedbackOff" }));
     } else if (path.startsWith("/api/") || path.startsWith("/ws/")) {
       refuse(response, 404);
     } else {

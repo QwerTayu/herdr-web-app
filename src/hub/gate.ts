@@ -31,6 +31,7 @@ export interface RegisteredBrowser {
 
 /** 使った時刻は、これより細かく書き直さない。つながっている間は、15 秒ごとに確かめられる。 */
 const USED_STEP_MS = 60_000;
+const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * 登録したブラウザと、番号の使われ方を持つ、ただ 1 つの Durable Object。
@@ -59,6 +60,10 @@ export class Gate extends DurableObject<Env> {
         locked_until INTEGER NOT NULL
       );
       INSERT OR IGNORE INTO codes VALUES (0, 0, 0, 0);
+      CREATE TABLE IF NOT EXISTS feedback_sends (
+        subject TEXT NOT NULL,
+        sent_at INTEGER NOT NULL
+      );
     `);
     this.#addColumns();
   }
@@ -161,6 +166,20 @@ export class Gate extends DurableObject<Env> {
     if (this.ownerOf(tokenHash) !== subject) return false;
     this.#sql.exec("DELETE FROM registrations WHERE id = ? AND subject = ?", id, subject);
     return true;
+  }
+
+  /**
+   * フィードバックを 1 通送ってよいか。よければ数える。`tokenHash` がその人の登録でなければ `register`、
+   * 1 時間に送った数が `perHour` に届いていれば `tooMany`。
+   */
+  takeFeedbackTurn(tokenHash: string, subject: string, perHour: number): "ok" | "register" | "tooMany" {
+    if (this.ownerOf(tokenHash) !== subject) return "register";
+    const now = Date.now();
+    this.#sql.exec("DELETE FROM feedback_sends WHERE sent_at <= ?", now - HOUR_MS);
+    const { sent } = this.#sql.exec<{ sent: number }>("SELECT COUNT(*) AS sent FROM feedback_sends WHERE subject = ?", subject).one();
+    if (sent >= perHour) return "tooMany";
+    this.#sql.exec("INSERT INTO feedback_sends VALUES (?, ?)", subject, now);
+    return "ok";
   }
 
   /** その人の登録を、頼んだブラウザのものも含めて、すべてなくす。`tokenHash` がその人の登録でなければ、何もせずに false。 */

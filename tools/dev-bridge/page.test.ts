@@ -185,6 +185,100 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(link).toEqual(["https://github.com/QwerTayu/herdr-web-app/releases", "_blank", "noopener noreferrer"]);
   });
 
+  describe("Feedback", () => {
+    let folder: string;
+    beforeAll(() => {
+      folder = mkdtempSync(join(tmpdir(), "herdr-feedback-"));
+      writeFileSync(join(folder, "shot.png"), makePng(40, 30, noise));
+      writeFileSync(join(folder, "notes.txt"), "not an image");
+    });
+    afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+    /** Hub に送ったフォームの中身を覚え、Hub の代わりに `status` と `body` で答える。 */
+    async function answerFeedback(status: number, body = ""): Promise<() => Promise<unknown>> {
+      await page.evaluateOnNewDocument(`
+        const realFetch = window.fetch;
+        window.__feedback = [];
+        window.fetch = (url, init) => {
+          if (url === "/api/feedback" && init?.body instanceof FormData) {
+            window.__feedback.push([...init.body.entries()].map(([name, value]) =>
+              typeof value === "string" ? [name, value] : [name, value.type, value.size]));
+          }
+          return realFetch(url, init);
+        };
+      `);
+      await page.setRequestInterception(true);
+      page.on("request", (request) => {
+        if (request.url().endsWith("/api/feedback")) void request.respond({ status, contentType: "application/json", body });
+        else void request.continue();
+      });
+      return () => page.evaluate("window.__feedback");
+    }
+
+    async function openFeedback(viewport: Viewport) {
+      await openPage(viewport);
+      const sent = await answerFeedback(204);
+      await page.reload();
+      await page.locator("::-p-aria(Settings)").click();
+      await page.locator(".settings-nav ::-p-text(Feedback)").click();
+      await page.waitForSelector(".feedback textarea");
+      return sent;
+    }
+
+    test("文と画像と、添えることにした版を送ると、欄を空にしてお礼を出す。画像でないものは添えない", async () => {
+      const sent = await openFeedback(DEVICES.desktop);
+      await page.type(".feedback textarea", "パネルが切れる");
+      for (const file of ["shot.png", "notes.txt"]) {
+        const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator("::-p-text(Add image)").click()]);
+        await chooser.accept([join(folder, file)]);
+      }
+      await page.waitForSelector(".feedback-image img");
+      await page.waitForFunction('document.querySelector(".feedback")?.innerText.includes("Only images can be attached.")');
+      expect(await page.$$eval(".feedback-image", (nodes) => nodes.length)).toBe(1);
+      // テストの Chrome は HeadlessChrome と名乗るので、種類は決めずに、画面に出したものと送ったものを比べる。
+      const details = await page.$eval(".feedback-details", (node) => node.textContent ?? "");
+      const [, browserLabel = "", screenSize = ""] = /^Version [^ ]+ · (.+) · (\d+×\d+)$/.exec(details) ?? [];
+      expect(details.startsWith(`Version ${APP_VERSION} · `)).toBe(true);
+
+      await page.locator(".feedback .go").click();
+      await page.waitForFunction('document.querySelector(".feedback")?.innerText.includes("Sent. Thank you.")');
+      const [form] = (await sent()) as [unknown[]][];
+      expect(form?.map((entry) => entry.slice(0, 2))).toEqual([
+        ["text", "パネルが切れる"],
+        ["version", APP_VERSION],
+        ["browser", browserLabel],
+        ["screen", screenSize],
+        ["image", "image/png"],
+      ]);
+      expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value)).toBe("");
+      expect(await page.$(".feedback-image")).toBeNull();
+    });
+
+    test("添えないことにすると、文だけを送る。書きかけは、窓を閉じて開き直しても残る", async () => {
+      const sent = await openFeedback(DEVICES.iphone);
+      await page.type(".feedback textarea", "ok");
+      await page.locator(".feedback-about input").click();
+      expect(await page.$(".feedback-details")).toBeNull();
+      await page.keyboard.press("Escape");
+      await page.locator("::-p-aria(Settings)").click();
+      await page.locator(".settings-nav ::-p-text(Feedback)").click();
+      expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value)).toBe("ok");
+      await page.locator(".feedback .go").click();
+      await page.waitForFunction('document.querySelector(".feedback")?.innerText.includes("Sent. Thank you.")');
+      expect(await sent()).toEqual([[["text", "ok"]]]);
+    });
+  });
+
+  test("Feedback: この Hub で送れないときは、書いた文を残してわけを出す", async () => {
+    await openPage(DEVICES.desktop);
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(Feedback)").click();
+    await page.type(".feedback textarea", "keep me");
+    await page.locator(".feedback .go").click();
+    await page.waitForFunction('document.querySelector(".feedback")?.innerText.includes("Feedback isn\'t set up on this Hub.")');
+    expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value)).toBe("keep me");
+  });
+
   test.each([DEVICES.desktop, DEVICES.iphone])("一覧の終わりに、ビルドに埋め込んだ版を出す（幅 $width）", async (viewport) => {
     await openPage(viewport);
     await page.waitForSelector(".list .version");

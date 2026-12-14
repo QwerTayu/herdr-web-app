@@ -2,7 +2,7 @@ import { DisconnectedError, type Transport, type TransportReceiver } from "../pr
 import { thisBrowser } from "./browser-label.ts";
 
 // Hub と画面の間の約束。`GET /api/machines`、`GET /ws/<マシン名>`、`POST /api/register`、`POST /api/unregister`、
-// `POST /api/unregister-all`、`POST /api/browsers`、`POST /api/unregister-browser`。
+// `POST /api/unregister-all`、`POST /api/browsers`、`POST /api/unregister-browser`、`POST /api/feedback`。
 
 /** Hub が WebSocket を閉じるときの番号。ほかに 1000（向こうが終わった）、1011 と 1006（そのほか）がある。 */
 export const CLOSE = { hostKeyMismatch: 4001, loginRefused: 4002, unreachable: 4003, misconfigured: 4004 } as const;
@@ -92,6 +92,31 @@ export async function unregisterBrowser(id: string): Promise<UnregisterReply> {
   const path = "/api/unregister-browser";
   const response = await ask(path, { method: "POST", body: JSON.stringify({ id }) });
   if (response.ok) return { kind: "ok" };
+  return barredBy(path, response);
+}
+
+export type FeedbackReply =
+  | { readonly kind: "ok" }
+  | Barred
+  /** 1 時間に送れる数を越えた。 */
+  | { readonly kind: "tooMany" }
+  /** この Hub には、送る設定がない。 */
+  | { readonly kind: "off" }
+  /** Hub がメールを送れなかった。 */
+  | { readonly kind: "sendFailed" };
+
+/** Settings の Feedback に書いた文と画像を送る。 */
+export async function sendFeedback(form: FormData): Promise<FeedbackReply> {
+  const path = "/api/feedback";
+  // 画像を添えると大きいので、ほかより長く待つ。
+  const response = await fetch(path, { method: "POST", body: form, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+  if (response.ok) return { kind: "ok" };
+  if (response.status === 429) return { kind: "tooMany" };
+  if (response.status === 503 || response.status === 502) {
+    const { reason } = await readRefusal(response.clone());
+    if (reason === "feedbackOff") return { kind: "off" };
+    if (reason === "sendFailed") return { kind: "sendFailed" };
+  }
   return barredBy(path, response);
 }
 

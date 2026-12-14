@@ -53,15 +53,20 @@ async function send(path: string, sent: Sent = {}) {
   const { method = "GET", cookie = null, headers = {}, body, hub = main.hub, origin = ORIGIN } = sent;
   if (token) secrets.add(token);
   for (const [value] of cookie?.matchAll(/(?<==)[^;]+/g) ?? []) secrets.add(value);
+  // Node の FormData は、Worker の fetch にそのまま渡すと multipart にならない。ここでバイト列にする。
+  const multipart = body instanceof FormData ? new Response(body) : null;
+  const payload = multipart ? await multipart.arrayBuffer() : typeof body === "string" ? body : JSON.stringify(body);
+  const type = multipart?.headers.get("Content-Type");
   // `hub.fetch` は、手元で動かすための中継が、URL の https と Origin を書き換える。Worker に直に渡す。
   const response = await hub.getWorker().fetch(`${origin}${path}`, {
     method,
     headers: {
       ...(token === null ? {} : { "Cf-Access-Jwt-Assertion": token }),
       ...(cookie === null ? {} : { Cookie: cookie }),
+      ...(type ? { "Content-Type": type } : {}),
       ...headers,
     },
-    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body: payload }),
   });
   if (!response.webSocket) {
     expect(Object.fromEntries(response.headers)).toMatchObject({
@@ -175,9 +180,11 @@ beforeAll(async () => {
       box: { address: `127.0.0.1:${box.port}`, user: userInfo().username, hostKey: hostKey.publicKey },
     },
     SSH_KEY: login.privateKey,
+    FEEDBACK_FROM: "no-reply@hub.test",
+    FEEDBACK_TO: "me@mail.test",
   };
   secrets.add(phone.secret);
-  main = keep(await startHub({ vars, web }));
+  main = keep(await startHub({ vars, web, feedback: true }));
   mine = await newBrowser();
 }, 60_000);
 
@@ -768,6 +775,57 @@ describe("登録したブラウザの一覧と、1 つずつ外すこと", () =>
     // 一覧を読んだのも使ったうちなので、使った日は入る。
     expect(old.usedAt).toBeGreaterThan(0);
     expect((await send("/api/machines", { cookie: mine })).status).toBe(200);
+  });
+});
+
+describe("フィードバック", () => {
+  const tokenOf = (sub: string) => access.token({ claims: { sub } });
+  const feedback = (fields: Record<string, string | Blob> = { text: "パネルが切れる" }) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    return form;
+  };
+  const sendFeedback = (sent: Sent, body: FormData = feedback()) => post("/api/feedback", { ...sent, body });
+  const sentCount = async (sub: string) => Number((await sql("SELECT COUNT(*) AS n FROM feedback_sends WHERE subject = ?", sub))[0]?.n);
+
+  test("登録したブラウザから、文と画像を送れる。メールを送ったわけの記録に、書いた文は出ない", async () => {
+    const token = await tokenOf("writer");
+    const cookie = await newBrowser({ token });
+    const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+    const response = await sendFeedback({ cookie, token }, feedback({ text: "秘密の感想", version: "1.3.0", browser: "Chrome · macOS", screen: "1280×800", image: png }));
+    expect(response.status).toBe(204);
+    expect(await sentCount("writer")).toBe(1);
+    expect(main.hub.getLogs().map(({ message }) => message).join("\n")).not.toContain("秘密の感想");
+  });
+
+  test("1 人が 1 時間に送れるのは 10 通まで。形の違うものは数えない。ほかの人は送れる", async () => {
+    const token = await tokenOf("chatty");
+    const cookie = await newBrowser({ token });
+    expect((await sendFeedback({ cookie, token }, feedback({ text: " " }))).status).toBe(400);
+    for (let i = 0; i < 10; i++) expect((await sendFeedback({ cookie, token })).status).toBe(204);
+    const eleventh = await sendFeedback({ cookie, token });
+    expect([eleventh.status, await eleventh.json()]).toEqual([429, { reason: "tooMany" }]);
+    expect(await sentCount("chatty")).toBe(10);
+    // 1 時間たてば、また送れる。
+    await sql("UPDATE feedback_sends SET sent_at = sent_at - ? WHERE subject = ?", 60 * 60 * 1000, "chatty");
+    expect((await sendFeedback({ cookie, token })).status).toBe(204);
+    expect((await sendFeedback({ cookie: mine })).status).toBe(204);
+  });
+
+  test.each<[string, number, string, () => Promise<Sent>]>([
+    ["登録していないブラウザ", 403, "register", async () => ({ token: await tokenOf("stranger") })],
+    ["ほかの人の登録", 403, "register", async () => ({ cookie: mine, token: await tokenOf("stranger") })],
+    ["ログインしていない", 401, "signIn", async () => ({ cookie: mine, token: null })],
+    ["ほかのサイトから", 403, "foreignPage", async () => ({ cookie: mine, headers: { Origin: EVIL } })],
+  ])("%s からは断り、数えない", async (_, status, reason, sent) => {
+    const before = await sentCount("stranger");
+    const response = await sendFeedback(await sent());
+    expect([response.status, await response.json()]).toEqual([status, { reason }]);
+    expect(await sentCount("stranger")).toBe(before);
+  });
+
+  test("GET では受けない", async () => {
+    expect((await send("/api/feedback", { cookie: mine, headers: { Origin: ORIGIN } })).status).toBe(405);
   });
 });
 
