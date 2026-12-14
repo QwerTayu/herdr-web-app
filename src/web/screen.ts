@@ -7,6 +7,7 @@ import { afterComposing } from "./composition.ts";
 import { watchGlyphs } from "./glyph-fit.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
+import { textSize } from "./preferences.ts";
 import { findLinksInBuffer, pathCandidates } from "./terminal-links.ts";
 import { TouchScreen } from "./touch-screen.ts";
 import { takeTypedText } from "./typed-text.ts";
@@ -64,7 +65,6 @@ export const DISPLAY: Display = { fg: THEME.foreground, bg: THEME.background, cu
 /** 画面より前の行を、どれだけ遡れるか。つないだときに core からもらう行数も同じにする。 */
 export const HISTORY_LINES = 1000;
 
-const FONT_SIZE = 13;
 /** 縮めるときの、いちばん小さい文字。読めなくても、どこで何が動いているかはわかる。 */
 const MIN_FONT_SIZE = 2;
 
@@ -123,7 +123,7 @@ export class Screen {
     // Unicode の表を替える API に要る。
     allowProposedApi: true,
     fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", "Hiragino Sans", "Noto Sans CJK JP", monospace',
-    fontSize: FONT_SIZE,
+    fontSize: textSize.get(),
     scrollback: HISTORY_LINES,
     theme: THEME,
   });
@@ -225,7 +225,7 @@ export class Screen {
   #fitFont(): void {
     const { options, cols, rows } = this.#xterm;
     const scale = this.#showsWhole && this.#room ? Math.min(1, this.#room.cols / cols, this.#room.rows / rows) : 1;
-    let size = Math.ceil(FONT_SIZE * scale * 2) / 2;
+    let size = Math.ceil(textSize.get() * scale * 2) / 2;
     // 1 文字の大きさはピクセルに丸められるので、入るまで試す。
     for (;;) {
       options.fontSize = Math.max(MIN_FONT_SIZE, size);
@@ -280,7 +280,7 @@ export class Screen {
     let visible = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const fit = () => {
-      this.#xterm.options.fontSize = FONT_SIZE;
+      this.#xterm.options.fontSize = textSize.get();
       this.#room = (visible && this.#fit.proposeDimensions()) || null;
       this.#fitFont();
       this.#input.fitted(this.#room);
@@ -293,9 +293,17 @@ export class Screen {
       else fit();
     });
     observer.observe(container);
+    // 設定の窓で文字の大きさを変えたら、入る文字数も測り直して core に伝える。xterm は 1 文字の大きさを
+    // あとから測り直すので、字だけをすぐに変え、測るのは少し待ってから。すぐに測ると、前の字の幅で数えた大きさを送る。
+    const stopWatchingSize = textSize.subscribe((size) => {
+      this.#xterm.options.fontSize = size;
+      clearTimeout(timer);
+      timer = setTimeout(fit, FIT_DELAY_MS);
+    });
     return () => {
       clearTimeout(timer);
       observer.disconnect();
+      stopWatchingSize();
       this.#input.fitted(null);
     };
   }

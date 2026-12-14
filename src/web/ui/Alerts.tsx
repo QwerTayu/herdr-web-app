@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { alertsPlace } from "../preferences.ts";
 import { useStore } from "../store.ts";
 import type { Workspace } from "../workspace.ts";
 import { keepFocus } from "./focus.ts";
@@ -15,6 +16,7 @@ const SHOWN = 3;
  */
 export function Alerts({ workspace, go }: { workspace: Workspace; go: Go }) {
   const alerts = useStore(workspace.alerts.state);
+  const place = useStore(alertsPlace);
   const [expanded, expand] = useState(false);
   const isFew = alerts.length <= SHOWN;
   // 減って並べきれるようになったら、次に増えたときは、またまとめて始める。
@@ -26,7 +28,7 @@ export function Alerts({ workspace, go }: { workspace: Workspace; go: Go }) {
   const rest = alerts.length - shown.length;
   const hold = (on: boolean) => () => workspace.alerts.hold("pointer", on);
   return (
-    <div class="alerts" role="status" aria-label="Agent notices" onPointerEnter={hold(true)} onPointerLeave={hold(false)}>
+    <div class="alerts" data-place={place} role="status" aria-label="Agent notices" onPointerEnter={hold(true)} onPointerLeave={hold(false)}>
       {rest > 0 && (
         <button type="button" class="alert rest" onMouseDown={keepFocus} onClick={() => expand(true)}>
           +{rest} more

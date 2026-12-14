@@ -2880,6 +2880,27 @@ small {
   max-height: 50%;
 }
 
+/* 設定で上の中央を選んだとき。狭い画面では、上に幅いっぱいで出す。 */
+.alerts[data-place="top-center"] {
+  top: 14px;
+  bottom: auto;
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+[data-wide="false"] .alerts[data-place="top-center"] {
+  top: 10px;
+  left: calc(10px + var(--left));
+  right: calc(10px + var(--right));
+  transform: none;
+}
+
+.workspace > .alerts[data-place="top-center"] {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  bottom: auto;
+}
+
 .alert {
   flex: none;
   display: flex;
@@ -3173,5 +3194,138 @@ small {
   .browser-row .remove,
   .remove-all {
     min-height: 44px;
+  }
+}
+
+.settings-pane > p + p,
+.settings-pane > p.muted {
+  margin-top: 8px;
+}
+
+/* 知らせの場所。押せる札に、帯が出る場所の絵を入れる。 */
+.place-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.place-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.place-choice:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.place-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.place-choice input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.place-picture {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 64px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.place-picture i {
+  position: absolute;
+  width: 46%;
+  height: 10px;
+  border-radius: 3px;
+  background: #3a2a2a;
+  border-left: 3px solid var(--blocked);
+}
+
+.place-picture i + i {
+  background: #23303d;
+  border-left-color: var(--done);
+}
+
+.place-picture[data-place="bottom-right"] i {
+  right: 5px;
+  bottom: 5px;
+}
+
+.place-picture[data-place="bottom-right"] i + i {
+  bottom: 18px;
+}
+
+.place-picture[data-place="top-center"] i {
+  left: 27%;
+  top: 5px;
+}
+
+.place-picture[data-place="top-center"] i + i {
+  top: 18px;
+}
+
+/* 端末の文字の大きさ。 */
+.text-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.text-size > button:not(.link) {
+  min-width: 36px;
+  height: 32px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 15px;
+}
+
+.text-size > button:disabled {
+  color: var(--dim);
+}
+
+.text-size output {
+  min-width: 5ch;
+  text-align: center;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.text-preview {
+  margin-top: 10px;
+  padding: 6px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--mono);
+  color: var(--fg);
+}
+
+.about-version {
+  font-size: 15px;
+  color: var(--fg);
+}
+
+@media (any-pointer: coarse) {
+  .text-size > button:not(.link) {
+    min-width: 44px;
+    height: 44px;
   }
 }

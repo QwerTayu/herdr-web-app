@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App } from "../app.ts";
 import type { Browsers, RegisteredBrowser } from "../hub.ts";
+import { type AlertsPlace, alertsPlace, TEXT_SIZE, textSize } from "../preferences.ts";
 import { browserDates, browserName, sortBrowsers } from "../registered.ts";
+import { useStore } from "../store.ts";
+import { APP_VERSION } from "../version.ts";
 import { trapTab } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { Ask } from "./Registration.tsx";
 
-// 設定の窓。区画を左に並べ、右に中身を出す。狭い画面では、下から出る全面のシートにする。
-// 今の区画は Browsers だけ。知らせの位置・文字の大きさ・版の区画は、あとで足す。
+// 設定の窓。区画を左に並べ、右に中身を出す。狭い画面では、下から出る全面のシートにし、区画は上に横に並べる。
+// Browsers のほかは、このブラウザだけの設定（preferences.ts）。
 
 /** 左の側面の終わりに置く、開くボタンと窓。 */
 export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
@@ -29,7 +32,17 @@ export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
   );
 }
 
+const SECTIONS = [
+  { key: "browsers", label: "Browsers" },
+  { key: "notices", label: "Notices" },
+  { key: "text", label: "Text size" },
+  { key: "about", label: "About" },
+] as const;
+
+type Section = (typeof SECTIONS)[number]["key"];
+
 function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close: () => void }) {
+  const [section, setSection] = useState<Section>("browsers");
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => root.current?.focus({ preventScroll: true }), []);
   // 押したボタンが消えるか使えなくなると、フォーカスは body に落ちる。そこで打たれた Esc と Tab も、窓が受ける。
@@ -67,13 +80,22 @@ function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close
         </header>
         <div class="settings-body">
           <nav class="settings-nav" aria-label="Sections">
-            <button type="button" aria-current="true">
-              Browsers
-            </button>
+            {SECTIONS.map(({ key, label }) => (
+              <button key={key} type="button" aria-current={key === section} onClick={() => setSection(key)}>
+                {label}
+              </button>
+            ))}
           </nav>
-          <section class="settings-pane" aria-labelledby="settings-browsers">
-            <h3 id="settings-browsers">Registered browsers</h3>
-            <BrowserList app={app} />
+          <section class="settings-pane" aria-labelledby={`settings-${section}`}>
+            {section === "browsers" && (
+              <>
+                <h3 id="settings-browsers">Registered browsers</h3>
+                <BrowserList app={app} />
+              </>
+            )}
+            {section === "notices" && <NoticePlace />}
+            {section === "text" && <TextSize />}
+            {section === "about" && <About />}
           </section>
         </div>
       </div>
@@ -200,5 +222,78 @@ function AskOne({ app, row, onCancel, onRemoved }: AskOneProps) {
         Remove
       </button>
     </div>
+  );
+}
+
+const PLACES: readonly { readonly value: AlertsPlace; readonly label: string }[] = [
+  { value: "bottom-right", label: "Bottom right" },
+  { value: "top-center", label: "Top center" },
+];
+
+/** 見ていない端末の知らせを出す場所。選ぶと、出ている帯もすぐに動く。 */
+function NoticePlace() {
+  const place = useStore(alertsPlace);
+  return (
+    <>
+      <h3 id="settings-notices">Where notices appear</h3>
+      <div class="place-choices" role="radiogroup" aria-labelledby="settings-notices">
+        {PLACES.map(({ value, label }) => (
+          <label key={value} class="place-choice">
+            <input type="radio" name="alerts-place" value={value} checked={place === value} onChange={() => alertsPlace.set(value)} />
+            <span>{label}</span>
+            {/* 帯が出る場所の絵。 */}
+            <span class="place-picture" data-place={value} aria-hidden="true">
+              <i />
+              <i />
+            </span>
+          </label>
+        ))}
+      </div>
+      <p class="muted">Shown when an agent in a terminal you aren't viewing waits for input or finishes.</p>
+    </>
+  );
+}
+
+/** 端末の文字の大きさ。変えると、開いている端末がすぐに描き直される。 */
+function TextSize() {
+  const size = useStore(textSize);
+  return (
+    <>
+      <h3 id="settings-text">Terminal text size</h3>
+      <div class="text-size">
+        <button type="button" aria-label="Smaller" disabled={size <= TEXT_SIZE.min} onClick={() => textSize.set(size - 1)}>
+          −
+        </button>
+        <output aria-live="polite">{size} px</output>
+        <button type="button" aria-label="Larger" disabled={size >= TEXT_SIZE.max} onClick={() => textSize.set(size + 1)}>
+          +
+        </button>
+        {size !== TEXT_SIZE.initial && (
+          <button type="button" class="link" onClick={() => textSize.set(TEXT_SIZE.initial)}>
+            Reset to {TEXT_SIZE.initial} px
+          </button>
+        )}
+      </div>
+      <div class="text-preview" style={{ fontSize: `${size}px` }} aria-hidden="true">
+        ~ $ npm run check
+      </div>
+      <p class="muted">Only in this browser. Markdown, PDF and other viewers keep their own size.</p>
+    </>
+  );
+}
+
+const RELEASES = "https://github.com/QwerTayu/herdr-web-app/releases";
+
+function About() {
+  return (
+    <>
+      <h3 id="settings-about">About</h3>
+      <p class="about-version">Version {APP_VERSION}</p>
+      <p>
+        <a class="link" href={RELEASES} target="_blank" rel="noopener noreferrer">
+          What's new (GitHub releases)
+        </a>
+      </p>
+    </>
   );
 }

@@ -152,6 +152,46 @@ describe.skipIf(!existsSync(CHROME))("見ていない端末の知らせ", { time
     await until(async () => (await alerts()).length === 0);
   });
 
+  /** 設定の窓で、知らせの場所を上の中央にする。 */
+  async function chooseTopCenter(): Promise<void> {
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(Notices)").click();
+    await page.locator("::-p-text(Top center)").click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction('!document.querySelector(".settings")');
+  }
+
+  test("設定で上の中央を選ぶと、端末の側の上の真ん中に出る。開き直しても続く", async () => {
+    await openPage(DEVICES.desktop);
+    await chooseTopCenter();
+    status("t2", "blocked", "Allow Bash?");
+    await until(async () => (await alerts()).length > 0);
+    const place = () =>
+      page.$eval(".alerts", (item) => {
+        const box = item.getBoundingClientRect();
+        const stage = document.querySelector(".stage")?.getBoundingClientRect();
+        return stage && { top: box.top - stage.top, center: Math.round(box.left + box.width / 2 - (stage.left + stage.width / 2)) };
+      });
+    expect(await place()).toEqual({ top: 14, center: 0 });
+
+    await page.reload();
+    await page.waitForSelector('[data-space="web"]');
+    expect(await page.evaluate('localStorage.getItem("herdr-web-app.alerts-place")')).toBe('"top-center"');
+  });
+
+  test("iPhone の一覧で上の中央を選ぶと、画面の上に幅いっぱいで出る", async () => {
+    await openPage(DEVICES.iphone);
+    await page.locator(".back").click();
+    await chooseTopCenter();
+    status("t3", "blocked", "Allow Bash?");
+    await until(async () => (await alerts()).length > 0);
+    const box = await page.$eval(".alerts", (item) => {
+      const { left, right, top } = item.getBoundingClientRect();
+      return { left, right: innerWidth - right, top };
+    });
+    expect(box).toEqual({ left: 10, right: 10, top: 10 });
+  });
+
   test("iPhone の一覧でも、画面の下に幅いっぱいで出て、押すとその端末を開く", async () => {
     await openPage(DEVICES.iphone);
     await page.locator(".back").click();

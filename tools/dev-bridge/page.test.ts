@@ -141,6 +141,50 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => line.typed(channel) === "ls");
   });
 
+  test("設定で端末の文字を大きくすると、すぐに描き直して入る文字数を core に伝え、開き直しても続く", async () => {
+    await openPage(DEVICES.desktop);
+    // core は、頼まれた大きさに合わせる。合っているときだけ、画面の大きさが変わったら伝え直す。
+    const fitted = async () => {
+      const attach = await until(() => line.attaches.find((attach) => attach.terminal === "t1" && !answered.has(attach)));
+      answered.add(attach);
+      attach.accept({ cols: attach.cols, rows: attach.rows });
+      line.data(attach.channel, "$ ");
+      return attach;
+    };
+    await page.locator('[data-address="t1"]').click();
+    const first = await fitted();
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(Text size)").click();
+    await page.locator("::-p-aria(Larger)").click();
+    await page.waitForFunction('document.querySelector(".text-size output")?.textContent === "14 px"');
+    // 大きい文字では、同じ広さに入る文字が減る。選んで使っている端末なので、つなぎ直さずに大きさを伝える。
+    // この偽の core は、伝えた大きさに変えたと知らせ返さないので、1 回だけ確かめる。
+    const second = await until(() => line.frames.find((frame) => frame.channel === first.channel && frame.kind === "resize"));
+    if (second?.kind !== "resize") throw new Error("not a resize");
+    expect(second.cols).toBeLessThan(first.cols);
+    expect(second.rows).toBeLessThan(first.rows);
+    expect(await page.evaluate('localStorage.getItem("herdr-web-app.text-size")')).toBe("14");
+
+    await page.reload();
+    expect((await fitted()).cols).toBe(second.cols);
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(Text size)").click();
+    await page.waitForFunction('document.querySelector(".text-size output")?.textContent === "14 px"');
+    await page.locator("::-p-text(Reset to 13 px)").click();
+    await page.waitForFunction('document.querySelector(".text-size output")?.textContent === "13 px"');
+    expect(await page.evaluate('localStorage.getItem("herdr-web-app.text-size")')).toBeNull();
+  });
+
+  test("設定の About に版と、GitHub の Releases を新しいタブで開くリンクがある", async () => {
+    await openPage(DEVICES.iphone);
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(About)").click();
+    await page.waitForSelector(".about-version");
+    expect(await page.$eval(".about-version", (node) => node.textContent)).toBe(`Version ${APP_VERSION}`);
+    const link = await page.$eval(".settings-pane a", (node) => [node.getAttribute("href"), node.getAttribute("target"), node.getAttribute("rel")]);
+    expect(link).toEqual(["https://github.com/QwerTayu/herdr-web-app/releases", "_blank", "noopener noreferrer"]);
+  });
+
   test.each([DEVICES.desktop, DEVICES.iphone])("一覧の終わりに、ビルドに埋め込んだ版を出す（幅 $width）", async (viewport) => {
     await openPage(viewport);
     await page.waitForSelector(".list .version");
