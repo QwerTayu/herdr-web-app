@@ -1,41 +1,29 @@
 import { useRef, useState } from "preact/hooks";
 import type { App } from "../app.ts";
 import { thisBrowser } from "../browser-label.ts";
+import type { FeedbackProblem } from "../feedback-draft.ts";
 import { type Picked, filesIn, prepare } from "../prepare.ts";
-import { Store, useStore } from "../store.ts";
+import { useStore } from "../store.ts";
 import { APP_VERSION } from "../version.ts";
 import { Icon } from "./Icon.tsx";
 
 // Settings の Feedback。書いた文と画像を Hub に送り、Hub が問い合わせのアドレスへメールで送る。
 // 返信は受けない（2026-12-14 にユーザーと決めた）。画像は端末に送るときと同じく、撮った場所などの記録を落とし、
 // 大きければ縮めてから送る。Hub の 1 回のリクエストの CPU 時間を小さく保つためでもある。
+// 書きかけと送っているかどうかは、区画を替えても、窓を閉じても残るように、App が持つ（feedback-draft.ts）。
 
 /** Hub の src/hub/feedback.ts の FEEDBACK_LIMITS と合わせる。 */
 const MAX_IMAGES = 3;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT = 10_000;
 
-type Attached = { readonly id: number; readonly blob: Blob; readonly url: string };
-
-type Draft = { readonly text: string; readonly about: boolean; readonly images: readonly Attached[] };
-
-/** 書きかけ。区画を替えても、窓を閉じても、ページを開いている間は残す。 */
-const draft = new Store<Draft>({ text: "", about: true, images: [] });
-let nextId = 0;
-
-type Step =
-  | { readonly kind: "writing" }
-  | { readonly kind: "sending" }
-  | { readonly kind: "sent" }
-  | { readonly kind: "problem"; readonly text: string };
-
-const PROBLEMS = {
+const PROBLEMS: Readonly<Record<FeedbackProblem, string>> = {
   badRequest: "The Hub couldn't read this feedback.",
   tooMany: "You've sent 10 in the last hour. Try again later.",
   off: "Feedback isn't set up on this Hub.",
   sendFailed: "The Hub couldn't send the email. Try again later.",
   noAnswer: "No answer from the Hub. Try again.",
-} as const;
+};
 
 /** 添えるかどうかを選べる、版・ブラウザの種類・窓の大きさ。 */
 function about() {
@@ -43,20 +31,17 @@ function about() {
 }
 
 export function Feedback({ app }: { app: App }) {
-  const { text, about: includesAbout, images } = useStore(draft);
-  const [step, setStep] = useState<Step>({ kind: "writing" });
+  const draft = app.feedback;
+  const { text, about: includesAbout, images, step } = useStore(draft.state);
   const [notice, setNotice] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  /** 人が書き直した。前に送った結果は消す。 */
-  const set = (patch: Partial<Draft>) => {
-    draft.set({ ...draft.get(), ...patch });
-    setStep((now) => (now.kind === "sending" ? now : { kind: "writing" }));
-  };
   const sending = step.kind === "sending";
 
   const attach = async (picked: readonly Picked[]) => {
     setNotice(null);
-    const room = MAX_IMAGES - draft.get().images.length;
+    // 作っている間に、この下書きを送り終えるか捨てたら、足さない。
+    const add = draft.adder();
+    const room = MAX_IMAGES - draft.state.get().images.length;
     if (picked.length > room) setNotice(`Up to ${MAX_IMAGES} images.`);
     for (const one of picked.slice(0, Math.max(0, room))) {
       const prepared = await prepare(one, new Date());
@@ -75,37 +60,18 @@ export function Feedback({ app }: { app: App }) {
         continue;
       }
       const blob = new Blob([prepared.bytes.slice()], { type: prepared.remadeAs });
-      const now = draft.get();
-      if (now.images.length >= MAX_IMAGES) break;
-      set({ images: [...now.images, { id: nextId++, blob, url: URL.createObjectURL(blob) }] });
+      if (draft.state.get().images.length >= MAX_IMAGES || !add(blob)) break;
     }
   };
 
-  const remove = (id: number) => {
-    const gone = draft.get().images.find((image) => image.id === id);
-    if (gone) URL.revokeObjectURL(gone.url);
-    set({ images: draft.get().images.filter((image) => image.id !== id) });
-  };
-
-  const submit = async (event: Event) => {
+  const submit = (event: Event) => {
     event.preventDefault();
-    if (text.trim() === "" || sending) return;
-    const form = new FormData();
-    form.append("text", text);
-    if (includesAbout) for (const [name, value] of Object.entries(about())) form.append(name, value);
-    for (const { blob } of images) form.append("image", blob);
-    setStep({ kind: "sending" });
-    const result = await app.sendFeedback(form);
-    if (result === "barred") return;
-    if (result !== "sent") return setStep({ kind: "problem", text: PROBLEMS[result] });
-    for (const image of draft.get().images) URL.revokeObjectURL(image.url);
-    draft.set({ text: "", about: draft.get().about, images: [] });
-    setStep({ kind: "sent" });
+    void draft.send(about(), (form) => app.sendFeedback(form));
   };
 
   const shown = about();
   return (
-    <form class="feedback" onSubmit={(event) => void submit(event)}>
+    <form class="feedback" onSubmit={submit}>
       <h3 id="settings-feedback">Send feedback</h3>
       <textarea
         aria-labelledby="settings-feedback"
@@ -114,7 +80,7 @@ export function Feedback({ app }: { app: App }) {
         rows={5}
         placeholder="What happened, or what would you like?"
         disabled={sending}
-        onInput={(event) => set({ text: event.currentTarget.value })}
+        onInput={(event) => draft.edit({ text: event.currentTarget.value })}
         onPaste={(event) => {
           const files = event.clipboardData ? filesIn(event.clipboardData) : [];
           if (files.length === 0) return;
@@ -131,7 +97,7 @@ export function Feedback({ app }: { app: App }) {
         {images.map(({ id, url }, index) => (
           <span key={id} class="feedback-image">
             <img src={url} alt={`Image ${index + 1}`} />
-            <button type="button" aria-label={`Remove image ${index + 1}`} disabled={sending} onClick={() => remove(id)}>
+            <button type="button" aria-label={`Remove image ${index + 1}`} disabled={sending} onClick={() => draft.remove(id)}>
               <Icon name="close" />
             </button>
           </span>
@@ -160,7 +126,7 @@ export function Feedback({ app }: { app: App }) {
         </p>
       )}
       <label class="feedback-about">
-        <input type="checkbox" checked={includesAbout} disabled={sending} onChange={(event) => set({ about: event.currentTarget.checked })} />
+        <input type="checkbox" checked={includesAbout} disabled={sending} onChange={(event) => draft.edit({ about: event.currentTarget.checked })} />
         <span>Include the version and browser</span>
       </label>
       {includesAbout && (
@@ -173,7 +139,7 @@ export function Feedback({ app }: { app: App }) {
           {sending ? "Sending…" : "Send"}
         </button>
         <p role="status" class={step.kind === "problem" ? "problem" : "muted"}>
-          {step.kind === "sent" ? "Sent. Thank you." : step.kind === "problem" ? step.text : "Replies can't be sent back to you."}
+          {step.kind === "sent" ? "Sent. Thank you." : step.kind === "problem" ? PROBLEMS[step.problem] : "Replies can't be sent back to you."}
         </p>
       </div>
     </form>

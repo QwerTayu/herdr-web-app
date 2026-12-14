@@ -1,4 +1,5 @@
 import { forgetAgentChecks } from "./agents.ts";
+import { FeedbackDraft, type FeedbackResult } from "./feedback-draft.ts";
 import {
   type Barred,
   type Browsers,
@@ -89,6 +90,8 @@ export class App {
   #idling: ReturnType<typeof setTimeout> | undefined;
   /** 外せたかどうかが、まだわからないもの。答えが届かなくても、Hub では外れていることがある。ページを開き直すと忘れる。 */
   #unregistering: Unregistering | null = null;
+  /** Settings の Feedback の書きかけ。入れてもらえなくなったら、端末の中身と一緒に捨てる。 */
+  readonly feedback = new FeedbackDraft();
 
   /** `wide` は、端末を分けて並べる広さがあるか。 */
   constructor(wide: Readable<boolean>, createScreen?: (input: ScreenInput) => Screen) {
@@ -179,7 +182,7 @@ export class App {
   }
 
   /** フィードバックを送る。入れてもらえなければ、その画面に移って `barred`。Hub に届かなければ `noAnswer`。 */
-  async sendFeedback(form: FormData): Promise<"sent" | "badRequest" | "tooMany" | "off" | "sendFailed" | "noAnswer" | "barred"> {
+  async sendFeedback(form: FormData): Promise<FeedbackResult> {
     const reply = await sendFeedback(form).catch(() => null);
     if (reply === null) return "noAnswer";
     switch (reply.kind) {
@@ -341,12 +344,13 @@ export class App {
   }
 
   /**
-   * 接続と、端末の中身・名前・フォルダをすべて捨てて、`screen` を見せる。
+   * 接続と、端末の中身・名前・フォルダと、Feedback の書きかけをすべて捨てて、`screen` を見せる。
    * このブラウザの登録を外すように頼まれていて、登録がなくなっていたら、ログアウトもする。
    */
   #leave(why: Barred, screen = screenFor(why, this.#unregistering?.browsers)): void {
     const state = this.#state.get();
     if (state.kind !== "ready") return;
+    this.feedback.reset();
     const signsOut = why.kind === "registrationNeeded" && this.#unregistering?.browsers === "this";
     this.#unregistering = null;
     if (why.kind === "registrationNeeded") {

@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import puppeteer, { type Browser, type FileChooser, type Page, type Viewport } from "puppeteer-core";
+import puppeteer, { type Browser, type FileChooser, type HTTPRequest, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { type Attach, FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
@@ -217,15 +217,35 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       return () => page.evaluate("window.__feedback");
     }
 
+    /** Hub の代わりに、/api/feedback の答えを、返した関数を呼ぶまで待たせる。 */
+    async function holdFeedback(): Promise<(status: number) => Promise<void>> {
+      const held: HTTPRequest[] = [];
+      await page.setRequestInterception(true);
+      page.on("request", (request) => {
+        if (request.url().endsWith("/api/feedback")) held.push(request);
+        else void request.continue();
+      });
+      return async (status) => {
+        const request = await until(() => held.shift());
+        await request.respond({ status, contentType: "application/json", body: "" });
+      };
+    }
+
+    async function showFeedback() {
+      await page.locator("::-p-aria(Settings)").click();
+      await page.locator(".settings-nav ::-p-text(Feedback)").click();
+      await page.waitForSelector(".feedback textarea");
+    }
+
     async function openFeedback(viewport: Viewport, status = 204, body = "") {
       await openPage(viewport);
       const sent = await answerFeedback(status, body);
       await page.reload();
-      await page.locator("::-p-aria(Settings)").click();
-      await page.locator(".settings-nav ::-p-text(Feedback)").click();
-      await page.waitForSelector(".feedback textarea");
+      await showFeedback();
       return sent;
     }
+
+    const feedbackText = () => page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value);
 
     test("文と画像と、添えることにした版を送ると、欄を空にしてお礼を出す。画像でないものは添えない", async () => {
       const sent = await openFeedback(DEVICES.desktop);
@@ -272,6 +292,48 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await page.waitForSelector(".feedback-send .problem");
       expect(await page.$eval(".feedback-send .problem", (node) => node.textContent)).toBe("The Hub couldn't read this feedback.");
       expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).value)).toBe("keep me");
+    });
+
+    test("送る間に区画を移って戻っても、Send は押せないまま。送り終えたら欄を空にしてお礼を出す", async () => {
+      await openPage(DEVICES.desktop);
+      const answer = await holdFeedback();
+      await showFeedback();
+      await page.type(".feedback textarea", "once");
+      await page.locator(".feedback .go").click();
+      await page.waitForFunction('document.querySelector(".feedback .go")?.textContent === "Sending…"');
+      await page.locator(".settings-nav ::-p-text(About)").click();
+      await page.locator(".settings-nav ::-p-text(Feedback)").click();
+      await page.waitForSelector(".feedback textarea");
+      expect(await page.$eval(".feedback .go", (node) => [(node as HTMLButtonElement).disabled, node.textContent])).toEqual([true, "Sending…"]);
+      expect(await page.$eval(".feedback textarea", (node) => (node as HTMLTextAreaElement).disabled)).toBe(true);
+      await answer(204);
+      await page.waitForFunction('document.querySelector(".feedback")?.innerText.includes("Sent. Thank you.")');
+      expect(await feedbackText()).toBe("");
+    });
+
+    test("登録がなくなったら、書きかけと添えた画像を捨てる。登録し直して開いても残っていない", async () => {
+      await openPage(DEVICES.desktop);
+      await showFeedback();
+      await page.type(".feedback textarea", "private");
+      const [chooser] = await Promise.all([page.waitForFileChooser(), page.locator("::-p-text(Add image)").click()]);
+      await chooser.accept([join(folder, "shot.png")]);
+      const image = await page.waitForSelector(".feedback-image img");
+      const url = await image?.evaluate((node) => (node as HTMLImageElement).src);
+      // ほかのタブで、このブラウザの登録を外してから、登録し直した。
+      await page.evaluate('new BroadcastChannel("herdr-web-app").postMessage({ kind: "registrationNeeded" })');
+      await page.waitForSelector(".registration");
+      await page.evaluate('new BroadcastChannel("herdr-web-app").postMessage({ kind: "registered" })');
+      await showFeedback();
+      expect(await feedbackText()).toBe("");
+      expect(await page.$(".feedback-image")).toBeNull();
+      const loads = (src: string) =>
+        new Promise<string>((resolve) => {
+          const probe = new Image();
+          probe.onload = () => resolve("shown");
+          probe.onerror = () => resolve("gone");
+          probe.src = src;
+        });
+      expect(await page.evaluate(loads, url ?? "")).toBe("gone");
     });
 
     test("添えないことにすると、文だけを送る。書きかけは、窓を閉じて開き直しても残る", async () => {
