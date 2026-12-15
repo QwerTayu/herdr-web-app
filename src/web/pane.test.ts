@@ -658,6 +658,19 @@ describe("打つ", () => {
     expect(socket.typed(second.channel)).toBe("c");
   });
 
+  test("Backspace は xterm と同じく DEL を送り、Ctrl を付けると BS、Alt を付けると前に ESC を足す", async () => {
+    const typed = await typedAfter("", () => {
+      pane.keys.press("backspace");
+      arm(CTRL);
+      pane.keys.press("backspace");
+      arm(ALT);
+      pane.keys.press("backspace");
+      arm(BOTH);
+      pane.keys.press("backspace");
+    });
+    expect(typed).toBe("\x7f\b\x1b\x7f\x1b\b");
+  });
+
   describe("PageUp と PageDown", () => {
     /** 45 桁 30 行の画面に、100 行を出してある。 */
     const history = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\r\n");

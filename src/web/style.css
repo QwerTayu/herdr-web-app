@@ -1433,10 +1433,35 @@ small {
   --count: 3;
 }
 
-/* 固定のボタンが 4 つのとき、狭い画面でめくる所が狭くなりすぎないよう、ボタンを細くする。 */
+/* 固定のボタンが 4 つ以上のとき、狭い画面でめくる所が狭くなりすぎないよう、ボタンを細くする。 */
 .keys:has(.fixed > :nth-child(4)) {
   --key: clamp(28px, 8.6vw, 60px);
   --count: 4;
+}
+
+.keys:has(.fixed > :nth-child(5)) {
+  --key: clamp(26px, 8vw, 60px);
+  --count: 5;
+}
+
+/* 幅が 320 ピクセルの iPhone では、固定のボタンが 5 つあると、間を詰めないと並ばない。 */
+@media (max-width: 340px) {
+  .keys:has(.fixed > :nth-child(5)) {
+    --fixed: calc(5 * (var(--key) + 2px) + 8px);
+  }
+
+  .fixed:has(> :nth-child(5)) {
+    gap: 2px;
+    padding-left: 4px;
+  }
+
+  .fixed:has(> :nth-child(5)) .shift {
+    gap: 0;
+  }
+
+  .fixed:has(> :nth-child(5)) .shift svg {
+    width: 13px;
+  }
 }
 
 .keys button {
@@ -1553,6 +1578,17 @@ small {
   .page button {
     min-width: 26px;
     font-size: 11.5px;
+  }
+}
+
+/* 幅が 320 ピクセルの iPhone で、固定のボタンが 5 つあるとき。 */
+@container (max-width: 170px) {
+  .page {
+    gap: 2px;
+  }
+
+  .page button {
+    min-width: 24px;
   }
 }
 

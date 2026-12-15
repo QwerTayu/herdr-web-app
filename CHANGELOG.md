@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A **Backspace** key on the touch key bar, left of Enter. Hold it down and it keeps deleting.
+
 ### Changed
 
 - The **Settings** button beside "Herdr" shows a gear instead of sliders.

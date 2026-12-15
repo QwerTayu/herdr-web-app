@@ -1,8 +1,8 @@
-import { type Arrow, encodeKey, encodeText, type Modifiers, type NamedKey } from "./keys.ts";
+import { encodeKey, encodeText, type Modifiers, type NamedKey } from "./keys.ts";
 import type { Screen } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
 
-/** 矢印を押したままにして、繰り返し始めるまでと、繰り返す間。 */
+/** 矢印や Backspace を押したままにして、繰り返し始めるまでと、繰り返す間。 */
 const REPEAT_DELAY_MS = 400;
 const REPEAT_MS = 70;
 
@@ -50,8 +50,8 @@ export class BarKeys {
     this.#afterComposing(() => this.#send(encodeText(character, { ...this.#takeModifiers(), ctrl: true })));
   }
 
-  /** 矢印を押したままにする。Ctrl と Alt は、離すまで付く。返した関数を呼ぶか、送れなくなるか、端末が替わると止まる。 */
-  hold(key: Arrow): () => void {
+  /** 矢印や Backspace を押したままにする。Ctrl と Alt は、離すまで付く。返した関数を呼ぶか、送れなくなるか、端末が替わると止まる。 */
+  hold(key: NamedKey): () => void {
     this.#stopHolding();
     let held = true;
     let timer: ReturnType<typeof setTimeout> | undefined;

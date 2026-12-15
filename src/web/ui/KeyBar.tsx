@@ -9,6 +9,7 @@ import { ArrowPad } from "./ArrowPad.tsx";
 import { takeEdgeTouch } from "./edge-touch.ts";
 import { useFilePicker } from "./Files.tsx";
 import { isTyping, keepFocus } from "./focus.ts";
+import { HoldKey } from "./HoldKey.tsx";
 import { Icon } from "./Icon.tsx";
 import { ViewerKeys } from "./ViewerView.tsx";
 import { WriteField } from "./WriteField.tsx";
@@ -209,6 +210,11 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
         </div>
         {!writing && notice}
         <div class="fixed">
+          {!writing && (
+            <HoldKey keys={keys} name="backspace" label="Backspace" disabled={offline}>
+              <Icon name="backspace" />
+            </HoldKey>
+          )}
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
           {!writing && <Key label="Shift+Enter" face={<ShiftEnter />} disabled={offline} press={() => keys.press("shiftEnter")} />}
           <Key
