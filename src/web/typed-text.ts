@@ -32,8 +32,11 @@ const NOT_TYPED = /^(history|deleteBy|insertFrom(Paste|Drop|Yank))/;
 
 const DELETE = "\x7f";
 
-/** 開いた xterm の入力欄に入った文字を、xterm の代わりに、打ったものとして送る。 */
-export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTextAreaElement): void {
+/**
+ * 開いた xterm の入力欄に入った文字を、xterm の代わりに、打ったものとして送る。
+ * 返した関数は、帯のキーのように、入力欄を通さずに端末に打ったときに呼ぶ。入力欄に残る文字は、もう端末の終わりにない。
+ */
+export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTextAreaElement): () => void {
   const core = (xterm as unknown as XtermInternals)._core;
   let edit: Edit | null = null;
   /** 入力欄の終わりの、端末の終わりにも打ってある文字。この中が書き換わったら、端末でも打ち直す。 */
@@ -106,6 +109,9 @@ export function takeTypedText(xterm: Xterm, element: HTMLElement, field: HTMLTex
   const keydown = helper.keydown.bind(helper);
   // 変換中のキーは、どれも IME のもの。xterm は、番号が 229 でなければ端末に送る。
   helper.keydown = (event) => !event.isComposing && keydown(event);
+  return () => {
+    shared = "";
+  };
 }
 
 type Difference = { readonly removed: number; readonly inserted: readonly string[]; readonly tail: readonly string[] };

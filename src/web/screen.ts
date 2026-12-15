@@ -132,6 +132,8 @@ export class Screen {
   #source: AttachStream | null = null;
   /** セルからはみ出す字形を縮める見張りを止める。 */
   #stopWatchingGlyphs: (() => void) | null = null;
+  /** 入力欄を通さずに端末に打ったことを、入力欄の文字を送るところ（typed-text.ts）に伝える。開くまでは、入力欄がない。 */
+  #typedOutside = () => {};
 
   constructor(input: ScreenInput) {
     this.#input = input;
@@ -260,6 +262,11 @@ export class Screen {
     this.#xterm.scrollToBottom();
   }
 
+  /** 帯のキーで、入力欄を通さずに端末に打った。入力欄に残る文字を変換し直しても、端末では打ち直さない。 */
+  typedOutside(): void {
+    this.#typedOutside();
+  }
+
   /** 画面 1 枚分ずつ遡るか、戻る。ここでは動かさず、プログラムに任せるものなら false。 */
   scrollHistory(pages: number): boolean {
     if (this.#scrollsItself) return false;
@@ -348,7 +355,7 @@ export class Screen {
       },
       { capture: true },
     );
-    takeTypedText(this.#xterm, element, textarea);
+    this.#typedOutside = takeTypedText(this.#xterm, element, textarea);
     // プログラムが頼むと（1003）、xterm はマウスが上を通っただけでも報告する。打鍵と同じく、端末の大きさを変えてしまう。
     const pass = (event: MouseEvent) => {
       const reported = this.#xterm.modes.mouseTrackingMode === "any";

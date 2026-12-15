@@ -12,7 +12,7 @@ const PAGES: Partial<Readonly<Record<NamedKey, number>>> = { pageUp: -1, pageDow
 
 /** 帯のキー。Ctrl と Alt は、押しておくと、次に押すキーか、次に打つ 1 文字に付く。変換中に押すと、決まった文字のあとに付く。 */
 export class BarKeys {
-  readonly #screen: Pick<Screen, "modes" | "scrollHistory">;
+  readonly #screen: Pick<Screen, "modes" | "scrollHistory" | "typedOutside">;
   /** 端末に送る。つながっていなければ false。 */
   readonly #send: (text: string) => boolean;
   /** 変換中なら、文字が決まるのを待って呼ぶ。待つ間に端末が替わったら、呼ばない。 */
@@ -21,7 +21,7 @@ export class BarKeys {
   #stopHolding = () => {};
 
   constructor(
-    screen: Pick<Screen, "modes" | "scrollHistory">,
+    screen: Pick<Screen, "modes" | "scrollHistory" | "typedOutside">,
     send: (text: string) => boolean,
     afterComposing: (act: () => void) => void,
   ) {
@@ -47,7 +47,7 @@ export class BarKeys {
 
   /** Ctrl と 1 文字を 1 度に押す。`c` なら Ctrl+C。 */
   pressControl(character: string): void {
-    this.#afterComposing(() => this.#send(encodeText(character, { ...this.#takeModifiers(), ctrl: true })));
+    this.#afterComposing(() => this.#sendKey(encodeText(character, { ...this.#takeModifiers(), ctrl: true })));
   }
 
   /** 矢印や Backspace を押したままにする。Ctrl と Alt は、離すまで付く。返した関数を呼ぶか、送れなくなるか、端末が替わると止まる。 */
@@ -91,6 +91,12 @@ export class BarKeys {
     // シェルは、この 2 つを使わない。指でなぞったときと同じく、前の行を見せる。Ctrl か Alt を付ければ、プログラムに届く。
     const pages = modifiers.ctrl || modifiers.alt ? undefined : PAGES[key];
     if (pages && this.#screen.scrollHistory(pages)) return true;
-    return this.#send(encodeKey(key, modifiers, this.#screen.modes.applicationCursor));
+    return this.#sendKey(encodeKey(key, modifiers, this.#screen.modes.applicationCursor));
+  }
+
+  /** 帯のキーは、入力欄を通さずに端末に届く。 */
+  #sendKey(text: string): boolean {
+    this.#screen.typedOutside();
+    return this.#send(text);
   }
 }

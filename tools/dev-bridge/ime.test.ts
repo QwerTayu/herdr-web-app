@@ -1,7 +1,7 @@
 // 日本語入力などで決めた文字が、core に 1 度だけ届くこと。公開するものと同じ画面を、headless の Chrome で確かめる。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import puppeteer, { type Browser, type CDPSession, type MouseOptions, type Page } from "puppeteer-core";
+import puppeteer, { type Browser, type CDPSession, type MouseOptions, type Page, type Viewport } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
@@ -104,10 +104,10 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
   beforeEach(() => openTerminal());
   afterEach(() => page.browserContext().close());
 
-  async function openTerminal(platform = "MacIntel"): Promise<void> {
+  async function openTerminal(platform = "MacIntel", viewport: Viewport = DEVICES.desktop): Promise<void> {
     page = await (await browser.createBrowserContext()).newPage();
     page.setDefaultTimeout(10_000);
-    await page.setViewport(DEVICES.desktop);
+    await page.setViewport(viewport);
     await page.setUserAgent({ platform });
     await page.goto(bridge.url);
     await page.locator('[data-address="t1"]').click();
@@ -116,6 +116,8 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
     channel = attach.channel;
     line.data(channel, "$ ");
     await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("$")');
+    // 指で使う画面では、端末を触るまでフォーカスしない。
+    if (viewport.hasTouch) await page.tap(".xterm-screen");
     await page.waitForSelector(".xterm-helper-textarea:focus");
   }
 
@@ -280,6 +282,21 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
         await page.keyboard.type("abc");
         await reconvert("回", 0, 1);
         expect(await typedSoFar()).toBe("会abc回");
+      });
+
+      test.each([
+        ["Backspace", "\x7f"],
+        ["Tab", "\t"],
+      ])("決めたあとに帯の %s を押していたら、キーボードで押したときと同じく、前の文字を消さない", async (label, sent) => {
+        // 帯は、指で使う画面にだけある。
+        await page.browserContext().close();
+        await openTerminal("iPhone", DEVICES.iphone);
+        await connect();
+        await commit("記者が");
+        const { x, y, width, height } = await page.$eval(`.keys [aria-label="${label}"]`, (node) => node.getBoundingClientRect().toJSON());
+        await page.touchscreen.tap(x + width / 2, y + height / 2);
+        await reconvert("貴社が", 0, 3);
+        expect(await typedSoFar()).toBe(`記者が${sent}貴社が`);
       });
 
       test("間にほかのキーを打っていても、最後に決めた文字だけなら、書き換わる", async () => {
