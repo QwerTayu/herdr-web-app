@@ -106,10 +106,11 @@ A keyboard attached to an iPad or an iPhone works like the Mac.
 
 ## The key bar for touch
 
-On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Shift+Enter, Keyboard and Files, the paperclip, on the right are always there. Shift+Enter sends the same new line as Shift+Enter on a computer, for Claude Code and the like.
+On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Backspace, Enter, Shift+Enter, Keyboard and Files, the paperclip, on the right are always there. Shift+Enter sends the same new line as Shift+Enter on a computer, for Claude Code and the like.
 
 - **Ctrl and Alt** stay down and apply to the next key you press, or the next single letter you type. You can combine them. They do not apply to Japanese input or to Shift+Tab, and they come off unapplied. Alt sends an ESC first, so some programs read it as a press of Esc.
 - The bar's keys go to the pane with the blue border. Move to another pane and a held Ctrl or Alt comes off.
+- **Backspace** deletes one character. Hold it down and it keeps deleting, which the soft keyboard's delete key may not do. While the input field is up it is hidden, as Enter is, and the field's own delete key works.
 - **The arrows** open from the cross button. They stay open until you press it again, touch a terminal or an input, or move to another pane. Hold one down and it repeats.
 - **PgUp and PgDn** go straight to a full-screen program and to a program that uses the mouse. In an ordinary screen, a shell for instance, they show the previous lines, the same as a swipe, because a shell does not use these two. With Ctrl or Alt they always reach the program.
 - **Keyboard** brings up the soft keyboard, and hides it when you press it again. It is the only thing that brings it up: no other button, and no touch on a terminal, either brings it up or hides it. While you pick files Safari hides it, and brings it back when you finish.
