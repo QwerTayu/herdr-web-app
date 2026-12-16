@@ -196,8 +196,9 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
               />
               <Key label="Alt" disabled={offline} aria-pressed={alt} press={() => keys.toggle("alt")} />
               <Key label="Ctrl+D" face="^D" disabled={offline} press={() => keys.pressControl("d")} />
-              <Key label="PageUp" face="PgUp" disabled={offline} press={() => keys.press("pageUp")} />
-              <Key label="PageDown" face="PgDn" disabled={offline} press={() => keys.press("pageDown")} />
+              <HoldKey keys={keys} name="backspace" label="Backspace" disabled={offline}>
+                <Icon name="backspace" />
+              </HoldKey>
             </div>
           </div>
           <div class="dots" aria-hidden="true">
@@ -210,11 +211,6 @@ function TerminalKeys({ pane, pickFiles }: TerminalKeysProps) {
         </div>
         {!writing && notice}
         <div class="fixed">
-          {!writing && (
-            <HoldKey keys={keys} name="backspace" label="Backspace" disabled={offline}>
-              <Icon name="backspace" />
-            </HoldKey>
-          )}
           {!writing && <Key label="Enter" face={<Icon name="enter" />} disabled={offline} press={() => keys.press("enter")} />}
           {!writing && <Key label="Shift+Enter" face={<ShiftEnter />} disabled={offline} press={() => keys.press("shiftEnter")} />}
           <Key

@@ -293,7 +293,11 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
         await openTerminal("iPhone", DEVICES.iphone);
         await connect();
         await commit("記者が");
-        const { x, y, width, height } = await page.$eval(`.keys [aria-label="${label}"]`, (node) => node.getBoundingClientRect().toJSON());
+        // キーのあるページまで、めくっておく。
+        const { x, y, width, height } = await page.$eval(`.keys [aria-label="${label}"]`, (node) => {
+          node.closest(".page")?.scrollIntoView({ block: "nearest", inline: "start", behavior: "instant" });
+          return node.getBoundingClientRect().toJSON();
+        });
         await page.touchscreen.tap(x + width / 2, y + height / 2);
         await reconvert("貴社が", 0, 3);
         expect(await typedSoFar()).toBe(`記者が${sent}貴社が`);

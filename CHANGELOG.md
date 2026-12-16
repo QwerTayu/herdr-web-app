@@ -8,11 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- A **Backspace** key on the touch key bar, left of Enter. Hold it down and it keeps deleting.
+- A **Backspace** key on the touch key bar, at the right end of the second page. Hold it down and it keeps deleting.
 
 ### Changed
 
 - The **Settings** button beside "Herdr" shows a gear instead of sliders.
+
+### Removed
+
+- **PgUp** and **PgDn** on the touch key bar. Backspace takes their place. To see earlier lines, swipe the terminal. The Page Up and Page Down keys of an attached keyboard work as before.
 
 ## [1.5.1] - 2026-12-15
 

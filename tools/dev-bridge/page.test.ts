@@ -620,11 +620,9 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
             return { name: node.getAttribute("aria-label"), left, right, height, overflows: scrollWidth > clientWidth, hidden };
           }),
         );
-        expect(buttons).toHaveLength(11);
+        expect(buttons).toHaveLength(number === 1 ? 10 : 9);
         // 0.1 ピクセルまでは、小数の誤差。
-        const cut = buttons.filter(({ hidden }) => hidden > 0.1).map(({ name }) => name);
-        // 幅 320 では、1 ページめの「矢印」の右が 2 ピクセル、2 ページめの PgDn の右が 9 ピクセルほど隠れる。帯に Backspace を足す前からあり、文字を小さくしないと入らない。
-        if (width > 320) expect(cut).toEqual([]);
+        expect(buttons.filter(({ hidden }) => hidden > 0.1).map(({ name }) => name)).toEqual([]);
         let edge = 0;
         for (const { name, left, right, height, overflows } of buttons) {
           expect({ name, height, overflows, apart: left >= edge }).toEqual({ name, height: 44, overflows: false, apart: true });
@@ -698,12 +696,6 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await page.keyboard.type("r");
       await until(() => line.typed(channel).endsWith("\r\x1b\x12"));
       expect([await stateOf("Ctrl", "aria-pressed"), await stateOf("Alt", "aria-pressed")]).toEqual(["false", "false"]);
-
-      line.data(channel, "\x1b[?1049h");
-      await until(() => line.credit(channel) >= 10);
-      await press("PageUp");
-      await press("PageDown");
-      await until(() => line.typed(channel).endsWith("\x12\x1b[5~\x1b[6~"));
     });
 
     test("帯の Shift+Enter は、PC の Shift+Enter と同じ \\x1b\\r を送る。Ctrl や Alt を押してあっても同じ", async () => {
@@ -789,14 +781,14 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         expect({ label, kept }).toEqual({ label, kept: true });
       };
       // 入力欄を出している間、Enter は入力欄にある。
-      const enter = focus === FIELD ? [] : ["Backspace", "Enter"];
+      const enter = focus === FIELD ? [] : ["Enter"];
       for (const label of ["Esc", "Ctrl", "Ctrl+C", "Tab", "Shift+Tab", "Arrows", "Up", "Left", "Down", "Right", ...enter, "Arrows"]) {
         await press(label);
         await expectKept(label);
       }
       await turnTo(2);
       await answerClipboard('"pasted"');
-      for (const label of ["Paste", "Alt", "Ctrl+D", "PageUp", "PageDown"]) {
+      for (const label of ["Paste", "Alt", "Ctrl+D", "Backspace"]) {
         await press(label);
         await expectKept(label);
       }
@@ -941,15 +933,17 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     });
 
     describe("「Backspace」", () => {
-      test("どちらのページでも右にあり、1 度押すと、DEL を 1 つだけ送る", async () => {
+      test("1 度押すと、DEL を 1 つだけ送る。入力欄を出している間も、欄ではなく端末で消す", async () => {
         await openPage(DEVICES.iphone);
         const channel = await choose("t1");
         await press("Backspace");
-        await turnTo(2);
+        await press("Input");
+        await page.keyboard.type("ab");
         await press("Backspace");
-        await press("Enter");
-        // 届いた順に並ぶので、Enter の前に 2 つだけなら、押した数だけ送っている。
-        expect(await until(() => line.typed(channel).endsWith("\r") && line.typed(channel))).toBe("\x7f\x7f\r");
+        await press("Ctrl+D");
+        // 届いた順に並ぶので、^D の前に 2 つだけなら、押した数だけ送っている。
+        expect(await until(() => line.typed(channel).endsWith("\x04") && line.typed(channel))).toBe("\x7f\x7f\x04");
+        expect(await textIn(FIELD)).toBe("ab");
       });
 
       type Finger = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", dy?: number) => Promise<unknown>;
@@ -961,6 +955,7 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await openPage(DEVICES.iphone);
         const channel = await choose("t1");
         const sent = () => line.typed(channel).split("\x7f").length - 1;
+        await turnTo(2);
         const [x, y] = await center(key("Backspace"));
         const cdp = await page.createCDPSession();
         const finger: Finger = (type, dy = 0) =>
@@ -1143,13 +1138,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
         await until(() => line.typed(channel) === "ls");
       });
 
-      test("入力欄を出している間、Enter は、帯から入力欄に移る。Backspace は隠れる", async () => {
+      test("入力欄を出している間、Enter は、帯から入力欄に移る。めくるところのキーは、そのまま", async () => {
         const labels = (selector: string) => page.$$eval(selector, (nodes) => nodes.map((node) => node.getAttribute("aria-label")));
         await openPage({ ...DEVICES.iphone, width: 320 });
         await choose("t1");
-        expect(await labels(".fixed button")).toEqual(["Backspace", "Enter", "Shift+Enter", "Keyboard", "Files"]);
-        expect(await labels(".page:nth-child(2) button")).toEqual(["Paste", "Input", "Alt", "Ctrl+D", "PageUp", "PageDown"]);
+        const second = ["Paste", "Input", "Alt", "Ctrl+D", "Backspace"];
+        expect(await labels(".fixed button")).toEqual(["Enter", "Shift+Enter", "Keyboard", "Files"]);
+        expect(await labels(".page:nth-child(2) button")).toEqual(second);
         await press("Input");
+        expect(await labels(".page:nth-child(2) button")).toEqual(second);
         expect(await labels(".fixed button")).toEqual(["Keyboard", "Files"]);
         expect(await labels(".card button")).toEqual(["Paste into input", "Enter"]);
         const sizes = await page.$$eval(".card button", (nodes) => nodes.map((node) => node.getBoundingClientRect()).map(({ width, height }) => [width, height]));
