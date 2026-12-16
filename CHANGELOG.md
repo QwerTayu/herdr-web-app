@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **PgUp** and **PgDn** on the touch key bar. Backspace takes their place. To see earlier lines, swipe the terminal. The Page Up and Page Down keys of an attached keyboard work as before.
 
+### Fixed
+
+- Converting Japanese text again after pasting into the terminal, with **Paste** or the keyboard, changes only that text. Before, it deleted the pasted text and part of the converted text, and the line came out wrong.
+
 ## [1.5.1] - 2026-12-15
 
 ### Fixed

@@ -226,7 +226,10 @@ export class Pane {
 
   /** つながっていなければ、送らずに false を返す。つながってからも送らない。`before` は、貼り付ける前に打つ文字。 */
   paste(text: string, before = ""): boolean {
-    return text === "" || this.#write(before + encodePaste(text, this.#screen.modes.bracketedPaste));
+    if (text === "") return true;
+    // 入力欄を通さずに端末に届く。
+    this.#screen.typedOutside();
+    return this.#write(before + encodePaste(text, this.#screen.modes.bracketedPaste));
   }
 
   /** 入力欄に書きかけた文。この端末を閉じても残り、開き直すと戻る。 */

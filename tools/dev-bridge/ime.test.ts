@@ -284,23 +284,71 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
         expect(await typedSoFar()).toBe("会abc回");
       });
 
-      test.each([
-        ["Backspace", "\x7f"],
-        ["Tab", "\t"],
-      ])("決めたあとに帯の %s を押していたら、キーボードで押したときと同じく、前の文字を消さない", async (label, sent) => {
-        // 帯は、指で使う画面にだけある。
+      /** 帯は、指で使う画面にだけある。 */
+      const openOnPhone = async () => {
         await page.browserContext().close();
         await openTerminal("iPhone", DEVICES.iphone);
         await connect();
-        await commit("記者が");
-        // キーのあるページまで、めくっておく。
-        const { x, y, width, height } = await page.$eval(`.keys [aria-label="${label}"]`, (node) => {
+      };
+
+      /** 指で押す。帯のキーなら、そのページまでめくっておく。 */
+      const tap = async (selector: string) => {
+        const { x, y, width, height } = await page.$eval(selector, (node) => {
           node.closest(".page")?.scrollIntoView({ block: "nearest", inline: "start", behavior: "instant" });
           return node.getBoundingClientRect().toJSON();
         });
         await page.touchscreen.tap(x + width / 2, y + height / 2);
+      };
+
+      test.each([
+        ["Backspace", "\x7f"],
+        ["Tab", "\t"],
+      ])("決めたあとに帯の %s を押していたら、キーボードで押したときと同じく、前の文字を消さない", async (label, sent) => {
+        await openOnPhone();
+        await commit("記者が");
+        await tap(`.keys [aria-label="${label}"]`);
         await reconvert("貴社が", 0, 3);
         expect(await typedSoFar()).toBe(`記者が${sent}貴社が`);
+      });
+
+      test.each([
+        [
+          "帯の Paste で貼り付けて",
+          async () => {
+            await page.evaluate(
+              `navigator.clipboard.read = async () => [new ClipboardItem({ "text/plain": new Blob(["ls"], { type: "text/plain" }) })]`,
+            );
+            await tap('.keys [aria-label="Paste"]');
+          },
+        ],
+        [
+          "端末に貼り付けて",
+          async () => {
+            await page.evaluate(`{
+              const clipboardData = new DataTransfer();
+              clipboardData.setData("text/plain", "ls");
+              document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+            }`);
+          },
+        ],
+        [
+          "入力欄から送って",
+          async () => {
+            await tap('.keys [aria-label="Input"]');
+            await page.keyboard.type("ls");
+            await tap('[aria-label="Send to terminal"]');
+            // 端末を触ると、端末に打つほうに戻る。
+            await tap(".xterm-screen");
+            await page.waitForSelector(".xterm-helper-textarea:focus");
+          },
+        ],
+      ])("決めたあとに%sいたら、前の文字を消さない", async (_, pasteLs) => {
+        await openOnPhone();
+        await commit("記者が");
+        await pasteLs();
+        await until(() => line.typed(channel).endsWith("ls"));
+        await reconvert("貴社が", 0, 3);
+        expect(await typedSoFar()).toBe("記者がls貴社が");
       });
 
       test("間にほかのキーを打っていても、最後に決めた文字だけなら、書き換わる", async () => {
