@@ -8,11 +8,9 @@ const REPEAT_MS = 70;
 
 const NONE: Modifiers = { ctrl: false, alt: false };
 
-const PAGES: Partial<Readonly<Record<NamedKey, number>>> = { pageUp: -1, pageDown: 1 };
-
 /** 帯のキー。Ctrl と Alt は、押しておくと、次に押すキーか、次に打つ 1 文字に付く。変換中に押すと、決まった文字のあとに付く。 */
 export class BarKeys {
-  readonly #screen: Pick<Screen, "modes" | "scrollHistory" | "typedOutside">;
+  readonly #screen: Pick<Screen, "modes" | "typedOutside">;
   /** 端末に送る。つながっていなければ false。 */
   readonly #send: (text: string) => boolean;
   /** 変換中なら、文字が決まるのを待って呼ぶ。待つ間に端末が替わったら、呼ばない。 */
@@ -21,7 +19,7 @@ export class BarKeys {
   #stopHolding = () => {};
 
   constructor(
-    screen: Pick<Screen, "modes" | "scrollHistory" | "typedOutside">,
+    screen: Pick<Screen, "modes" | "typedOutside">,
     send: (text: string) => boolean,
     afterComposing: (act: () => void) => void,
   ) {
@@ -88,9 +86,6 @@ export class BarKeys {
   }
 
   #press(key: NamedKey, modifiers: Modifiers): boolean {
-    // シェルは、この 2 つを使わない。指でなぞったときと同じく、前の行を見せる。Ctrl か Alt を付ければ、プログラムに届く。
-    const pages = modifiers.ctrl || modifiers.alt ? undefined : PAGES[key];
-    if (pages && this.#screen.scrollHistory(pages)) return true;
     return this.#sendKey(encodeKey(key, modifiers, this.#screen.modes.applicationCursor));
   }
 

@@ -1,7 +1,7 @@
 export type Arrow = "up" | "down" | "right" | "left";
 
 /** 帯のボタンのうち、文字ではないもの。`backtab` は Shift+Tab。 */
-export type NamedKey = Arrow | "esc" | "tab" | "backtab" | "enter" | "shiftEnter" | "backspace" | "pageUp" | "pageDown";
+export type NamedKey = Arrow | "esc" | "tab" | "backtab" | "enter" | "shiftEnter" | "backspace";
 
 /** キーに付けて押しているもの。 */
 export type Modifiers = { readonly ctrl: boolean; readonly alt: boolean };
@@ -10,7 +10,7 @@ const ARROWS: Readonly<Record<Arrow, string>> = { up: "A", down: "B", right: "C"
 
 /** `applicationCursor` は、プログラムが矢印の別の形（DECCKM）を頼んでいるとき。 */
 export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCursor: boolean): string {
-  /** xterm の形で、矢印と PageUp・PageDown に付いた Alt と Ctrl を表す数。 */
+  /** xterm の形で、矢印に付いた Alt と Ctrl を表す数。 */
   const held = 1 + (alt ? 2 : 0) + (ctrl ? 4 : 0);
   switch (key) {
     case "esc":
@@ -28,10 +28,6 @@ export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCu
     case "backtab":
       // Alt の付いた形は決まっていない。前に ESC を足すと、Esc を押したと読んで、仕事を止めるプログラムがある。
       return "\x1b[Z";
-    case "pageUp":
-      return held > 1 ? `\x1b[5;${held}~` : "\x1b[5~";
-    case "pageDown":
-      return held > 1 ? `\x1b[6;${held}~` : "\x1b[6~";
     default:
       if (held > 1) return `\x1b[1;${held}${ARROWS[key]}`;
       return `\x1b${applicationCursor ? "O" : "["}${ARROWS[key]}`;

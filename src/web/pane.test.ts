@@ -558,10 +558,9 @@ describe("打つ", () => {
     if (alt) pane.keys.toggle("alt");
   };
 
-  // 全画面のプログラムには、PageUp と PageDown も届く。
   describe.each([
-    ["ふつうの矢印を頼んだプログラム", "\x1b[?1049h", "\x1b["],
-    ["別の形の矢印を頼んだプログラム", `\x1b[?1049h${APPLICATION_CURSOR}`, "\x1bO"],
+    ["ふつうの矢印を頼んだプログラム", "", "\x1b["],
+    ["別の形の矢印を頼んだプログラム", APPLICATION_CURSOR, "\x1bO"],
   ])("帯のキーを、%sに送る", (_, mode, plainArrow) => {
     test.each([
       { key: "esc", plain: "\x1b", ctrl: "\x1b", alt: "\x1b\x1b", both: "\x1b\x1b" },
@@ -573,8 +572,6 @@ describe("打つ", () => {
       { key: "down", plain: `${plainArrow}B`, ctrl: "\x1b[1;5B", alt: "\x1b[1;3B", both: "\x1b[1;7B" },
       { key: "right", plain: `${plainArrow}C`, ctrl: "\x1b[1;5C", alt: "\x1b[1;3C", both: "\x1b[1;7C" },
       { key: "left", plain: `${plainArrow}D`, ctrl: "\x1b[1;5D", alt: "\x1b[1;3D", both: "\x1b[1;7D" },
-      { key: "pageUp", plain: "\x1b[5~", ctrl: "\x1b[5;5~", alt: "\x1b[5;3~", both: "\x1b[5;7~" },
-      { key: "pageDown", plain: "\x1b[6~", ctrl: "\x1b[6;5~", alt: "\x1b[6;3~", both: "\x1b[6;7~" },
     ] as const)("$key", async ({ key, plain, ctrl, alt, both }) => {
       const { socket, channel } = await openT1();
       socket.data(channel, mode);
@@ -669,40 +666,6 @@ describe("打つ", () => {
       pane.keys.press("backspace");
     });
     expect(typed).toBe("\x7f\b\x1b\x7f\x1b\b");
-  });
-
-  describe("PageUp と PageDown", () => {
-    /** 45 桁 30 行の画面に、100 行を出してある。 */
-    const history = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\r\n");
-    const top = () => created.at(-1)?.buffer.active.viewportY;
-
-    test("普通の画面では、プログラムに送らずに、前の行を見せる。打つと、終わりに戻る", async () => {
-      const typed = await typedAfter(`\x1b[H${history}`, () => {
-        expect(top()).toBe(70);
-        pane.keys.press("pageUp");
-        expect(top()).toBe(41);
-        pane.keys.press("pageUp");
-        pane.keys.press("pageDown");
-        expect(top()).toBe(41);
-        browser.typed("l");
-        expect(top()).toBe(70);
-      });
-      expect(typed).toBe("l");
-    });
-
-    test("普通の画面でも、Ctrl か Alt を付ければ、プログラムに届く", async () => {
-      const typed = await typedAfter(history, () => {
-        arm(CTRL);
-        pane.keys.press("pageUp");
-        arm(ALT);
-        pane.keys.press("pageDown");
-      });
-      expect(typed).toBe("\x1b[5;5~\x1b[6;3~");
-    });
-
-    test("マウスを使うプログラムには、普通の画面でも届く", async () => {
-      expect(await typedAfter("\x1b[?1000h", () => pane.keys.press("pageUp"))).toBe("\x1b[5~");
-    });
   });
 
   describe("矢印を押したままにすると", () => {

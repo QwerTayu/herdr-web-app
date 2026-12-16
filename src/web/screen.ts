@@ -267,13 +267,6 @@ export class Screen {
     this.#typedOutside();
   }
 
-  /** 画面 1 枚分ずつ遡るか、戻る。ここでは動かさず、プログラムに任せるものなら false。 */
-  scrollHistory(pages: number): boolean {
-    if (this.#scrollsItself) return false;
-    this.#xterm.scrollPages(pages);
-    return true;
-  }
-
   /** 全画面のプログラムと、マウスを使うプログラムは、自分の中身を自分で動かす。 */
   get #scrollsItself(): boolean {
     return this.#xterm.buffer.active.type === "alternate" || this.#xterm.modes.mouseTrackingMode !== "none";
