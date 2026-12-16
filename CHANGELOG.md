@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-16
+
 ### Added
 
 - A **Backspace** key on the touch key bar, at the right end of the second page. Hold it down and it keeps deleting.
@@ -20,7 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Converting Japanese text again after pasting into the terminal, with **Paste** or the keyboard, changes only that text. Before, it deleted the pasted text and part of the converted text, and the line came out wrong.
+- Converting Japanese text again after pasting into the terminal, with **Paste** or the keyboard, or after a key on the touch key bar such as **Tab**, changes only that text. Before, it deleted the pasted text and part of the converted text, and the line came out wrong.
+- When the list of terminals is beside the terminal, on a screen 700 to 723 pixels wide, every key on the touch key bar fits. Before, the key at the right end of the bar was cut off.
 
 ## [1.5.1] - 2026-12-15
 
