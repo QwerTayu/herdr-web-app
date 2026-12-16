@@ -1434,31 +1434,10 @@ small {
   --count: 3;
 }
 
-/* 固定のボタンが 4 つ以上のとき、狭い画面でめくる所が狭くなりすぎないよう、ボタンを細くする。 */
+/* 固定のボタンが 4 つのとき、狭い画面でめくる所が狭くなりすぎないよう、ボタンを細くする。 */
 .keys:has(.fixed > :nth-child(4)) {
   --key: clamp(28px, 8.6cqw, 60px);
   --count: 4;
-}
-
-.keys:has(.fixed > :nth-child(5)) {
-  --key: clamp(26px, 8cqw, 60px);
-  --count: 5;
-}
-
-/* 幅が 320 ピクセルの iPhone では、固定のボタンが 5 つあると、間を詰めないと並ばない。@container は帯の中にだけ効くので、--fixed は子に置く。 */
-@container (max-width: 340px) {
-  .keys:has(.fixed > :nth-child(5)) > * {
-    --fixed: calc(5 * (var(--key) + 2px) + 8px);
-  }
-
-  .fixed:has(> :nth-child(5)) {
-    gap: 2px;
-    padding-left: 4px;
-  }
-
-  .fixed:has(> :nth-child(5)) .shift {
-    gap: 0;
-  }
 }
 
 .keys button {
@@ -1566,26 +1545,15 @@ small {
   min-width: 28px;
 }
 
-/* 幅が 320 ピクセルの iPhone。 */
+/* 幅が 320 ピクセルほどの iPhone。1 ページめは、詰めないと 195 ピクセルほど要る。 */
 @container (max-width: 200px) {
-  .page {
-    gap: 3px;
-  }
-
-  .page button {
-    min-width: 26px;
-    font-size: 11.5px;
-  }
-}
-
-/* 固定のボタンが 5 つある、幅 360 ピクセルほどまでの iPhone。上の詰め方では、2 ページめに 183 ピクセルほど要る。 */
-@container (max-width: 185px) {
   .page {
     gap: 2px;
   }
 
   .page button {
     min-width: 24px;
+    font-size: 11.5px;
   }
 }
 
