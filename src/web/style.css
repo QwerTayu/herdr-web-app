@@ -575,11 +575,14 @@ small {
   display: none;
 }
 
-.machine {
+.machine,
+.machine-spaces + .machine-spaces {
   margin-top: 8px;
 }
 
-.machine > summary {
+/* 上の space の見出しも、一覧の終わりのマシンの見出しと同じに見せる。開け閉めはしない。 */
+.machine > summary,
+.machine-spaces > h3 {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -587,7 +590,11 @@ small {
   min-height: var(--row);
   padding: 0 8px;
   font-size: 12px;
+  font-weight: 400;
   color: var(--sub);
+}
+
+.machine > summary {
   cursor: pointer;
 }
 

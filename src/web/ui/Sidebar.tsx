@@ -136,7 +136,7 @@ function Spaces({ sources, machines, view, open }: SpacesProps) {
         active: view?.place?.machine === machine && view.place.space.id === space.id,
         space,
         online,
-        detail: sources.length > 1 ? machine : folderBeside(name, space),
+        detail: folderBeside(name, space),
         status: spaceStatus(space, terminals),
         repo: spaceRepos.get(machine, space.folder),
       };
@@ -150,50 +150,62 @@ function Spaces({ sources, machines, view, open }: SpacesProps) {
       if (machine && folder) spaceRepos.look(name, folder, (argv, options) => machine.exec(argv, options));
     }
   }, [folders.join("\n")]);
+  const list = (rows: typeof entries) => (
+    <ul>
+      {groupSpaces(rows, folded).map(({ key, machine, name, active, space, online, detail, status, depth, worktree, group }) => (
+        <li key={key} class={group ? "group" : undefined}>
+          <button
+            type="button"
+            class="row"
+            style={depth > 0 ? { "--depth": depth } : undefined}
+            data-worktree={worktree || undefined}
+            data-space={space.id}
+            data-online={online}
+            data-provisional={space.provisional || undefined}
+            title={space.provisional ? `${name} (not in the app yet)` : undefined}
+            aria-current={active}
+            disabled={space.tabs.length === 0}
+            onMouseDown={keepFocus}
+            onClick={() => open(machine, space)}
+          >
+            <span class={worktree ? "avatar worktree" : group ? "avatar folder" : "avatar"} aria-hidden="true">
+              {worktree ? <Icon name="branch" /> : initialOf(name)}
+            </span>
+            <span class="name">{name}</span>
+            {group?.folded && <span class="count">({group.count})</span>}
+            <small>{detail}</small>
+            <StatusMark status={status} idle />
+          </button>
+          {group && (
+            <button
+              type="button"
+              class="fold"
+              aria-expanded={!group.folded}
+              aria-label={`${name} group`}
+              title={group.folded ? `Expand ${name}` : `Collapse ${name}`}
+              onMouseDown={keepFocus}
+              onClick={() => toggle(key)}
+            >
+              <Icon name={group.folded ? "right" : "down"} />
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  // マシンが 2 台以上なら、マシンごとの見出しの下に分ける。space のないマシンには、見出しも出さない。
+  // つながっているかどうかは、一覧の終わりのマシンの見出しに出ている。
   return (
     <section aria-label="Spaces">
       <h2 class="caption">Spaces</h2>
-      <ul>
-        {groupSpaces(entries, folded).map(({ key, machine, name, active, space, online, detail, status, depth, worktree, group }) => (
-          <li key={key} class={group ? "group" : undefined}>
-            <button
-              type="button"
-              class="row"
-              style={depth > 0 ? { "--depth": depth } : undefined}
-              data-worktree={worktree || undefined}
-              data-space={space.id}
-              data-online={online}
-              data-provisional={space.provisional || undefined}
-              title={space.provisional ? `${name} (not in the app yet)` : undefined}
-              aria-current={active}
-              disabled={space.tabs.length === 0}
-              onMouseDown={keepFocus}
-              onClick={() => open(machine, space)}
-            >
-              <span class={worktree ? "avatar worktree" : group ? "avatar folder" : "avatar"} aria-hidden="true">
-                {worktree ? <Icon name="branch" /> : initialOf(name)}
-              </span>
-              <span class="name">{name}</span>
-              {group?.folded && <span class="count">({group.count})</span>}
-              <small>{detail}</small>
-              <StatusMark status={status} idle />
-            </button>
-            {group && (
-              <button
-                type="button"
-                class="fold"
-                aria-expanded={!group.folded}
-                aria-label={`${name} group`}
-                title={group.folded ? `Expand ${name}` : `Collapse ${name}`}
-                onMouseDown={keepFocus}
-                onClick={() => toggle(key)}
-              >
-                <Icon name={group.folded ? "right" : "down"} />
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+      {sources.length > 1
+        ? [...Map.groupBy(entries, ({ machine }) => machine)].map(([machine, rows]) => (
+            <section key={machine} class="machine-spaces" aria-label={machine}>
+              <h3>{machine}</h3>
+              {list(rows)}
+            </section>
+          ))
+        : list(entries)}
     </section>
   );
 }

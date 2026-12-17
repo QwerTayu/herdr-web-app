@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- With two or more machines, the spaces at the top of the list sit under a heading for each machine. Before, every space showed its machine's name at the right, and the spaces of all machines ran together. A machine with no spaces gets no heading there.
+
 ## [1.6.0] - 2026-12-16
 
 ### Added
