@@ -30,6 +30,7 @@ Only in the installed app:
 Each machine's herdr-core holds the Herdr app's layout. The browser reads every machine's layout and lays them out as one. Change the layout in the app and the browser follows at once. The browser never writes the layout document. To add something, ask the app, or start a terminal with a label the app picks up (see "Adding with +" below).
 
 - **The list** has spaces at the top and Agents at the bottom. On an iPhone, a segmented control switches between them.
+  - With two or more machines, the spaces sit under a heading for each machine. A machine with no spaces gets no heading there.
   - Agents shows the running terminals in a tab whose program reports a status. The order is: pinned in the app, waiting for input (errors included), done, working, idle. "Done" means it finished and you have not seen it in the app yet. Looking at it in the browser does not clear it.
   - At the end of the list, each machine shows whether it is connected and which of its terminals are in no tab, such as the ones started with `hc run`. Terminals on a machine that never ran the app, and on a machine whose layout cannot be read, open from here too.
 - **On a computer and an iPad**, panes are laid out in the same proportions as the app. The pane with the blue border is the one you type into. Press a pane, or its heading, to move there. The key bar and paste go there too.
