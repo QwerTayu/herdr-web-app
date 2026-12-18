@@ -40,6 +40,8 @@ export type NewMenuControl = {
   /** 「+」を押した。もう開いていればClose。 */
   readonly toggle: (target: Target | null, button: Element) => void;
   readonly isOpen: boolean;
+  /** メニューの「New space on」と同じに、そのマシンに新しい space を作って開く。一覧のマシンの見出しの「+」が使う。 */
+  readonly newSpace: (machine: string) => void;
   /** 画面の終わりに置く。 */
   readonly overlay: ComponentChildren;
 };
@@ -94,6 +96,7 @@ export function useNewMenu(workspace: Workspace): NewMenuControl {
       open({ kind: "menu", target, anchor: button.getBoundingClientRect() });
       if (target) workspace.agents.refresh(machineOf(workspace, target.machine));
     },
+    newSpace: (machine) => actions.space(machine, null),
     overlay:
       overlay?.kind === "menu" ? (
         <Menu workspace={workspace} target={overlay.target} anchor={overlay.anchor} sheet={!wide} close={close} actions={actions} />

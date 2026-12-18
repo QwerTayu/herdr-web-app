@@ -101,8 +101,9 @@ export function groupSpaces<T extends SpaceEntry>(entries: readonly T[], folded:
     }));
 }
 
-/** 閉じたものを覚える場所。グループは見出しの space の `key` を覚える。 */
+/** 閉じたものを覚える場所。グループは見出しの space の `key`、マシンはその名前を覚える。 */
 export const FOLDED_GROUPS = "herdr-web-app.groups";
+export const FOLDED_MACHINES = "herdr-web-app.machines";
 
 // 設定で記録を禁じたブラウザでは、`localStorage` に触れるだけで例外になる。開け閉めを覚えられないだけなので、続ける。
 

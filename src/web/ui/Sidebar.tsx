@@ -15,7 +15,7 @@ import {
   type Source,
   unplacedTerminals,
 } from "../overview.ts";
-import { FOLDED_GROUPS, groupSpaces, readFolded, storeFolded } from "../space-groups.ts";
+import { FOLDED_GROUPS, FOLDED_MACHINES, groupSpaces, readFolded, storeFolded } from "../space-groups.ts";
 import { spaceRepos } from "../space-repos.ts";
 import { useStore } from "../store.ts";
 import { APP_VERSION } from "../version.ts";
@@ -38,10 +38,12 @@ type SidebarProps = {
   readonly settings: ComponentChildren;
   /** 見出しの右端に置く「+」。 */
   readonly plus?: ComponentChildren;
+  /** そのマシンに新しい space を作る。上の一覧のマシンの見出しの「+」が使う。 */
+  readonly newSpace: (machine: string) => void;
 };
 
 /** Herdr アプリの側面と同じに、上が space、下がエージェント。狭い画面では、2 つを段で替える。 */
-export function Sidebar({ workspace, go, notice, settings, plus }: SidebarProps) {
+export function Sidebar({ workspace, go, notice, settings, plus, newSpace }: SidebarProps) {
   const { sources, opened } = useStore(workspace.state);
   const wide = useStore(workspace.wide);
   const [picked, pick] = useState<"spaces" | "agents">("spaces");
@@ -51,7 +53,15 @@ export function Sidebar({ workspace, go, notice, settings, plus }: SidebarProps)
   const hasLayout = sources.some(({ layout }) => (layout?.spaces.length ?? 0) > 0);
   const choice: Choice = { selected: view?.active?.key ?? null, open: (terminal) => go(() => workspace.openTerminal(terminal)) };
 
-  const spaces = hasLayout && <Spaces sources={sources} machines={workspace.machines} view={view} open={(machine, space) => go(() => workspace.openSpace(machine, space))} />;
+  const spaces = hasLayout && (
+    <Spaces
+      sources={sources}
+      machines={workspace.machines}
+      view={view}
+      open={(machine, space) => go(() => workspace.openSpace(machine, space))}
+      newSpace={newSpace}
+    />
+  );
   // 留めたかどうかは、core がラベルの変わりを知らせてから一覧に出る。書けなければ、一覧はそのまま。
   const pin = ({ routes: [{ machine, address }] }: ListedTerminal, pinned: boolean) => {
     workspace.machines
@@ -111,10 +121,11 @@ export function Sidebar({ workspace, go, notice, settings, plus }: SidebarProps)
 
 type SpacesProps = {
   readonly sources: readonly Source[];
-  /** worktree かどうかを、space のマシンの git に聞く。 */
+  /** worktree かどうかを、space のマシンの git に聞く。2 台以上なら、マシンごとの見出しに、つながっているかを出す。 */
   readonly machines: readonly Machine[];
   readonly view: View | null;
   readonly open: (machine: string, space: Space) => void;
+  readonly newSpace: (machine: string) => void;
 };
 
 /** 閉じているものと、開け閉め。ブラウザごとに覚える。 */
@@ -129,9 +140,10 @@ function useFolded(stored: string): readonly [ReadonlySet<string>, (key: string)
   return [folded, toggle];
 }
 
-function Spaces({ sources, machines, view, open }: SpacesProps) {
+function Spaces({ sources, machines, view, open, newSpace }: SpacesProps) {
   useStore(spaceRepos.changes);
   const [folded, toggle] = useFolded(FOLDED_GROUPS);
+  const [foldedMachines, toggleMachine] = useFolded(FOLDED_MACHINES);
   const entries = sources.flatMap(({ name: machine, online, terminals, layout }) =>
     (layout?.spaces ?? []).map((space) => {
       const name = spaceName(space, terminals);
@@ -199,19 +211,97 @@ function Spaces({ sources, machines, view, open }: SpacesProps) {
       ))}
     </ul>
   );
-  // マシンが 2 台以上なら、マシンごとの見出しの下に分ける。space のないマシンには、見出しも出さない。
-  // つながっているかどうかは、一覧の終わりのマシンの見出しに出ている。
+  // マシンが 2 台以上なら、Herdr アプリと同じに、どのマシンにも見出しを出し、その下に分ける。
+  const byMachine = Map.groupBy(entries, ({ machine }) => machine);
   return (
     <section aria-label="Spaces">
       <h2 class="caption">Spaces</h2>
-      {sources.length > 1
-        ? [...Map.groupBy(entries, ({ machine }) => machine)].map(([machine, rows]) => (
-            <section key={machine} class="machine-spaces" aria-label={machine}>
-              <h3>{machine}</h3>
-              {list(rows)}
-            </section>
-          ))
+      {machines.length > 1
+        ? machines.map((machine) => {
+            const rows = byMachine.get(machine.name);
+            return (
+              <MachineSpaces
+                key={machine.name}
+                machine={machine}
+                loaded={sources.some(({ name, layout }) => name === machine.name && layout !== null)}
+                folded={foldedMachines.has(machine.name)}
+                toggle={() => toggleMachine(machine.name)}
+                newSpace={() => newSpace(machine.name)}
+              >
+                {rows && list(rows)}
+              </MachineSpaces>
+            );
+          })
         : list(entries)}
+    </section>
+  );
+}
+
+type MachineSpacesProps = {
+  readonly machine: Machine;
+  /** 並びを読めたか。読めて space がなければ、作る行を出す。 */
+  readonly loaded: boolean;
+  readonly folded: boolean;
+  readonly toggle: () => void;
+  readonly newSpace: () => void;
+  /** そのマシンの space の行。space がなければ、ない。 */
+  readonly children?: ComponentChildren;
+};
+
+/**
+ * Herdr アプリ（mod `spaces-qt`）のマシンの見出しと同じ行。絵、名前、つながっていなければその様子の字、「+」、つながりの点、
+ * 開け閉めの矢印。行のどこを押しても開け閉めする。キーボードと読み上げでは、名前のボタンで開け閉めする。
+ */
+function MachineSpaces({ machine, loaded, folded, toggle, newSpace, children }: MachineSpacesProps) {
+  const { kind } = useStore(machine.state);
+  const online = kind === "online";
+  const state = MACHINE_LABEL[kind];
+  const add = `New space on ${machine.name}`;
+  return (
+    <section class="machine-spaces" aria-label={machine.name} data-state={kind}>
+      {/* 名前のボタンの click も、ここに届いて開け閉めする。「+」は届かないように止める。 */}
+      <div class="machine-head" onMouseDown={keepFocus} onClick={toggle}>
+        <h3>
+          <button type="button" aria-expanded={!folded}>
+            <Icon name="server" />
+            <span class="name">{machine.name}</span>
+          </button>
+        </h3>
+        {/* 様子は、点が読み上げる。字は目で見る人のためなので、2 度は読ませない。 */}
+        {!online && (
+          <span class="machine-state" aria-hidden="true">
+            {state}
+          </span>
+        )}
+        {online && (
+          <button
+            type="button"
+            class="add"
+            aria-label={add}
+            title={add}
+            onClick={(event) => {
+              event.stopPropagation();
+              newSpace();
+            }}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
+        <i class="dot" role="img" aria-label={state} title={state} />
+        <span class="chevron">
+          <Icon name={folded ? "right" : "down"} />
+        </span>
+      </div>
+      {!folded &&
+        (children ??
+          (online && loaded && (
+            <button type="button" class="row new-space" onMouseDown={keepFocus} onClick={newSpace}>
+              <span class="avatar" aria-hidden="true">
+                <Icon name="plus" />
+              </span>
+              <span class="name">New space there</span>
+            </button>
+          )))}
     </section>
   );
 }

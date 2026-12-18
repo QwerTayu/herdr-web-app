@@ -156,6 +156,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         }
         settings={<Settings app={app} sheet={!wide} />}
         plus={(!wide || !target) && <NewButton control={menu} target={null} />}
+        newSpace={menu.newSpace}
       />
       <main class="main" aria-label="Terminal">
         <div class="top">

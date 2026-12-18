@@ -18,6 +18,8 @@
   --blocked: #f14c4c;
   --done: #3b8eea;
   --error: #f14c4c;
+  /* つながっているマシンの点。テーマの端末の緑。 */
+  --online: #0dbc79;
   --text: 12.8px;
   --sans: system-ui, "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", sans-serif;
   --mono: Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -575,14 +577,129 @@ small {
   display: none;
 }
 
-.machine,
-.machine-spaces + .machine-spaces {
+/*
+ * 上の一覧のマシンの見出し。Herdr アプリの mod `spaces-qt` の見出しと同じ並びと大きさ（字 11px、絵 13px、点 6px、矢印 11px）。
+ * 高さは space の行と同じにして、指でも押せるようにする。
+ */
+.machine-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: var(--row);
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.machine-head:active {
+  background: var(--hover);
+}
+
+@media (hover: hover) {
+  .machine-head:hover {
+    background: var(--hover);
+  }
+}
+
+.machine-head > h3 {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+
+.machine-head > h3 > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: var(--row);
+  text-align: left;
+}
+
+.machine-head svg,
+.new-space svg {
+  display: block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.machine-head > h3 svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.5;
+}
+
+.machine-head :is(.machine-state, .chevron) {
+  flex: none;
+}
+
+.machine-head .add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+}
+
+@media (hover: hover) {
+  .machine-head .add:hover {
+    background: var(--input);
+    color: var(--fg);
+  }
+}
+
+@media (any-pointer: coarse) {
+  .machine-head .add {
+    width: var(--row);
+    height: var(--row);
+  }
+}
+
+.machine-head .dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.machine-spaces[data-state="online"] .dot {
+  background: var(--online);
+}
+
+/* space のないマシンの、そこに space を作る行。アプリと同じく薄い字で、絵は space の頭文字の場所に置く。 */
+.row.new-space {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.row.new-space .avatar {
+  display: grid;
+  place-items: center;
+  background: none;
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .row.new-space:hover {
+    color: var(--fg);
+  }
+}
+
+.machine {
   margin-top: 8px;
 }
 
-/* 上の space の見出しも、一覧の終わりのマシンの見出しと同じに見せる。開け閉めはしない。 */
-.machine > summary,
-.machine-spaces > h3 {
+.machine > summary {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -590,11 +707,7 @@ small {
   min-height: var(--row);
   padding: 0 8px;
   font-size: 12px;
-  font-weight: 400;
   color: var(--sub);
-}
-
-.machine > summary {
   cursor: pointer;
 }
 
