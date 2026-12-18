@@ -101,22 +101,23 @@ export function groupSpaces<T extends SpaceEntry>(entries: readonly T[], folded:
     }));
 }
 
-const STORED = "herdr-web-app.groups";
+/** 閉じたものを覚える場所。グループは見出しの space の `key` を覚える。 */
+export const FOLDED_GROUPS = "herdr-web-app.groups";
 
 // 設定で記録を禁じたブラウザでは、`localStorage` に触れるだけで例外になる。開け閉めを覚えられないだけなので、続ける。
 
-/** 閉じているグループ。読めなければ、全部開く。 */
-export function readFoldedGroups(): ReadonlySet<string> {
+/** 閉じているもの。読めなければ、全部開く。 */
+export function readFolded(stored: string): ReadonlySet<string> {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(STORED) ?? "[]");
+    const value: unknown = JSON.parse(localStorage.getItem(stored) ?? "[]");
     return new Set(Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : []);
   } catch {
     return new Set();
   }
 }
 
-export function storeFoldedGroups(folded: ReadonlySet<string>): void {
+export function storeFolded(stored: string, folded: ReadonlySet<string>): void {
   try {
-    localStorage.setItem(STORED, JSON.stringify([...folded]));
+    localStorage.setItem(stored, JSON.stringify([...folded]));
   } catch {}
 }

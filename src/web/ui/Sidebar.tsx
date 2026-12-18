@@ -15,7 +15,7 @@ import {
   type Source,
   unplacedTerminals,
 } from "../overview.ts";
-import { groupSpaces, readFoldedGroups, storeFoldedGroups } from "../space-groups.ts";
+import { FOLDED_GROUPS, groupSpaces, readFolded, storeFolded } from "../space-groups.ts";
 import { spaceRepos } from "../space-repos.ts";
 import { useStore } from "../store.ts";
 import { APP_VERSION } from "../version.ts";
@@ -117,15 +117,21 @@ type SpacesProps = {
   readonly open: (machine: string, space: Space) => void;
 };
 
-function Spaces({ sources, machines, view, open }: SpacesProps) {
-  useStore(spaceRepos.changes);
-  const [folded, setFolded] = useState(readFoldedGroups);
+/** 閉じているものと、開け閉め。ブラウザごとに覚える。 */
+function useFolded(stored: string): readonly [ReadonlySet<string>, (key: string) => void] {
+  const [folded, setFolded] = useState(() => readFolded(stored));
   const toggle = (key: string) => {
     const next = new Set(folded);
     if (!next.delete(key)) next.add(key);
-    storeFoldedGroups(next);
+    storeFolded(stored, next);
     setFolded(next);
   };
+  return [folded, toggle];
+}
+
+function Spaces({ sources, machines, view, open }: SpacesProps) {
+  useStore(spaceRepos.changes);
+  const [folded, toggle] = useFolded(FOLDED_GROUPS);
   const entries = sources.flatMap(({ name: machine, online, terminals, layout }) =>
     (layout?.spaces ?? []).map((space) => {
       const name = spaceName(space, terminals);
