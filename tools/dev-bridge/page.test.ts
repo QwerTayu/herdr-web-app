@@ -1760,13 +1760,13 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
      * null なら、キーを押すだけにする。命令を直に起こすと、Chrome がコピーできると見るか（入力欄に選んだ文字があるか）を
      * 飛ばして copy イベントが出るので、Windows の Chrome で写せないことを見逃す。
      */
-    async function press(key: string, command: string | null, { shift = false, times = 1 } = {}): Promise<void> {
-      await page.keyboard.down("Control");
+    async function press(key: string, command: string | null, { shift = false, times = 1, modifier = "Control" as "Control" | "Meta" } = {}): Promise<void> {
+      await page.keyboard.down(modifier);
       if (shift) await page.keyboard.down("Shift");
       for (let i = 0; i < times; i++) await page.keyboard.down(key as "c", { commands: command ? [command] : [] });
       await page.keyboard.up(key as "c");
       if (shift) await page.keyboard.up("Shift");
-      await page.keyboard.up("Control");
+      await page.keyboard.up(modifier);
     }
 
     /** 端末に "$ hello world" と出ていて、hello を選んである。 */
@@ -1804,6 +1804,42 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await press("v", "Paste");
       await until(() => line.typed(channel) === "\x03\x16");
       expect(await clipboard.read()).toBe("pasted");
+    });
+
+    test.each([
+      { platform: "Win32", copy: () => press("c", null) },
+      { platform: "MacIntel", copy: () => press("c", "Copy", { modifier: "Meta" }) },
+    ])("$platform: ほかの画面の大きさで写っていても、1 度目のドラッグで選んで写せる。大きさは、選ばずに押したときに取る", async ({ platform, copy }) => {
+      await openPage(DEVICES.desktop, platform);
+      await page.browserContext().overridePermissions(new URL(bridge.url).origin, ["clipboard-read", "clipboard-sanitized-write"]);
+      const channel = await choose("t1");
+      const own = line.attaches.findLast((attach) => attach.terminal === "t1");
+      if (!own) throw new Error("端末につないでいない");
+      line.data(channel, "hello world");
+      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("world")');
+      await clipboard.write("before");
+      // ほかの画面が使い始め、この画面より大きくした。文字を縮めて全体を見せる。
+      const elsewhere = { cols: 220, rows: 70 };
+      line.event("size", "t1", elsewhere);
+      await page.waitForFunction('parseFloat(getComputedStyle(document.querySelector(".xterm-rows")).fontSize) < 13');
+      // 大きさを取ると、本物の core は行の数が変わったと知らせ、xterm は選んだ文字を消す。
+      const resizes = () => line.frames.filter((frame) => frame.channel === channel && frame.kind === "resize");
+      const row = await rectOf(".xterm-rows > div");
+      const cell = (col: number) => [row.x + ((col + 0.5) * row.width) / elsewhere.cols, row.y + row.height / 2] as const;
+
+      // "$ hello world" の h から、world のあとの空きまで。
+      await page.mouse.move(...cell(2));
+      await page.mouse.down();
+      await page.mouse.move(...cell(13), { steps: 8 });
+      await page.mouse.up();
+      await copy();
+      await until(async () => (await clipboard.read()) === "hello world");
+      expect(line.typed(channel)).toBe("");
+      expect(resizes()).toEqual([]);
+
+      await page.mouse.click(...cell(30));
+      await until(() => resizes().length > 0);
+      expect(resizes()).toEqual([{ channel, kind: "resize", cols: own.cols, rows: own.rows }]);
     });
   });
 

@@ -362,14 +362,20 @@ export class Screen {
     element.addEventListener("wheel", scroll, { capture: true });
     // 触れると、この画面の大きさになる。前の大きさで押した場所を、プログラムに伝えない。
     const press = (event: MouseEvent) => {
-      if (this.#showsWhole) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.focus();
-      }
+      if (!this.#showsWhole) return this.#input.pressed();
+      // マウスを頼んでいないプログラムには、押した場所は伝わらない。xterm に文字を選ばせ、大きさは `click` で取る。
+      if (this.#xterm.modes.mouseTrackingMode === "none") return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.focus();
       this.#input.pressed();
     };
     element.addEventListener("mousedown", press, { capture: true });
+    // 選んでいる間に大きさを取ると、core が知らせる行の数で xterm が選んだ文字を消す。選ばずに押したときだけ取る。
+    const click = () => {
+      if (this.#showsWhole && !this.#xterm.hasSelection()) this.#input.pressed();
+    };
+    element.addEventListener("click", click, { capture: true });
     // xterm に任せると、貼り付けた中の ESC を落とさずに送る。
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();

@@ -63,6 +63,7 @@ A terminal has one size, the same in every screen that looks at it. herdr-core f
 - **Only a terminal a person picked takes this screen's size.** Picking means pressing a pane or its heading, typing, choosing a terminal from the list or a row, or opening a tab that has one terminal. Opening a tab with several terminals changes nobody's size.
 - **With no other screen in use, a terminal takes this screen's size even while it is only laid out.** Nobody is using it, so opening it in the app returns it to the app's size.
 - When it is shown at another screen's size and does not fit, the font shrinks so you see all of it. Touch it and you get this screen's size and the usual font. Where you touched is not passed to the program.
+  - On a PC, dragging to select text keeps the size, so you can copy what you selected. In a program that uses the mouse, a press gives this screen's size at once, and a drag selects nothing.
 - After a reconnect, and after you reopen the page, the size does not change until a person uses it.
 
 A terminal visible by two routes, where one machine's herdr-core also added another machine, is folded into one. It normally connects directly, and goes through the other machine if the direct route is down when you open it. After it opens, the route does not change.
