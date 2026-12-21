@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- On a PC, one notch of the mouse wheel moves a full-screen program or a program that uses the mouse, such as Claude Code, by 3 lines, as in the Herdr app. Before, it moved 1 line. A slow swipe on a touchpad scrolls as before, and a fast one now goes further. In the shell, the wheel scrolls back as before.
+
 ## [1.6.2] - 2026-12-22
 
 ### Fixed

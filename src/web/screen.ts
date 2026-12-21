@@ -77,6 +77,24 @@ const FOCUS_REPORTS = ["\x1b[I", "\x1b[O"];
 /** 窓の端をつまんでいる間などは、大きさが落ち着くのを待つ。 */
 const FIT_DELAY_MS = 60;
 
+/** Windows の Chrome は、ホイールの 1 目盛りを 100 ピクセルで知らせる。Herdr アプリと同じく、これでプログラムを 3 行動かす。 */
+const NOTCH_PX = 100;
+const NOTCH_LINES = 3;
+/** xterm は、これより小さいピクセルの動きをタッチパッドとみなし、行の高さの 3 割ずつ進める。その動きは xterm に任せる。 */
+const TOUCHPAD_PX = 50;
+
+/**
+ * 人が回したホイールのイベントが、何行分か。タッチパッドの小さな動きは null。
+ * Firefox は、deltaMode より先に deltaY を読まれると、行ではなくピクセルで知らせるので、deltaMode を先に読む。
+ */
+function linesOf(event: WheelEvent, rows: number): number | null {
+  const mode = event.deltaMode;
+  const { deltaY } = event;
+  if (mode === WheelEvent.DOM_DELTA_LINE) return deltaY;
+  if (mode === WheelEvent.DOM_DELTA_PAGE) return deltaY * rows;
+  return Math.abs(deltaY) < TOUCHPAD_PX ? null : (deltaY * NOTCH_LINES) / NOTCH_PX;
+}
+
 /** 指で使う画面か。ソフトキーボードは、帯のボタンからだけ出す。 */
 const byTouch = (): boolean => matchMedia("(any-pointer: coarse)").matches;
 
@@ -362,10 +380,28 @@ export class Screen {
       if (reported && !inUse && event.buttons === 0) event.stopPropagation();
     };
     element.addEventListener("mousemove", pass, { capture: true });
+    // xterm 6 は、全画面のプログラムとマウスを使うプログラムに、ホイールのイベント 1 つにつき、矢印かマウスの報告を 1 つしか送らない。
+    // それでは 1 目盛りで 1 行しか動かないので、回した分を行の数に直し、1 行ずつのイベントにして xterm に渡す。
+    let unscrolled = 0;
     const scroll = (event: WheelEvent) => {
-      if (!this.isActive && this.#scrollsItself) event.stopPropagation();
+      if (!this.#scrollsItself) return;
+      if (!this.isActive) return event.stopPropagation();
+      // 指でなぞった分と、ここで分けた分は、ページが作ったイベントなので、そのまま渡す。Shift のホイールは、xterm が送らない。
+      if (!event.isTrusted || event.shiftKey) return;
+      const lines = linesOf(event, this.#xterm.rows);
+      if (!lines) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (Math.sign(unscrolled) !== Math.sign(lines)) unscrolled = 0;
+      unscrolled += lines;
+      const whole = Math.trunc(unscrolled);
+      unscrolled -= whole;
+      // 修飾キーは、マウスの報告に載る。
+      const { clientX, clientY, ctrlKey, altKey, metaKey } = event;
+      const line = { deltaY: Math.sign(whole), deltaMode: WheelEvent.DOM_DELTA_LINE, clientX, clientY, ctrlKey, altKey, metaKey, bubbles: true, cancelable: true };
+      for (let i = 0; i < Math.abs(whole); i++) event.target?.dispatchEvent(new WheelEvent("wheel", line));
     };
-    element.addEventListener("wheel", scroll, { capture: true });
+    element.addEventListener("wheel", scroll, { capture: true, passive: false });
     // 触れると、この画面の大きさになる。前の大きさで押した場所を、プログラムに伝えない。
     const press = (event: MouseEvent) => {
       if (!this.#showsWhole) return this.#input.pressed();

@@ -536,6 +536,59 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect([count(up), count(down)]).toEqual([8, 28]);
   });
 
+  test.each([
+    { program: "マウスなし", mode: "\x1b[?1049h", up: "\x1b[A", down: "\x1b[B" },
+    { program: "マウスあり", mode: "\x1b[?1049h\x1b[?1000h\x1b[?1006h", up: "\x1b[<64;", down: "\x1b[<65;" },
+  ])("全画面のプログラムは、ホイールの 1 目盛りで 3 行動き、タッチパッドでは今までどおり動く（$program）", async ({ mode, up, down }) => {
+    await openPage(DEVICES.desktop);
+    const channel = await choose("t1");
+    line.data(channel, `${mode}ready`);
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    const { height } = await rectOf(".xterm-screen");
+    const rowHeight = height / (line.attaches[0]?.rows ?? 0);
+    const count = (part: string) => line.typed(channel).split(part).length - 1;
+    await page.mouse.move(...(await center(".xterm-screen")));
+    // タッチパッドの小さな動きは、今までどおり、動いた距離の 3 割だけ進む。2.5 行進むだけの距離を、10 ピクセルずつ送る。
+    const steps = Math.round((2.5 * rowHeight) / 0.3 / 10);
+    for (let i = 0; i < steps; i++) await page.mouse.wheel({ deltaY: -10 });
+    await until(() => count(up) >= 2);
+    // Windows のホイールの 1 目盛り。
+    await page.mouse.wheel({ deltaY: 100 });
+    await until(() => count(down) > 0);
+    await pause(200);
+    expect([count(up), count(down)]).toEqual([2, 3]);
+  });
+
+  test("マウスを使うプログラムには、Alt を押して回すと Alt の付いた報告が 3 つ届き、Shift を押して回すと今までどおり何も届かない", async () => {
+    await openPage(DEVICES.desktop);
+    const channel = await choose("t1");
+    line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hready");
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    await page.mouse.move(...(await center(".xterm-screen")));
+    await page.keyboard.down("Shift");
+    await page.mouse.wheel({ deltaY: 100 });
+    await page.keyboard.up("Shift");
+    await page.keyboard.down("Alt");
+    await page.mouse.wheel({ deltaY: 100 });
+    await page.keyboard.up("Alt");
+    await until(() => line.typed(channel).length > 0);
+    await pause(200);
+    // 65 は下へのホイール、8 を足すと Alt。
+    expect(line.typed(channel).match(/\x1b\[<\d+;/g)).toEqual(["\x1b[<73;", "\x1b[<73;", "\x1b[<73;"]);
+  });
+
+  test("シェルでは、ホイールで端末の中を遡り、core には何も送らない", async () => {
+    await openPage(DEVICES.desktop);
+    const channel = await choose("t1");
+    line.data(channel, Array.from({ length: 100 }, (_, i) => `\r\nline ${i}`).join(""));
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("line 99")');
+    await page.mouse.move(...(await center(".xterm-screen")));
+    await page.mouse.wheel({ deltaY: -100 });
+    await page.waitForFunction('!document.querySelector(".xterm-rows").textContent.includes("line 99")');
+    await pause(200);
+    expect(line.typed(channel)).toBe("");
+  });
+
   const TERMINAL = ".xterm-helper-textarea";
   const FIELD = ".write textarea";
   const SEND = ".card .enter";
