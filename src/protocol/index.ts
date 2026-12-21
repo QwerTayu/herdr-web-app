@@ -1,4 +1,5 @@
 export type { AttachOptions, AttachStream } from "./attach.ts";
+export { decodeBase64 } from "./base64.ts";
 export type { ChannelEnd } from "./channel.ts";
 export {
   type ExecOptions,

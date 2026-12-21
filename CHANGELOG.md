@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - On a PC, the first drag over a terminal shown at another screen's size selects the text, and Ctrl+C (Cmd+C on a Mac) copies it. Before, that drag selected nothing, and Ctrl+C sent `^C` to the program. A click that selects nothing still gives the terminal this screen's size. In a program that uses the mouse, a press gives the size first, as before.
+- In Chrome, text that a program in the terminal copies with OSC 52 reaches the clipboard, up to 1 MiB. Before, it was dropped. A request from the program to read the clipboard still gets no answer.
 
 ## [1.6.1] - 2026-12-21
 

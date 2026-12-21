@@ -1841,6 +1841,15 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await until(() => resizes().length > 0);
       expect(resizes()).toEqual([{ channel, kind: "resize", cols: own.cols, rows: own.rows }]);
     });
+
+    test("プログラムが OSC 52 で写した文字が、押さなくてもクリップボードに入る", async () => {
+      await openPage(DEVICES.desktop);
+      await page.browserContext().overridePermissions(new URL(bridge.url).origin, ["clipboard-read", "clipboard-sanitized-write"]);
+      const channel = await choose("t1");
+      await clipboard.write("before");
+      line.data(channel, `\x1b]52;c;${Buffer.from("日本語 text").toString("base64")}\x07`);
+      await until(async () => (await clipboard.read()) === "日本語 text");
+    });
   });
 
   describe("ファイルを送る", () => {

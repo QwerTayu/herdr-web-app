@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
-import { pastedFiles } from "./clipboard.ts";
+import { copiedText, pastedFiles } from "./clipboard.ts";
 import { afterComposing } from "./composition.ts";
 import { watchGlyphs } from "./glyph-fit.ts";
 import type { Picked } from "./prepare.ts";
@@ -154,6 +154,12 @@ export class Screen {
       else if (!FOCUS_REPORTS.includes(data)) this.#source?.reply(new TextEncoder().encode(data));
     });
     this.#xterm.onBinary((data) => input.typedBytes(Uint8Array.from(data, (char) => char.charCodeAt(0))));
+    // xterm は OSC 52 を読み捨てる。書く頼みだけを受け、読む頼みには何も返さない。
+    this.#xterm.parser.registerOscHandler(52, (payload) => {
+      const text = copiedText(payload);
+      if (text !== null) void navigator.clipboard?.writeText(text).catch(() => {});
+      return true;
+    });
     this.#registerPathLinks();
   }
 

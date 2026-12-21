@@ -1,5 +1,6 @@
 import type { ILink, ILinkProvider, Terminal as Xterm } from "@xterm/xterm";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { encodeBase64 } from "../protocol/base64.ts";
 import type { AttachStream } from "../protocol/index.ts";
 import { isLinkModifier, Screen } from "./screen.ts";
 import { terminal } from "./test/fake-hub.ts";
@@ -109,6 +110,46 @@ test("xterm の中の表で、ambiguous な記号を 1 セル、全角を 2 セ�
 test("プログラムがフォーカスの報告を頼んでも、xterm の報告は送らない。core が報告する", async () => {
   const { typed, replied, output } = show();
   await output("\x1b[?1004h");
+  expect([...typed, ...replied]).toEqual([]);
+});
+
+/** ページがクリップボードに書いた文字。 */
+function watchClipboard(): string[] {
+  const written: string[] = [];
+  vi.stubGlobal("navigator", { clipboard: { writeText: async (text: string) => void written.push(text) } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  return written;
+}
+
+const base64 = (text: string) => encodeBase64(new TextEncoder().encode(text));
+
+test.each([
+  ["BEL で終わる", `\x1b]52;c;${base64("日本語 text")}\x07`],
+  ["ST で終わる", `\x1b]52;c;${base64("日本語 text")}\x1b\\`],
+  ["選ぶ先が空", `\x1b]52;;${base64("日本語 text")}\x07`],
+  ["選ぶ先が primary", `\x1b]52;p;${base64("日本語 text")}\x07`],
+  ["選ぶ先が select", `\x1b]52;s;${base64("日本語 text")}\x07`],
+])("プログラムが OSC 52 で頼んだ文字を、クリップボードに書く（%s）", async (_, sequence) => {
+  const written = watchClipboard();
+  const { xterm, typed, replied, output } = show();
+  await output(`${sequence}done`);
+  expect(written).toEqual(["日本語 text"]);
+  expect([...typed, ...replied]).toEqual([]);
+  expect(xterm.buffer.active.getLine(0)?.translateToString(true)).toBe("done");
+});
+
+test("OSC 52 で読む頼みには答えない。書けない頼みと、1 MiB を超えるものは書かない", async () => {
+  const written = watchClipboard();
+  const { typed, replied, output } = show();
+  await output("\x1b]52;c;?\x07");
+  await output("\x1b]52;c;not base64\x07");
+  await output("\x1b]52;c;\x07");
+  await output("\x1b]52;x;eA==\x07");
+  await output(`\x1b]52;c;${base64("x".repeat(1024 * 1024 + 1))}\x07`);
+  await output(`\x1b]52;c;${base64("x".repeat(1024 * 1024))}\x07`);
+  expect(written.map((text) => text.length)).toEqual([1024 * 1024]);
   expect([...typed, ...replied]).toEqual([]);
 });
 
