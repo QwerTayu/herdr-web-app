@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { groupSpaces, type SpaceEntry, type SpaceRepo } from "./space-groups.ts";
+import { groupSpaces, type RepoAnswer, type SpaceEntry, type SpaceRepo } from "./space-groups.ts";
 
-const entry = (name: string, { machine = "box", active = false, repo }: { machine?: string; active?: boolean; repo?: SpaceRepo | null } = {}): SpaceEntry => ({
+const entry = (name: string, { machine = "box", active = false, repo }: { machine?: string; active?: boolean; repo?: RepoAnswer } = {}): SpaceEntry => ({
   key: `${machine}/${name}`,
   machine,
   name,
@@ -123,5 +123,30 @@ describe("worktree の space", () => {
   test("git の答えがまだなら、今までどおり名前だけで分ける", () => {
     const rows = groupSpaces([entry("NUTMEG"), entry("├─ group-manager-2"), entry("gm-2123"), entry("├─ gm-intro-slide")], new Set());
     expect(shown(rows)).toEqual(["NUTMEG (1)", "> ├─ group-manager-2", "gm-2123 (1)", "> ├─ gm-intro-slide"]);
+  });
+});
+
+describe("git が答えられなかった space", () => {
+  // フォルダを消した worktree など。worktree かもしれないので、見出しにしない。
+  const list = [
+    entry("Work"),
+    entry("├─ api", { repo: checkout("/r/api") }),
+    entry("old-fix", { repo: "failed" }),
+    entry("├─ web", { repo: checkout("/r/web") }),
+    entry("├─ docs", { repo: checkout("/r/docs") }),
+    entry("scratch", { repo: null }),
+  ];
+
+  test("名前が「├─ 」で始まらなくても見出しにせず、上のグループの中に出す。後ろの「├─ 」も前の見出しの中に残る", () => {
+    expect(shown(groupSpaces(list, new Set()))).toEqual(["Work (4)", "> ├─ api", "> old-fix", "> ├─ web", "> ├─ docs", "scratch"]);
+  });
+
+  test("グループを閉じると、ほかの space と同じに隠し、数に入れる", () => {
+    expect(shown(groupSpaces(list, new Set(["box/Work"])))).toEqual(["Work (4 閉)", "scratch"]);
+  });
+
+  test("上に見出しがなければ、字下げせずに出す。後ろの「├─ 」も見出しのないまま", () => {
+    const rows = groupSpaces([entry("old-fix", { repo: "failed" }), entry("├─ web"), entry("Work")], new Set());
+    expect(shown(rows)).toEqual(["old-fix", "├─ web", "Work"]);
   });
 });

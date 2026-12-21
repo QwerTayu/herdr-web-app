@@ -1,4 +1,4 @@
-import type { SpaceRepo } from "./space-groups.ts";
+import type { RepoAnswer, SpaceRepo } from "./space-groups.ts";
 import { Store } from "./store.ts";
 import { type Exec, findRepo } from "./worktrees.ts";
 
@@ -17,6 +17,8 @@ export class SpaceRepos {
   readonly #known: Map<string, SpaceRepo | null>;
   /** このページで聞いたか、聞いている。 */
   readonly #asked = new Set<string>();
+  /** このページで聞いたのに、git が答えられなかった。 */
+  readonly #failed = new Set<string>();
   /** 答えが変わるたびに増える。 */
   readonly changes = new Store(0);
 
@@ -24,19 +26,29 @@ export class SpaceRepos {
     this.#known = new Map(stored);
   }
 
-  /** まだわからなければ undefined。 */
-  get(machine: string, folder: string): SpaceRepo | null | undefined {
-    return this.#known.get(keyOf(machine, folder));
+  /** 覚えた答えが先。git が答えられなかったフォルダは、同じマシンのどこかで git が答えていれば "failed"。 */
+  get(machine: string, folder: string): RepoAnswer {
+    const key = keyOf(machine, folder);
+    const known = this.#known.get(key);
+    if (known !== undefined || !this.#failed.has(key)) return known;
+    // git の入っていないマシンや、exec を持たない古い core では、どのフォルダも断られる。そこは今までどおり名前で分ける。
+    const ofMachine = keyOf(machine, "");
+    return [...this.#known.keys()].some((one) => one.startsWith(ofMachine)) ? "failed" : undefined;
   }
 
-  /** このページでまだ聞いていなければ、聞く。git がほかのわけで答えなければ、覚えている答えのまま、次に開いたときに聞き直す。 */
+  /** このページでまだ聞いていなければ、聞く。git が答えられなければ、覚えた答えはそのままにし、次に頼まれたら聞き直す。 */
   look(machine: string, folder: string, exec: Exec): void {
     const key = keyOf(machine, folder);
     if (this.#asked.has(key)) return;
     this.#asked.add(key);
     findRepo(exec, folder).then(
       (repo) => this.#learn(key, repo && { main: repo.main, worktree: repo.top !== repo.main }),
-      () => this.#asked.delete(key),
+      () => {
+        this.#asked.delete(key);
+        if (this.#failed.has(key)) return;
+        this.#failed.add(key);
+        this.changes.set(this.changes.get() + 1);
+      },
     );
   }
 

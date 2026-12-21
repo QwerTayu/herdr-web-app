@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - With two or more machines, the spaces at the top of the list sit under a heading for each machine, as in the Herdr app. Before, every space showed its machine's name at the right, and the spaces of all machines ran together. The dot on a heading is green when its machine is connected. Otherwise the dot is grey and the heading names the state, such as Disconnected. Press a heading to fold or unfold that machine's spaces. The browser remembers which machines are folded. While a machine is connected, the **+** on its heading starts a new space on that machine. A connected machine with no spaces shows **New space there** under its heading.
 
+### Fixed
+
+- A space whose folder git can't look into, such as a worktree whose folder was deleted, no longer starts a group. It stays in the group above it. Before, such a space without the `├─ ` mark became a heading, and the `├─ ` spaces after it looked like its children. On a machine where git answers for no folder, the groups still follow the names as before.
+
 ## [1.6.0] - 2026-12-16
 
 ### Added

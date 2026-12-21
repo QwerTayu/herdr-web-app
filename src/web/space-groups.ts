@@ -5,13 +5,21 @@
 /** グループの中の space の名前の頭。 */
 export const GROUP_PREFIX = "├─ ";
 
-/** space のフォルダのリポジトリ。git の外なら null、まだわからなければ undefined。 */
+/** space のフォルダのリポジトリ。 */
 export type SpaceRepo = {
   /** 元のチェックアウトのフォルダ。worktree も、元のチェックアウトと同じものになる。 */
   readonly main: string;
   /** 元のチェックアウトから分けた worktree。 */
   readonly worktree: boolean;
 };
+
+/**
+ * space のフォルダについて、git からわかったこと。git の外なら null。
+ * このページで聞いたのに git が答えられず（フォルダを消したなど）、覚えた答えもなく、同じマシンのほかのフォルダには
+ * git が答えていれば "failed"。
+ * まだ聞いていないか、答えを待っているなら undefined。
+ */
+export type RepoAnswer = SpaceRepo | null | "failed" | undefined;
 
 /** 並びの中の space 1 つ。グループ分けに要るところだけ。 */
 export type SpaceEntry = {
@@ -24,7 +32,7 @@ export type SpaceEntry = {
   /** いま開いている space。閉じたグループの中でも隠さない。 */
   readonly active: boolean;
   /** worktree かどうかを見分ける。渡さなければ、名前だけで分ける。 */
-  readonly repo?: SpaceRepo | null | undefined;
+  readonly repo?: RepoAnswer;
 };
 
 /** 中に space がある見出しだけに付く。 */
@@ -50,6 +58,9 @@ export type SpaceRow<T extends SpaceEntry> = T & {
  * worktree の space は、名前が `├─ ` で始まらなくても見出しにせず、すぐ前にある元のチェックアウトの space の 1 段下に出す
  * （アプリの mod `spaces-qt` は、worktree を元のチェックアウトのすぐ後ろに並べ替え、見出しに数えない）。
  * 元のチェックアウトが見つからなければ、そのグループの中の段に出す。
+ *
+ * git が答えられなかった space（フォルダを消した worktree など）も、worktree かもしれないので見出しにせず、
+ * `├─ ` で始まる space と同じに、すぐ上のグループの中に出す。
  */
 export function groupSpaces<T extends SpaceEntry>(entries: readonly T[], folded: ReadonlySet<string>): readonly SpaceRow<T>[] {
   type Head = { readonly machine: string; count: number; readonly folded: boolean };
@@ -63,9 +74,9 @@ export function groupSpaces<T extends SpaceEntry>(entries: readonly T[], folded:
       head = null;
       checkouts = [];
     }
-    if (entry.repo?.worktree) {
+    if (entry.repo !== "failed" && entry.repo?.worktree) {
       const main = entry.repo.main;
-      const parent = checkouts.findLast(({ entry: { repo } }) => repo?.main === main);
+      const parent = checkouts.findLast(({ entry: { repo } }) => repo !== "failed" && repo?.main === main);
       const depth = parent ? parent.depth + 1 : head ? 1 : 0;
       const hidden = Boolean(head?.folded && !entry.active);
       // 閉じたグループで開いている worktree を出すときは、元のチェックアウトも出す（見出しの worktree に見えないように）。
@@ -73,7 +84,7 @@ export function groupSpaces<T extends SpaceEntry>(entries: readonly T[], folded:
       drawn.push({ entry, depth, worktree: true, head: null, hidden });
       continue;
     }
-    if (!entry.name.startsWith(GROUP_PREFIX)) {
+    if (!entry.name.startsWith(GROUP_PREFIX) && entry.repo !== "failed") {
       head = { machine: entry.machine, count: 0, folded: folded.has(entry.key) };
       const row: Drawn = { entry, depth: 0, worktree: false, head, hidden: false };
       checkouts = [row];

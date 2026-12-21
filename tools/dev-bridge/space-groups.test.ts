@@ -212,6 +212,19 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
       expect(await arrows()).toEqual(["NUTMEG group true"]);
     });
 
+    test("フォルダを消した space は、見出しにならずに上のグループの中に出る。git には 1 度だけ聞く", async () => {
+      // core は、消したフォルダでは git を始められずに断る（REPOS に載っていないフォルダ）。
+      const gone = "/home/me/.herdr/worktrees/gm/old-fix";
+      const [nutmeg, gm, , slide, blog] = WITH_WORKTREE.spaces;
+      core.layout.write({ spaces: [nutmeg, gm, { ...space("old", "old-fix", "t3"), folder: gone }, slide, blog] });
+      await openPage(DEVICES.desktop);
+      const expected = ["NUTMEG [青]", "> ├─ group-manager-2", "> old-fix", "> ├─ gm-intro-slide", "blog-63"];
+      await until(async () => (await rows()).join() === expected.join());
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(core.exec.calls.filter(({ cwd }) => cwd === gone)).toHaveLength(2);
+      expect(await rows()).toEqual(expected);
+    });
+
     test("読み込み直すと、git に聞き直す前から、覚えた分け方で出る", async () => {
       await openPage(DEVICES.desktop);
       await until(async () => (await rows()).join() === EXPECTED.join());
