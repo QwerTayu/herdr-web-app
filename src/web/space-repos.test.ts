@@ -39,6 +39,30 @@ const later =
     return exec(argv, options);
   };
 
+/** 答えを `answer` まで待たせる core。動いている exec の数を数える。 */
+function slow(exec: Exec) {
+  const held: (() => void)[] = [];
+  const core = {
+    running: 0,
+    exec: (async (argv, options) => {
+      core.running++;
+      await new Promise<void>((resolve) => held.push(resolve));
+      core.running--;
+      return exec(argv, options);
+    }) satisfies Exec,
+    /** 待たせている exec のうち、いちばん古いものに答える。待たせているものがなければ false。 */
+    answer: () => {
+      const next = held.shift();
+      next?.();
+      return next !== undefined;
+    },
+  };
+  return core;
+}
+
+/** core が、ほかの exec で手いっぱいのときの断り。 */
+const busy = () => new HcError({ kind: "unavailable", message: "16 execs are running already", hint: "try again when one is done" });
+
 /** 届いた答えを、全部読み終える。 */
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
@@ -59,7 +83,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => void vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 test('ほかのフォルダに git が答えたマシンで、git が答えられなかったフォルダは "failed"。一覧に知らせる', async () => {
   const repos = new SpaceRepos();
@@ -122,4 +149,69 @@ test('git が答えられなかったフォルダは、次に頼まれたら聞�
   open();
   await settle();
   expect(repos.get("box", GONE)).toEqual({ main: APP, worktree: true });
+});
+
+test("1 台のマシンで同時に動かす exec は 4 つまで。答えが返るたびに次を動かし、どのフォルダにも答えが出る。ほかのマシンは待たせない", async () => {
+  // core は同時に 16 までしか動かさない。1 つのフォルダに 2 回聞くので、10 のフォルダを一度に聞くと超える。
+  const folders = disk();
+  const many = Array.from({ length: 10 }, (_, i) => `/home/me/repo${i}`);
+  for (const one of many) folders[one] = { top: one, common: `${one}/.git` };
+  const box = slow(machine(folders));
+  const other = slow(machine(folders));
+  const repos = new SpaceRepos();
+  for (const one of many) repos.look("box", one, box.exec);
+  repos.look("other", APP, other.exec);
+  await settle();
+  expect(box.running).toBe(4);
+  expect(other.running).toBe(2);
+  while (box.answer()) {
+    await settle();
+    expect(box.running).toBeLessThanOrEqual(4);
+  }
+  for (const one of many) expect(repos.get("box", one)).toEqual({ main: one, worktree: false });
+});
+
+test('core が「ほかの exec で手いっぱい」と断ったら（kind が "unavailable"）、"failed" にせず、待って聞き直す', async () => {
+  vi.useFakeTimers();
+  const repos = new SpaceRepos();
+  repos.look("box", APP, machine(disk()));
+  await vi.advanceTimersByTimeAsync(0);
+  const seen = watch(repos, FIX);
+  let refusals = 2;
+  repos.look("box", FIX, async (argv, options) => {
+    if (refusals-- > 0) throw busy();
+    return machine(disk())(argv, options);
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(repos.get("box", FIX)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(repos.get("box", FIX)).toEqual({ main: APP, worktree: true });
+  expect(seen).not.toContain("failed");
+});
+
+test("聞き直すのを待つ exec は順番を持ったまま待つ。core が断っている間に、ほかのフォルダの exec を始めない", async () => {
+  vi.useFakeTimers();
+  const folders = disk();
+  const many = Array.from({ length: 6 }, (_, i) => `/home/me/repo${i}`);
+  for (const one of many) folders[one] = { top: one, common: `${one}/.git` };
+  const box = slow(machine(folders));
+  let free = false;
+  let calls = 0;
+  const repos = new SpaceRepos();
+  const core: Exec = async (argv, options) => {
+    calls++;
+    if (!free) throw busy();
+    return box.exec(argv, options);
+  };
+  for (const one of many) repos.look("box", one, core);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toBe(4);
+  free = true;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(box.running).toBe(4);
+  while (box.answer()) {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.running).toBeLessThanOrEqual(4);
+  }
+  for (const one of many) expect(repos.get("box", one)).toEqual({ main: one, worktree: false });
 });

@@ -190,6 +190,13 @@ const encodeBase64 = (text: string) => btoa(String.fromCharCode(...encode(text))
 export class FakeExecs {
   readonly calls: ExecCall[] = [];
   answer: (call: ExecCall) => ExecAnswer = () => ({ refuse: "spawn_failed" });
+  /** 同時に動かせる数。本物の core と同じに、超えた分は kind が "unavailable" の断りで返す。null なら断らない。 */
+  limit: number | null = null;
+  /** 答えるまでのミリ秒。本物のプログラムのように、動いている間を作る。 */
+  ms = 0;
+  /** 同時に動いていた数の最大。 */
+  most = 0;
+  #running = 0;
   #held: (() => void)[] = [];
 
   /** 待たせていたものに、今の `answer` で答える。 */
@@ -202,13 +209,24 @@ export class FakeExecs {
   receive(machine: string, params: Omit<ExecCall, "machine">, reply: Reply): void {
     const call = { machine, argv: params.argv, cwd: params.cwd, timeout: params.timeout };
     this.calls.push(call);
+    if (this.limit !== null && this.#running >= this.limit) {
+      const busy = { kind: "unavailable", hint: "try again when one is done" };
+      return reply({ error: { code: -32000, message: `${this.limit} execs are running already`, data: busy } });
+    }
+    this.#running++;
+    this.most = Math.max(this.most, this.#running);
+    const finish = (body: object) => {
+      this.#running--;
+      reply(body);
+    };
     const respond = (answer: ExecAnswer) => {
       if (answer === "hold") return void this.#held.push(() => respond(this.answer(call)));
-      if ("refuse" in answer) return reply({ error: { code: -32000, message: answer.refuse, data: { kind: answer.refuse, hint: "" } } });
+      if ("refuse" in answer) return finish({ error: { code: -32000, message: answer.refuse, data: { kind: answer.refuse, hint: "" } } });
       const { code, stdout = "", stderr = "", timedOut = false, truncated = false } = answer;
-      reply({ result: { code, stdout: encodeBase64(stdout), stderr: encodeBase64(stderr), timed_out: timedOut, truncated, ms: 1 } });
+      finish({ result: { code, stdout: encodeBase64(stdout), stderr: encodeBase64(stderr), timed_out: timedOut, truncated, ms: 1 } });
     };
-    respond(this.answer(call));
+    if (this.ms > 0) setTimeout(() => respond(this.answer(call)), this.ms);
+    else respond(this.answer(call));
   }
 }
 

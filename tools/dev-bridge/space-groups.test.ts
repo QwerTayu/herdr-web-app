@@ -82,7 +82,7 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
 
   beforeEach(() => {
     core.layout.write(LAYOUT);
-    core.exec.answer = () => ({ refuse: "spawn_failed" });
+    core.exec = new FakeExecs();
     problems = [];
   });
 
@@ -174,8 +174,9 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
         space("blog", "blog-63", "t5"),
       ],
     };
+    type Repos = Record<string, { top: string; common: string } | null>;
     /** フォルダごとの git の答え。blog はリポジトリでない。 */
-    const REPOS: Record<string, { top: string; common: string } | null> = {
+    const REPOS: Repos = {
       "/home/me/nutmeg": null,
       "/home/me/gm": { top: "/home/me/gm", common: "/home/me/gm/.git" },
       "/home/me/.herdr/worktrees/gm/gm-2123": { top: "/home/me/.herdr/worktrees/gm/gm-2123", common: "/home/me/gm/.git" },
@@ -183,14 +184,19 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
       "/home/me/blog": null,
     };
 
-    beforeEach(() => {
-      core.layout.write(WITH_WORKTREE);
-      core.exec.answer = ({ argv, cwd = "" }) => {
-        const repo = REPOS[cwd];
+    /** `repos` に載っていないフォルダでは、git を始められずに断る。 */
+    const gitOf =
+      (repos: Repos): typeof core.exec.answer =>
+      ({ argv, cwd = "" }) => {
+        const repo = repos[cwd];
         if (repo === undefined || argv[0] !== "git") return { refuse: "spawn_failed" };
         if (!repo) return { code: 128, stderr: "fatal: not a git repository (or any of the parent directories): .git\n" };
         return { code: 0, stdout: `${argv.includes("--show-toplevel") ? repo.top : repo.common}\n` };
       };
+
+    beforeEach(() => {
+      core.layout.write(WITH_WORKTREE);
+      core.exec.answer = gitOf(REPOS);
     });
 
     /** 字下げの段の数だけ「>」、ブランチの絵なら「wt:」、青い見出しなら「[青]」。 */
@@ -233,6 +239,53 @@ describe.skipIf(!existsSync(CHROME))("名前で分けた space のグループ",
       await until(async () => (await names()).length > 0);
       expect(await rows()).toEqual(EXPECTED);
       core.exec.release();
+    });
+
+    describe("space がたくさんあるとき", () => {
+      // 本物の core は、machine.exec を同時に 16 までしか動かさず、超えた分を kind が "unavailable" の断りで返す。
+      // 一覧は 1 つのフォルダに git を 2 回動かすので、9 つ目のフォルダから断られうる。
+      const apps = Array.from({ length: 12 }, (_, i) => ({ name: `app${i}`, main: `/home/me/app${i}`, fix: `/home/me/.herdr/worktrees/app${i}/fix` }));
+      const MANY = {
+        spaces: [
+          space("work", "Work", "t1"),
+          ...apps.flatMap(({ name, fix }, i) => [
+            space(name, `├─ ${name}`, `t${(i % 5) + 1}`),
+            { ...space(`${name}-fix`, `${name}-fix`, `t${(i % 5) + 1}`), folder: fix },
+          ]),
+        ],
+      };
+      const MANY_REPOS: Repos = {
+        "/home/me/work": null,
+        ...Object.fromEntries(
+          apps.flatMap(({ main, fix }) => [
+            [main, { top: main, common: `${main}/.git` }],
+            [fix, { top: fix, common: `${main}/.git` }],
+          ]),
+        ),
+      };
+      const MANY_EXPECTED = ["Work [青]", ...apps.flatMap(({ name }) => [`> ├─ ${name}`, `>> wt:${name}-fix`])];
+
+      beforeEach(() => {
+        core.layout.write(MANY);
+        core.exec.answer = gitOf(MANY_REPOS);
+        core.exec.ms = 20;
+      });
+
+      test("worktree はみな、元のチェックアウトの 1 段下に出る。core に同時に頼む exec は 4 つまで", async () => {
+        core.exec.limit = 16;
+        await openPage(DEVICES.desktop);
+        await until(async () => (await rows()).join() === MANY_EXPECTED.join());
+        expect(core.exec.most).toBeLessThanOrEqual(4);
+      });
+
+      test("core がほかの exec で手いっぱいで断っても、空くのを待って聞き直し、worktree はみな元のチェックアウトの 1 段下に出る", async () => {
+        // ほかのページやアプリが動かしていて、この一覧には 2 つしか空いていない。
+        core.exec.limit = 2;
+        await openPage(DEVICES.desktop);
+        await until(async () => (await rows()).join() === MANY_EXPECTED.join());
+        // 断られたものを聞き直したので、フォルダの数の 2 倍より多く頼んでいる。
+        expect(core.exec.calls.length).toBeGreaterThan(2 * (1 + apps.length * 2));
+      });
     });
   });
 });

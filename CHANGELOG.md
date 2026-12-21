@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - A space whose folder git can't look into, such as a worktree whose folder was deleted, no longer starts a group. It stays in the group above it. Before, such a space without the `├─ ` mark became a heading, and the `├─ ` spaces after it looked like its children. On a machine where git answers for no folder, the groups still follow the names as before.
+- On a machine with many spaces, every worktree space shows one step below its checkout. Before, herdr-core turned away the list's questions to git past the first eight or so spaces, and those worktree spaces became headings. The list now asks git about a few folders at a time, and asks again when herdr-core is busy.
 
 ## [1.6.0] - 2026-12-16
 
