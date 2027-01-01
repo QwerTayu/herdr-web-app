@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.7.0] - 2027-01-01
+
+### Added
+
+- Images that Claude Code shows in the terminal, such as the thumbnail of a picture it read, appear in the web terminal. They stay after a resize or a reconnect, and come back after the page is reloaded, because Claude Code sends them again. Only the form Claude Code uses, a PNG placed with kitty Unicode placeholders, appears. Images that programs send in any other form do not.
+- Wide tables in Claude Code scroll sideways with a horizontal wheel, a sideways swipe on a touchpad, the wheel with Shift held, or a finger. Other programs that use the mouse receive the same sideways wheel.
+- Ctrl+Enter reaches Claude Code as Ctrl+Enter and sends the queued messages right away. It works from an attached keyboard, and from the touch key bar by pressing **Ctrl** and then Enter. Before, it arrived as a plain Enter. Programs that don't ask to tell the two apart still receive a plain Enter.
+
+### Changed
+
+- In a program that uses the mouse, a swipe with a finger starts moving once it has gone far enough to tell sideways from up and down, and then catches up with the finger.
+
+### Fixed
+
+- After confirming Japanese text and pressing Shift+Enter, converting that text again no longer deletes text in the terminal.
+
 ## [1.6.3] - 2026-12-22
 
 ### Fixed
