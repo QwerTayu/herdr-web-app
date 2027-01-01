@@ -108,6 +108,8 @@ A keyboard attached to an iPad or an iPhone works like the Mac.
 
 In Chrome, text that a program in the terminal copies with OSC 52 also reaches the clipboard, up to 1 MiB. Anything larger is not copied. A program's request to read the clipboard gets no answer.
 
+The terminal displays images that use kitty Unicode placeholders (U=1), such as Claude Code thumbnails. After you reload the page, only images that the program sends again appear. Claude Code sends them again.
+
 ## The key bar for touch
 
 On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Shift+Enter, Keyboard and Files, the paperclip, on the right are always there. Shift+Enter sends the same new line as Shift+Enter on a computer, for Claude Code and the like.
