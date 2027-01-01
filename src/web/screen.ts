@@ -5,6 +5,8 @@ import type { AttachStream, Display } from "../protocol/index.ts";
 import { copiedText, pastedFiles } from "./clipboard.ts";
 import { afterComposing } from "./composition.ts";
 import { watchGlyphs } from "./glyph-fit.ts";
+import { watchKeyRequests } from "./key-requests.ts";
+import { encodeKey, type KeyModes } from "./keys.ts";
 import { KittyImages } from "./kitty-images.ts";
 import { type KittyCell, watchKitty } from "./kitty-layer.ts";
 import { KittyReader, kittyReply } from "./kitty.ts";
@@ -170,6 +172,7 @@ export class Screen {
     theme: THEME,
   });
   readonly #fit = new FitAddon();
+  readonly #disambiguates = watchKeyRequests(this.#xterm);
   /** xterm が今読んでいるバイト列の出どころ。xterm は遅れて読むので、つなぎ直した直後は前のつながりのことがある。 */
   #source: AttachStream | null = null;
   readonly #images = new KittyImages(() => this.#xterm.refresh(0, this.#xterm.rows - 1));
@@ -228,9 +231,9 @@ export class Screen {
   }
 
   /** プログラムが頼んでいる、打鍵の形。 */
-  get modes(): { readonly applicationCursor: boolean; readonly bracketedPaste: boolean } {
+  get modes(): KeyModes & { readonly bracketedPaste: boolean } {
     const { applicationCursorKeysMode, bracketedPasteMode } = this.#xterm.modes;
-    return { applicationCursor: applicationCursorKeysMode, bracketedPaste: bracketedPasteMode };
+    return { applicationCursor: applicationCursorKeysMode, bracketedPaste: bracketedPasteMode, disambiguate: this.#disambiguates() };
   }
 
   /** 今の中身を消して、`stream` に届くものを写す。 */
@@ -430,6 +433,20 @@ export class Screen {
         event.preventDefault();
         event.stopPropagation();
         this.#xterm.input("\x1b\r");
+      },
+      { capture: true },
+    );
+    // xterm は、プログラムが見分けられる形を頼んでいても、Ctrl+Enter を Enter と同じ \r で送る。
+    element.addEventListener(
+      "keydown",
+      (event) => {
+        const { key, shiftKey, ctrlKey, altKey, metaKey, isComposing, keyCode } = event;
+        if (key !== "Enter" || !ctrlKey || shiftKey || metaKey || isComposing || keyCode === 229) return;
+        if (!this.modes.disambiguate) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.#typedOutside();
+        this.#xterm.input(encodeKey("enter", { ctrl: true, alt: altKey }, this.modes));
       },
       { capture: true },
     );

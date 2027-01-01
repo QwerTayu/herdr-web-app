@@ -6,11 +6,18 @@ export type NamedKey = Arrow | "esc" | "tab" | "backtab" | "enter" | "shiftEnter
 /** キーに付けて押しているもの。 */
 export type Modifiers = { readonly ctrl: boolean; readonly alt: boolean };
 
+/** プログラムが頼んでいる、キーの送り方。 */
+export type KeyModes = {
+  /** 矢印の別の形（DECCKM）。 */
+  readonly applicationCursor: boolean;
+  /** Ctrl+Enter などを、ただの Enter と見分けられる形（key-requests.ts）。 */
+  readonly disambiguate: boolean;
+};
+
 const ARROWS: Readonly<Record<Arrow, string>> = { up: "A", down: "B", right: "C", left: "D" };
 
-/** `applicationCursor` は、プログラムが矢印の別の形（DECCKM）を頼んでいるとき。 */
-export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCursor: boolean): string {
-  /** xterm の形で、矢印に付いた Alt と Ctrl を表す数。 */
+export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, { applicationCursor, disambiguate }: KeyModes): string {
+  /** 矢印と Enter に付いた Alt と Ctrl を表す数。 */
   const held = 1 + (alt ? 2 : 0) + (ctrl ? 4 : 0);
   switch (key) {
     case "esc":
@@ -18,7 +25,8 @@ export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCu
     case "tab":
       return withAlt("\t", alt);
     case "enter":
-      return withAlt("\r", alt);
+      // 頼んでいないシェルなどに送ると、ゴミの文字が入る。
+      return ctrl && disambiguate ? `\x1b[13;${held}u` : withAlt("\r", alt);
     case "backspace":
       // xterm と同じ。Ctrl を付けると BS、付けなければ DEL。
       return withAlt(ctrl ? "\b" : "\x7f", alt);
@@ -38,8 +46,10 @@ export function encodeKey(key: NamedKey, { ctrl, alt }: Modifiers, applicationCu
  * 打った文字に、Ctrl と Alt を付ける。合わせられない Ctrl は付けない。
  * 日本語と、予測変換で 1 度に入った語は、そのまま送る。ESC を前に足すと、Esc を押したと読まれるため。
  */
-export function encodeText(text: string, { ctrl, alt }: Modifiers): string {
+export function encodeText(text: string, modifiers: Modifiers, modes: KeyModes): string {
+  if (text === "\r") return encodeKey("enter", modifiers, modes);
   if (!/^[\0-\x7f]$/.test(text)) return text;
+  const { ctrl, alt } = modifiers;
   return withAlt(ctrl ? (controlCharacter(text) ?? text) : text, alt);
 }
 

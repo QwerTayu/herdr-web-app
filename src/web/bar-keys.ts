@@ -45,7 +45,7 @@ export class BarKeys {
 
   /** Ctrl と 1 文字を 1 度に押す。`c` なら Ctrl+C。 */
   pressControl(character: string): void {
-    this.#afterComposing(() => this.#sendKey(encodeText(character, { ...this.#takeModifiers(), ctrl: true })));
+    this.#afterComposing(() => this.#sendKey(encodeText(character, { ...this.#takeModifiers(), ctrl: true }, this.#screen.modes)));
   }
 
   /** 矢印や Backspace を押したままにする。Ctrl と Alt は、離すまで付く。返した関数を呼ぶか、送れなくなるか、端末が替わると止まる。 */
@@ -70,7 +70,7 @@ export class BarKeys {
   /** ソフトキーボードや IME で打った。 */
   type(text: string): void {
     // マウスの報告や矢印。Ctrl と Alt は、次の文字のために残す。
-    this.#send(text.startsWith("\x1b") ? text : encodeText(text, this.#takeModifiers()));
+    this.#send(text.startsWith("\x1b") ? text : encodeText(text, this.#takeModifiers(), this.#screen.modes));
   }
 
   /** 端末が替わる。押してあるものを、次の端末に持ち込まない。 */
@@ -86,7 +86,7 @@ export class BarKeys {
   }
 
   #press(key: NamedKey, modifiers: Modifiers): boolean {
-    return this.#sendKey(encodeKey(key, modifiers, this.#screen.modes.applicationCursor));
+    return this.#sendKey(encodeKey(key, modifiers, this.#screen.modes));
   }
 
   /** 帯のキーは、入力欄を通さずに端末に届く。 */

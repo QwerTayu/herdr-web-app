@@ -239,6 +239,35 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       expect(await typedSoFar()).toBe("\r\r\r\x03\r");
     });
 
+    describe("プログラムが、Ctrl+Enter を見分けられる形で頼んでいるとき", () => {
+      const ctrlEnter = async () => {
+        await page.keyboard.down("Control");
+        await page.keyboard.press("Enter");
+        await page.keyboard.up("Control");
+      };
+      beforeEach(async () => {
+        line.data(channel, "\x1b[>5uasked");
+        await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("asked")');
+      });
+
+      test("変換中の Ctrl+Enter は、端末に送らない。決めたあとなら送る", async () => {
+        await compose("にほん");
+        await ctrlEnter();
+        await commit("日本");
+        await ctrlEnter();
+        expect(await typedSoFar()).toBe("日本\x1b[13;5u");
+      });
+
+      test("Ctrl+Enter のあとに、前の文字を変換し直しても、端末の文字を消さない", async () => {
+        await commit("記者が");
+        await ctrlEnter();
+        const caret = { selectionStart: 3, selectionEnd: 3 };
+        await cdp.send("Input.imeSetComposition", { text: "貴社が", ...caret, replacementStart: 0, replacementEnd: 3 });
+        await commit("貴社が");
+        expect(await typedSoFar()).toBe("記者が\x1b[13;5u貴社が");
+      });
+    });
+
     test("Shift+Enter は、Alt+Enter と同じく改行として届き、Enter は Enter のまま", async () => {
       await page.keyboard.type("ls");
       await page.keyboard.down("Shift");

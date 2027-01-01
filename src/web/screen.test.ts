@@ -173,6 +173,21 @@ test("プログラムがフォーカスの報告を頼んでも、xterm の報�
   expect([...typed, ...replied]).toEqual([]);
 });
 
+test("同じ画面に別の端末を写すと、前の端末が頼んだキーの形を忘れる", async () => {
+  const { screen, stream, output } = show();
+  await output("\x1b[>5u");
+  expect(screen.modes.disambiguate).toBe(true);
+  screen.show({ ...stream, terminal: terminal("t2") });
+  await output("$ ");
+  expect(screen.modes.disambiguate).toBe(false);
+});
+
+test("kitty keyboard protocol の問い合わせには答えない。頼まれても、すべてのキーは送り分けられない", async () => {
+  const { replied, output } = show();
+  await output("\x1b[>5u\x1b[?u\x1b[c");
+  expect(replied).toEqual(["\x1b[?1;2c"]);
+});
+
 /** ページがクリップボードに書いた文字。 */
 function watchClipboard(): string[] {
   const written: string[] = [];

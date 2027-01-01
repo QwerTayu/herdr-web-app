@@ -613,6 +613,99 @@ describe("打つ", () => {
     expect(typed).toBe(`${expected}c`);
   });
 
+  describe("Ctrl の付いた Enter", () => {
+    const PLAIN = "\r";
+    const DISTINCT = "\x1b[13;5u";
+    /** Claude Code が、キーを見分けられる形で送るように頼む（kitty keyboard protocol）。 */
+    const PUSH = "\x1b[>5u";
+    const ctrlEnter = () => {
+      arm(CTRL);
+      pane.keys.press("enter");
+    };
+
+    test.each([
+      { from: "帯の Enter", enter: () => pane.keys.press("enter") },
+      { from: "ソフトキーボードの Enter", enter: () => browser.typed("\r") },
+    ])("$from は、見分けられる形を頼んだプログラムに、Ctrl の付いた形で届く。Ctrl がなければ変わらない", async ({ enter }) => {
+      const typed = await typedAfter(PUSH, () => {
+        for (const modifiers of [NONE, CTRL, ALT, BOTH, NONE]) {
+          arm(modifiers);
+          enter();
+        }
+      });
+      expect(typed).toBe(["\r", "\x1b[13;5u", "\x1b\r", "\x1b[13;7u", "\r"].join(""));
+    });
+
+    test("見分けられる形を頼んだプログラムにも、ほかのキーは今までどおり届く", async () => {
+      const typed = await typedAfter(PUSH, () => {
+        for (const key of ["esc", "tab", "shiftEnter", "backspace", "up"] as const) {
+          arm(CTRL);
+          pane.keys.press(key);
+        }
+        pane.keys.pressControl("c");
+        arm(CTRL);
+        browser.typed("m");
+      });
+      expect(typed).toBe(["\x1b", "\t", "\x1b\r", "\b", "\x1b[1;5A", "\x03", "\r"].join(""));
+    });
+
+    test.each([
+      ["頼んでいない", "", PLAIN],
+      ["Claude Code が始めに頼む", "\x1b[=0;1u\x1b[<u\x1b[>5u\x1b[>4;2m", DISTINCT],
+      ["Claude Code が頼み、終わるときに外す", "\x1b[=0;1u\x1b[<u\x1b[>5u\x1b[>4;2m\x1b[<u", PLAIN],
+      ["見分けられる形のほかを、すべて頼む", "\x1b[>30u", PLAIN],
+      ["flags を省いて積む", "\x1b[>1u\x1b[>u", PLAIN],
+      ["1 つ外すと、前の頼みに戻る", "\x1b[>1u\x1b[>2u\x1b[<u", DISTINCT],
+      ["3 つのうち 2 つを外す", "\x1b[>1u\x1b[>1u\x1b[>1u\x1b[<2u", DISTINCT],
+      ["3 つとも外す", "\x1b[>1u\x1b[>1u\x1b[>1u\x1b[<3u", PLAIN],
+      ["積んだ数より多く外す", "\x1b[>1u\x1b[<99u", PLAIN],
+      ["積まずに置き換える", "\x1b[=1u", DISTINCT],
+      ["置き換えるのは、いちばん上だけ", "\x1b[>1u\x1b[>1u\x1b[=0;1u\x1b[<u", DISTINCT],
+      ["足す", "\x1b[=2;1u\x1b[=1;2u", DISTINCT],
+      ["ほかを足しても、残る", "\x1b[=1;1u\x1b[=4;2u", DISTINCT],
+      ["外す", "\x1b[=5;1u\x1b[=1;3u", PLAIN],
+      ["ほかを外しても、残る", "\x1b[=5;1u\x1b[=4;3u", DISTINCT],
+      ["際限なく積んだら、古いものは捨てる", `\x1b[>1u${"\x1b[>0u".repeat(100)}\x1b[<100u`, PLAIN],
+      ["際限なく積んでも、新しいものは残る", `${"\x1b[>0u".repeat(100)}\x1b[>1u`, DISTINCT],
+      ["ふつうの画面の頼みは、alternate screen では効かない", "\x1b[>1u\x1b[?1049h", PLAIN],
+      ["alternate screen の頼みは、ふつうの画面では効かない", "\x1b[?1049h\x1b[>1u\x1b[?1049l", PLAIN],
+      ["alternate screen で外しても、ふつうの画面の頼みは残る", "\x1b[>1u\x1b[?1049h\x1b[<9u\x1b[?1049l", DISTINCT],
+      ["端末を初めの状態に戻す（RIS）", "\x1b[>1u\x1bc", PLAIN],
+      ["RIS は、alternate screen の頼みも消す", "\x1b[?1049h\x1b[>1u\x1bc\x1b[?1049h", PLAIN],
+    ])("%s", async (_, output, expected) => {
+      expect(await typedAfter(output, ctrlEnter)).toBe(expected);
+    });
+
+    test("別の端末に移ると、前の端末の頼みは効かない", async () => {
+      const { socket, channel } = await openT1();
+      socket.data(channel, PUSH);
+      await settle();
+      ctrlEnter();
+      choose("t2");
+      const second = attachTo(socket, "t2");
+      second.accept();
+      await settle();
+      ctrlEnter();
+      expect([socket.typed(channel), socket.typed(second.channel)]).toEqual([DISTINCT, PLAIN]);
+    });
+
+    test("つなぎ直すと、core が送り直した頼みだけが効く", async () => {
+      const { socket, channel } = await openT1();
+      socket.data(channel, PUSH);
+      await settle();
+      const next = await reconnect();
+      const again = attachTo(next, "t1");
+      again.accept();
+      next.data(again.channel, "\x1b[=0;1u$ ");
+      await settle();
+      ctrlEnter();
+      next.data(again.channel, "\x1b[=5;1u");
+      await settle();
+      ctrlEnter();
+      expect(next.typed(again.channel)).toBe(PLAIN + DISTINCT);
+    });
+  });
+
   test("もう 1 度押すと、付かなくなる", async () => {
     const typed = await typedAfter("", () => {
       arm(BOTH);

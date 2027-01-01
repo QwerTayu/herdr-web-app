@@ -102,6 +102,8 @@ The same menu as "+" in the Herdr app's tab row. The wording is the app's Englis
 | Add a space ("+", New space) | Cmd+N, same | None |
 | Start an agent with the "+" menu still open | 1 to 9 | 1 to 9 |
 
+Ctrl+Enter, or Enter after Ctrl on the key bar, keeps its Ctrl only in programs that ask to tell it apart from Enter, such as Claude Code, where it sends queued messages right away.
+
 With no notice up, F6 goes to the terminal. Press it again, or press the button, to go back to the pane you type into.
 
 A keyboard attached to an iPad or an iPhone works like the Mac.

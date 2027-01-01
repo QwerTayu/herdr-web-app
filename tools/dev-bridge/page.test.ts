@@ -1951,6 +1951,74 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     });
   });
 
+  describe("Ctrl+Enter", () => {
+    /** プログラムがキーの形を頼む。`mark` が出るまで待つ。 */
+    async function ask(channel: number, sequence: string, mark: string): Promise<void> {
+      line.data(channel, sequence + mark);
+      await page.waitForFunction(`document.querySelector(".xterm-rows").textContent.includes("${mark}")`);
+    }
+
+    async function pressEnter(...held: ("Control" | "Alt" | "Shift")[]): Promise<void> {
+      for (const modifier of held) await page.keyboard.down(modifier);
+      await page.keyboard.press("Enter");
+      for (const modifier of held) await page.keyboard.up(modifier);
+    }
+
+    test.each(["MacIntel", "Win32"])("%s のキーボードでは、見分けられる形を頼んだプログラムにだけ、Ctrl の付いた形で届く", async (platform) => {
+      await openPage(DEVICES.desktop, platform);
+      const channel = await choose("t1");
+      await pressEnter("Control");
+      await until(() => line.typed(channel) === "\r");
+
+      await ask(channel, "\x1b[>5u", "asked");
+      await pressEnter("Control");
+      await pressEnter("Control", "Alt");
+      const distinct = "\r\x1b[13;5u\x1b[13;7u";
+      await until(() => line.typed(channel) === distinct);
+      await pressEnter();
+      await pressEnter("Shift");
+      await pressEnter("Alt");
+      await pressEnter("Control", "Shift");
+      const others = `${distinct}\r\x1b\r\x1b\r\r`;
+      await until(() => line.typed(channel) === others);
+
+      await ask(channel, "\x1b[<u", "left");
+      await pressEnter("Control");
+      await until(() => line.typed(channel) === `${others}\r`);
+    });
+
+    test("iPad の外付けキーボードが Enter の番号で知らせる Ctrl+C と Ctrl+M は、Ctrl+Enter と取り違えない", async () => {
+      await openPage(DEVICES.ipad, "iPad");
+      const channel = await choose("t1");
+      await tap(".xterm-screen");
+      await ask(channel, "\x1b[>5u", "asked");
+      for (const key of ["c", "m", "Enter"]) {
+        const init = { key, keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true };
+        await page.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify(init)}))`);
+      }
+      await until(() => line.typed(channel) === "\x03\r\x1b[13;5u");
+    });
+
+    test("帯の Ctrl のあとの Enter は、帯のボタンでも、ソフトキーボードでも、PC の Ctrl+Enter と同じに届く", async () => {
+      await openPage(DEVICES.iphone);
+      const channel = await choose("t1");
+      await tap(".xterm-screen");
+      await ask(channel, "\x1b[>5u", "asked");
+      await press("Ctrl");
+      await press("Enter");
+      await until(() => line.typed(channel) === "\x1b[13;5u");
+      await press("Ctrl");
+      await pressEnter();
+      await until(() => line.typed(channel) === "\x1b[13;5u\x1b[13;5u");
+      expect(await stateOf("Ctrl", "aria-pressed")).toBe("false");
+
+      await ask(channel, "\x1b[<u", "left");
+      await press("Ctrl");
+      await press("Enter");
+      await until(() => line.typed(channel) === "\x1b[13;5u\x1b[13;5u\r");
+    });
+  });
+
   describe("ファイルを送る", () => {
     const BUTTON = key("Files");
     const NOTICE = ".notices .sending";
