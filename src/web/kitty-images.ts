@@ -4,6 +4,7 @@ import { type KittyCommand, kittyNumber, MAX_KITTY_BYTES } from "./kitty.ts";
 const MAX_IMAGES = 64;
 const MAX_BYTES = 256 * 1024 * 1024;
 
+/** 0 なら、まだ置いていないか、置き方を消した。 */
 type Placement = { cols: number; rows: number };
 type Source = { data: Blob | ImageData; bytes: number };
 type Entry = Placement & {
@@ -88,9 +89,12 @@ export class KittyImages {
     const id = kittyNumber(control.get("i"));
     if (action === "d") {
       this.#partial = null;
-      const which = control.get("d") ?? "a";
-      if (which === "a" || which === "A") this.reset(false);
-      else if (which === "i" || which === "I") this.#remove(id);
+      // 小文字の i は置き方だけを消し、あとの a=p で、送り直さずに置き直せるようにする。
+      // 画面の場所で選ぶ消し方（a・c・p など）は、場所を持たない文字の印の画像（U=1）には効かない。
+      const which = control.get("d");
+      const entry = this.#entries.get(id);
+      if (which === "I") this.#remove(id);
+      else if (which === "i" && entry) Object.assign(entry, { cols: 0, rows: 0 });
       else return;
       this.#refresh();
       return;

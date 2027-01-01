@@ -61,10 +61,33 @@ test("置き場から消えた画像は、あとから開き終わっても戻�
   expect((await open.mock.results[0]!.value).close).toHaveBeenCalledOnce();
   expect(images.get(1)).toBeNull();
   expect(images.get(2)).toMatchObject({ cols: 10, rows: 9 });
-  send("a=d,d=c");
-  expect(images.get(2)).not.toBeNull();
-  send("a=d");
-  expect(images.get(2)).toBeNull();
+});
+
+test("d=i は置き方だけを消し、送り直さずに置き直せる。d=I は画像も消し、置き直しても出ない", async () => {
+  const { images, open, send } = setup();
+  send(image(1));
+  await vi.waitUntil(() => images.get(1));
+  send("a=d,d=i,i=1");
+  expect(images.get(1)).toBeNull();
+  send("a=p,U=1,i=1,c=2,r=3");
+  expect(images.get(1)).toMatchObject({ cols: 2, rows: 3 });
+  expect(open).toHaveBeenCalledTimes(1);
+
+  send("a=d,d=I,i=1");
+  expect((await open.mock.results[0]!.value).close).toHaveBeenCalledOnce();
+  send("a=p,U=1,i=1,c=2,r=3");
+  expect(images.get(1)).toBeNull();
+});
+
+test.each(["a=d", "a=d,d=a", "a=d,d=A", "a=d,d=c"])("画面の場所で選ぶ %s は、文字の印で置いた画像を消さない。届ききっていない画像は捨てる", async (body) => {
+  const { images, open, send } = setup();
+  send(image(1));
+  await vi.waitUntil(() => images.get(1));
+  send(`a=T,U=1,f=100,i=2,c=1,r=1,m=1;${png.slice(0, 16)}`);
+  send(body);
+  send(`m=0;${png.slice(16)}`);
+  expect(images.get(1)).not.toBeNull();
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 test("壊れた画像、展開すると上限を超える PNG、ファイルの指定、その場に置く指定は開かない", () => {
