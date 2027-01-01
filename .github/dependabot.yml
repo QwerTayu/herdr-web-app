@@ -17,6 +17,9 @@ updates:
       # 上げるときは、markdown-mermaid.ts の設定と無害化を手で確かめ直す。
       - dependency-name: mermaid
         update-types: ["version-update:semver-major"]
+      # Marp Core 5 は、まだリリース候補。正式に出たら、移行の手引きを読んで手で上げる。
+      - dependency-name: "@marp-team/marp-core"
+        update-types: ["version-update:semver-major"]
       # Node の型は、CI と同じ 24 にする。上げると、古い Node にない機能を使っても型で気づけない。
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
