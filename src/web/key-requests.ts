@@ -12,8 +12,9 @@ const LIMIT = 8;
 export function watchKeyRequests(xterm: Xterm): () => boolean {
   /** 終わりが、今の flags。空なら 0。 */
   const stacks: Record<"normal" | "alternate", number[]> = { normal: [], alternate: [] };
-  const stack = () => stacks[xterm.buffer.active.type];
-  const { parser } = xterm;
+  // xterm は `buffer` を初めて読んだときに作る。画面を捨てたあとに作ると片付かないので、先に読んでおく。
+  const { buffer, parser } = xterm;
+  const stack = () => stacks[buffer.active.type];
   parser.registerCsiHandler({ prefix: ">", final: "u" }, ([flags]) => {
     if (stack().push(Number(flags)) > LIMIT) stack().shift();
     return true;

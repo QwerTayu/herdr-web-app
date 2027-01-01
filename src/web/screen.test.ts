@@ -189,6 +189,17 @@ test("同じ画面に別の端末を写すと、前の端末が頼んだキー�
   expect(screen.modes.disambiguate).toBe(false);
 });
 
+test("捨てた画面にキーが遅れて届いても、xterm の後片付けのあとに物を足さない", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  const screen = new Screen({ typed() {}, resized() {}, pressed() {} } as unknown as ConstructorParameters<typeof Screen>[0]);
+  const xterm = created.at(-1)!;
+  screen.dispose();
+  await new Promise<void>((resolve) => xterm.write("", resolve));
+  expect(screen.modes.disambiguate).toBe(false);
+  expect(warn).not.toHaveBeenCalled();
+});
+
 test("kitty keyboard protocol の問い合わせには答えない。頼まれても、すべてのキーは送り分けられない", async () => {
   const { replied, output } = show();
   await output("\x1b[>5u\x1b[?u\x1b[c");
