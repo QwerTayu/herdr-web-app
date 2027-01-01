@@ -116,12 +116,18 @@ export function isLinkModifier(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "
  *   `unicode.activeVersion` で選んだ表そのものなので、数え方が食い違うことがない。
  * - `buffer.active.getNullCell()`: kitty の印が左のマスの続きかを見分けるのに、下線の色も要る。
  *   公開の IBufferCell には、下線の色と種類を読むメソッドがない。
+ * - `coreMouseService.triggerMouseEvent`: xterm は横のホイールを捨てる。報告の形はプログラムの頼み方で変わるので、作るのは xterm に任せる。
  */
 type XtermInternals = {
   readonly buffer: { readonly active: { getNullCell(): KittyCell } };
   readonly _core: {
     readonly coreService: { onUserInput(listener: () => void): unknown };
     readonly unicodeService: { wcwidth(cp: number): number };
+    readonly coreMouseService: {
+      triggerMouseEvent(event: {
+        col: number; row: number; x: number; y: number; button: number; action: number; ctrl: boolean; alt: boolean; shift: boolean;
+      }): boolean;
+    };
   };
 };
 
@@ -133,6 +139,18 @@ function correctKeyCode(event: KeyboardEvent): void {
   if (!event.ctrlKey || event.keyCode >= 0x20 || !/^[a-z]$/i.test(event.key)) return;
   Object.defineProperty(event, "keyCode", { value: event.key.toUpperCase().charCodeAt(0) });
   event.preventDefault();
+}
+
+/** 横に回した分が、何桁分か。縦に回したなら null。Shift を押したホイールは、縦の動きのまま届くブラウザでも横とみなす。 */
+function columnsOf(event: WheelEvent, cell: number, cols: number): number | null {
+  const mode = event.deltaMode;
+  const { deltaX, deltaY, shiftKey } = event;
+  // 縦になぞる指やタッチパッドは、少し横にもぶれる。
+  if (!shiftKey && Math.abs(deltaX) <= Math.abs(deltaY)) return null;
+  const delta = deltaX || deltaY;
+  if (mode === WheelEvent.DOM_DELTA_LINE) return delta * NOTCH_LINES;
+  if (mode === WheelEvent.DOM_DELTA_PAGE) return delta * cols;
+  return delta / cell;
 }
 
 /** 端末を 1 つ写す画面。 */
@@ -322,6 +340,21 @@ export class Screen {
     return this.#xterm.buffer.active.type === "alternate" || this.#xterm.modes.mouseTrackingMode !== "none";
   }
 
+  /** マウスを使うプログラムに、横のホイールを `columns` 回（右が正）伝える。Claude Code は、1 回で表を 1 桁動かす。 */
+  #scrollSideways(columns: number, { clientX, clientY }: { readonly clientX: number; readonly clientY: number }): void {
+    const box = this.#xterm.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (!box) return;
+    const { coreMouseService } = (this.#xterm as unknown as XtermInternals)._core;
+    const x = clientX - box.left;
+    const y = clientY - box.top;
+    const col = Math.floor((x / box.width) * this.#xterm.cols);
+    const row = Math.floor((y / box.height) * this.#xterm.rows);
+    // xterm の番号。ボタン 4 はホイール、動き 2 は左、3 は右。xterm は渡したものを書き換えるので、毎回作る。
+    for (let i = 0; i < Math.abs(columns); i++) {
+      coreMouseService.triggerMouseEvent({ col, row, x, y, button: 4, action: columns < 0 ? 2 : 3, ctrl: false, alt: false, shift: false });
+    }
+  }
+
   /** `container` の中に画面を置き、その大きさに入る文字数を伝え続ける。返した関数を呼ぶと止まる。 */
   mount(container: HTMLElement): () => void {
     if (this.#xterm.element) container.append(this.#xterm.element);
@@ -411,9 +444,24 @@ export class Screen {
     // xterm 6 は、全画面のプログラムとマウスを使うプログラムに、ホイールのイベント 1 つにつき、矢印かマウスの報告を 1 つしか送らない。
     // それでは 1 目盛りで 1 行しか動かないので、回した分を行の数に直し、1 行ずつのイベントにして xterm に渡す。
     let unscrolled = 0;
+    let unscrolledColumns = 0;
     const scroll = (event: WheelEvent) => {
       if (!this.#scrollsItself) return;
       if (!this.isActive) return event.stopPropagation();
+      if (event.isTrusted && this.#xterm.modes.mouseTrackingMode !== "none") {
+        const { cols } = this.#xterm;
+        const columns = columnsOf(event, (screen?.getBoundingClientRect().width ?? 0) / cols, cols);
+        if (columns !== null) {
+          // Mac のブラウザが、横の動きで前のページに戻らないように、ここで止める。
+          event.preventDefault();
+          event.stopPropagation();
+          if (Math.sign(unscrolledColumns) !== Math.sign(columns)) unscrolledColumns = 0;
+          unscrolledColumns += columns;
+          const whole = Math.trunc(unscrolledColumns);
+          unscrolledColumns -= whole;
+          return this.#scrollSideways(whole, event);
+        }
+      }
       // 指でなぞった分と、ここで分けた分は、ページが作ったイベントなので、そのまま渡す。Shift のホイールは、xterm が送らない。
       if (!event.isTrusted || event.shiftKey) return;
       const lines = linesOf(event, this.#xterm.rows);
@@ -459,6 +507,8 @@ export class Screen {
     if (!/^(Mac|iP)/.test(navigator.platform)) this.#useCtrlForClipboard(element);
     new TouchScreen(this.#xterm, {
       scrollsItself: () => this.#scrollsItself,
+      scrollsSideways: () => this.#xterm.modes.mouseTrackingMode !== "none",
+      scrollSideways: (columns, at) => this.#scrollSideways(columns, at),
       openPath: (rawPaths) => this.#input.openPath?.(rawPaths),
     }).watch(element);
   }

@@ -110,6 +110,8 @@ In Chrome, text that a program in the terminal copies with OSC 52 also reaches t
 
 The terminal displays images that use kitty Unicode placeholders (U=1), such as Claude Code thumbnails. After you reload the page, only images that the program sends again appear. Claude Code sends them again.
 
+Programs that use the mouse also receive a horizontal wheel, a sideways touchpad swipe, and the wheel with Shift held. Wide tables in Claude Code scroll sideways this way.
+
 ## The key bar for touch
 
 On a touch screen, a bar of the keys a soft keyboard does not have sits under the terminal. The left part is two pages you swipe sideways. Enter, Shift+Enter, Keyboard and Files, the paperclip, on the right are always there. Shift+Enter sends the same new line as Shift+Enter on a computer, for Claude Code and the like.
@@ -139,6 +141,7 @@ On a touch screen, press and hold a character in the terminal and the word under
 - Keep the finger down and move it to widen the selection. Once you lift it, drag either grip to widen it.
 - A **Copy** button floats next to the selection. Press it to copy the text and drop the selection.
 - A swipe still shows the previous lines. A swipe after a press and hold widens the selection instead of scrolling.
+- In programs that use the mouse, a sideways swipe scrolls sideways, such as a wide table in Claude Code.
 - A file path on the screen is underlined. **Tap it and the window for how to open it comes up.** A press and hold on a path selects it, the same as any other text.
 - Touching a terminal never brings up the soft keyboard. Only the bar's Keyboard does.
 

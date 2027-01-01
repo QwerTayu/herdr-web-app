@@ -5,7 +5,7 @@ import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, select
 // 指で使う画面の、端末の上での指の扱い。
 // xterm 6 は指でのスクロールも、指での文字の選びも持たないので、ここで作る。
 //
-// - なぞる: 遡る（全画面のプログラムには、ホイールとして渡す）。
+// - なぞる: 遡る（全画面のプログラムには、ホイールとして渡す）。マウスを使うプログラムには、横になぞった分も渡す。
 // - 長押し: その下の単語を選び、両端につまみと Copy を出す。そのまま指を動かすと広がる。
 // - つまみを引く: その端だけを動かす。
 // - タップ: パスの上なら開き方の窓。ほかは、ブラウザに任せる（選択は消える）。
@@ -16,6 +16,8 @@ import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, select
 /** 指でさわったとみなす長さと、その間に指が動いてよい距離。 */
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_PX = 10;
+/** 縦の何倍より横に動いたら、横になぞったとみなすか。縦に読むときの指は、少し斜めに動く。 */
+const SIDEWAYS = 1.5;
 
 /** Copy のボタンと、画面の端との余白。 */
 const COPY_MARGIN_PX = 44;
@@ -25,6 +27,10 @@ const COPY_ROOM_PX = 36;
 export type TouchHost = {
   /** 全画面のプログラムと、マウスを使うプログラムは、自分で中身を動かす。 */
   scrollsItself(): boolean;
+  /** マウスを使うプログラムは、横のホイールも受け取る。 */
+  scrollsSideways(): boolean;
+  /** 横のホイールを `columns` 回（右が正）伝える。 */
+  scrollSideways(columns: number, at: { readonly clientX: number; readonly clientY: number }): void;
   /** 端末に出たパスをタップした。 */
   /** 試す順のパスの候補。 */
   openPath(rawPaths: readonly string[]): void;
@@ -36,8 +42,8 @@ type Gesture =
   | { readonly kind: "none" }
   /** 1 本の指が降りて、長押しになるか、なぞりになるか、タップになるかを待っている。 */
   | { readonly kind: "press"; readonly x: number; readonly y: number; readonly cell: { readonly x: number; readonly y: number } | null }
-  /** なぞって遡っている。 */
-  | { readonly kind: "scroll" }
+  /** なぞって動かしている。向きは始めに決め、途中で変えない。 */
+  | { readonly kind: "scroll"; readonly sideways: boolean }
   /** 長押しで単語を選び、指でそこから広げている。 */
   | { readonly kind: "extend"; readonly word: CellSpan }
   /** つまみを引いている。 */
@@ -59,8 +65,9 @@ export class TouchScreen {
   #bars: HTMLDivElement | null = null;
   #grips: readonly [HTMLDivElement, HTMLDivElement] | null = null;
   #copy: HTMLButtonElement | null = null;
-  /** なぞった分の、まだ行にならない端数。 */
+  /** なぞった分の、まだ行や桁にならない端数。 */
   #unscrolled = 0;
+  #lastX = 0;
   #lastY = 0;
 
   constructor(xterm: Xterm, host: TouchHost, forTouch = matchMedia("(any-pointer: coarse)").matches) {
@@ -94,6 +101,7 @@ export class TouchScreen {
   #start(event: TouchEvent): void {
     clearTimeout(this.#timer);
     const touch = event.touches[0];
+    this.#lastX = touch?.clientX ?? 0;
     this.#lastY = touch?.clientY ?? 0;
     this.#unscrolled = 0;
     if (event.touches.length !== 1 || !touch) {
@@ -120,7 +128,7 @@ export class TouchScreen {
     const word = gesture.cell && wordSpanAt(this.#xterm.buffer.active, this.#xterm.cols, gesture.cell);
     if (!word) {
       // 選ぶものがない。そのまま指を動かしたら、遡れるようにしておく。
-      this.#gesture = { kind: "scroll" };
+      this.#gesture = { kind: "scroll", sideways: false };
       return;
     }
     this.#gesture = { kind: "extend", word };
@@ -147,13 +155,15 @@ export class TouchScreen {
     }
     if (gesture.kind === "press" && Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > LONG_PRESS_MOVE_PX) {
       clearTimeout(this.#timer);
-      this.#gesture = { kind: "scroll" };
+      const sideways = Math.abs(touch.clientX - gesture.x) > SIDEWAYS * Math.abs(touch.clientY - gesture.y) && this.#host.scrollsSideways();
+      this.#gesture = { kind: "scroll", sideways };
     } else if (gesture.kind !== "press" && gesture.kind !== "scroll") {
       // 何もしない指。`#lastY` は前の指のもので、ここで遡ると画面が飛ぶ。
       return;
     }
     event.preventDefault();
-    this.#scroll(event, touch);
+    if (this.#gesture.kind === "scroll" && this.#gesture.sideways) this.#scrollSideways(touch);
+    else this.#scroll(event, touch);
   }
 
   #end(event: TouchEvent): void {
@@ -172,6 +182,16 @@ export class TouchScreen {
     event.preventDefault();
     this.#clear();
     this.#host.openPath(pathCandidates(this.#xterm.buffer.active, link));
+  }
+
+  #scrollSideways(touch: Touch): void {
+    const element = this.#screen();
+    if (!element) return;
+    this.#unscrolled += (this.#lastX - touch.clientX) / (element.clientWidth / this.#xterm.cols);
+    this.#lastX = touch.clientX;
+    const columns = Math.trunc(this.#unscrolled);
+    this.#unscrolled -= columns;
+    this.#host.scrollSideways(columns, touch);
   }
 
   #scroll(event: TouchEvent, touch: Touch): void {

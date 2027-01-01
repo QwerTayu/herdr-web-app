@@ -559,15 +559,61 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect([count(up), count(down)]).toEqual([2, 3]);
   });
 
-  test("マウスを使うプログラムには、Alt を押して回すと Alt の付いた報告が 3 つ届き、Shift を押して回すと今までどおり何も届かない", async () => {
+  test("マウスを使うプログラムには、横のホイールと Shift を押したホイールが、動いた桁の数だけ横の報告で届く", async () => {
+    await openPage(DEVICES.desktop);
+    const channel = await choose("t1");
+    const { width } = await rectOf(".xterm-screen");
+    const cell = width / (line.attaches[0]?.cols ?? 0);
+    const count = (part: string) => line.typed(channel).split(part).length - 1;
+    await page.mouse.move(...(await center(".xterm-screen")));
+    // マウスを頼んでいない全画面のプログラムには、横の動きを伝えない。
+    line.data(channel, "\x1b[?1049hready");
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    await page.mouse.wheel({ deltaX: 100 });
+    await pause(200);
+    expect(line.typed(channel)).toBe("");
+
+    line.data(channel, "\x1b[?1000h\x1b[?1006hmouse");
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("mouse")');
+    // タッチパッドは少し縦にもぶれる。66 は左、67 は右。
+    for (let i = 0; i < 10; i++) await page.mouse.wheel({ deltaX: cell / 2 + 0.1, deltaY: 1 });
+    await until(() => count("\x1b[<67;") >= 5);
+    await page.keyboard.down("Shift");
+    await page.mouse.wheel({ deltaY: -(3 * cell + 1) });
+    await page.keyboard.up("Shift");
+    await until(() => count("\x1b[<66;") >= 3);
+    await pause(200);
+    expect(line.typed(channel).match(/\x1b\[<\d+;/g)).toEqual([...Array(5).fill("\x1b[<67;"), ...Array(3).fill("\x1b[<66;")]);
+  });
+
+  test("指で横になぞると、マウスを使うプログラムに横の報告だけが届く。始めに縦なら、途中で横に動いても縦のまま", async () => {
+    await openPage(DEVICES.iphone);
+    const channel = await choose("t1");
+    line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hready");
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    const { width } = await rectOf(".xterm-screen");
+    const cell = width / (line.attaches[0]?.cols ?? 0);
+    const codes = () => [...new Set(line.typed(channel).match(/\x1b\[<\d+;/g))];
+    await page.touchscreen.touchStart(300, 300);
+    for (let i = 1; i <= 10; i++) await page.touchscreen.touchMove(300 - i * 15, 300 + i * 4);
+    await page.touchscreen.touchEnd();
+    await until(() => line.typed(channel).split("\x1b[<67;").length - 1 >= Math.floor(150 / cell));
+    expect(codes()).toEqual(["\x1b[<67;"]);
+    await page.touchscreen.touchStart(200, 400);
+    for (let i = 1; i <= 5; i++) await page.touchscreen.touchMove(200, 400 - i * 20);
+    for (let i = 1; i <= 5; i++) await page.touchscreen.touchMove(200 + i * 20, 300);
+    await page.touchscreen.touchEnd();
+    await until(() => codes().length > 1);
+    await pause(200);
+    expect(codes()).toEqual(["\x1b[<67;", "\x1b[<65;"]);
+  });
+
+  test("マウスを使うプログラムには、Alt を押して回すと Alt の付いた報告が 3 つ届く", async () => {
     await openPage(DEVICES.desktop);
     const channel = await choose("t1");
     line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hready");
     await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
     await page.mouse.move(...(await center(".xterm-screen")));
-    await page.keyboard.down("Shift");
-    await page.mouse.wheel({ deltaY: 100 });
-    await page.keyboard.up("Shift");
     await page.keyboard.down("Alt");
     await page.mouse.wheel({ deltaY: 100 });
     await page.keyboard.up("Alt");
