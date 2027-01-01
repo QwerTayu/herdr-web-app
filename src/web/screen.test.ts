@@ -2,6 +2,7 @@ import type { ILink, ILinkProvider, Terminal as Xterm } from "@xterm/xterm";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { encodeBase64 } from "../protocol/base64.ts";
 import type { AttachStream } from "../protocol/index.ts";
+import { type KittyCell, kittyMark } from "./kitty-layer.ts";
 import { isLinkModifier, Screen } from "./screen.ts";
 import { terminal } from "./test/fake-hub.ts";
 
@@ -60,6 +61,8 @@ function show() {
   const provider = providers.at(-1);
   if (!xterm || !provider) throw new Error("xterm が作られていない");
   return {
+    screen,
+    stream,
     xterm,
     provider,
     typed,
@@ -83,6 +86,63 @@ test("xterm が自分で返す応答と、人が打ったものを、別に伝�
   xterm.input("\r");
   expect(replied).toEqual(["\x1b[?1;2c", "\x1b[1;1R", "\x1b[0n"]);
   expect(typed).toEqual(["ls", "\r"]);
+});
+
+test("kitty の問い合わせを前後の xterm の応答と順に返し、合図だけのかたまりにも CREDIT を返す", async () => {
+  const { xterm, typed, replied, output } = show();
+  const query = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
+  await output(`前\x1b[5n${query}\x1b[c後`);
+  await output("\x1b_");
+  await output(query.slice(2));
+  expect(replied).toEqual(["\x1b[0n", "\x1b_Gi=31;OK\x1b\\", "\x1b[?1;2c", "\x1b_Gi=31;OK\x1b\\"]);
+  expect(typed).toEqual([]);
+  expect(xterm.buffer.active.getLine(0)?.translateToString(true)).toBe("前後");
+});
+
+test("kitty の印を実際の xterm のセルから読む。色や行が変わると左の印の続きにしない", async () => {
+  const { xterm, output } = show();
+  const mark = "\u{10eeee}";
+  await output(`\x1b[9;4H\x1b[38;2;80;202;159m${mark}\u0305\u0305`);
+  await output(`\x1b[38;5;42m${mark}\u030d\u0305\u030e${mark}${mark}\u030d${mark}\u030d\u0310${mark}\u030e`);
+  // xterm は下線を引くときだけ下線の色をセルに残す。
+  await output(`\x1b[38;5;43m${mark}\x1b[4;58;5;3m${mark}`);
+  const line = xterm.buffer.active.getLine(8)!;
+  const cell = xterm.buffer.active.getNullCell() as KittyCell;
+  let left: ReturnType<typeof kittyMark> = null;
+  const marks = [];
+  for (let x = 3; x < 11; x++) {
+    line.getCell(x, cell);
+    left = kittyMark(cell, left);
+    marks.push(left && [left.id, left.row, left.col]);
+  }
+  expect(marks).toEqual([
+    [5294751, 0, 0],
+    [33554474, 1, 0],
+    [33554474, 1, 1],
+    [33554474, 1, 2],
+    [33554474, 1, 3],
+    [42, 2, 0],
+    [43, 0, 0],
+    [43, 0, 0],
+  ]);
+});
+
+test("つなぎ直しでは画像を残し、別の端末に替えたときと画面を捨てたときには閉じる", async () => {
+  const { screen, stream, output } = show();
+  const close = vi.fn();
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close }));
+  vi.stubGlobal("ImageData", class { data = new Uint8ClampedArray(4); });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const image = "\x1b_Ga=T,U=1,i=1,c=1,r=1,f=32,s=1,v=1;AQIDBA==\x1b\\";
+  await output(image);
+  screen.show({ ...stream });
+  await output("same");
+  expect(close).not.toHaveBeenCalled();
+  screen.show({ ...stream, terminal: terminal("t2") });
+  await output(image);
+  expect(close).toHaveBeenCalledTimes(1);
+  screen.dispose();
+  await vi.waitUntil(() => close.mock.calls.length === 2);
 });
 
 test("絵文字を、core と同じ 2 桁に数える", async () => {

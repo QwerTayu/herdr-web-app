@@ -30,6 +30,16 @@
   transform-origin: 0 0;
 }
 
+/* 画像は文字より上、指で選ぶつまみより下。マウスと指は端末に届かせる。 */
+.term-kitty {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 8;
+}
+
 /* 指で選ぶときのつまみ・Copy と、パスの下線を、端末の上に重ねる。 */
 .term-touch {
   position: absolute;
