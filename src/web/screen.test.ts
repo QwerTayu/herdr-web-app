@@ -99,6 +99,13 @@ test("kitty の問い合わせを前後の xterm の応答と順に返し、合�
   expect(xterm.buffer.active.getLine(0)?.translateToString(true)).toBe("前後");
 });
 
+test("画像を送る途中でプログラムが止まっても、続くシェルの出力が端末に出て、CREDIT も返る", async () => {
+  const { xterm, output } = show();
+  await output("\x1b_Ga=T,U=1,q=2,f=100,i=42,c=4,r=2,m=1;iVBORw0KGgo");
+  await output("\x1b[31m^C\x1b[m\r\n\x1b[32m$\x1b[m ls\r\nREADME.md\r\n");
+  expect([0, 1, 2].map((y) => xterm.buffer.active.getLine(y)?.translateToString(true))).toEqual(["^C", "$ ls", "README.md"]);
+});
+
 test("kitty の印を実際の xterm のセルから読む。色や行が変わると左の印の続きにしない", async () => {
   const { xterm, output } = show();
   const mark = "\u{10eeee}";

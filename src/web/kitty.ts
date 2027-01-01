@@ -26,11 +26,22 @@ function parse(body: string, offset: number): Positioned | null {
   return { control, payload: at < 0 ? "" : body.slice(at + 1), offset };
 }
 
-/** つなぎ直したら、前のつながりで読みかけの合図は引き継がない。 */
+/** CAN か SUB の場所。なければ -1。 */
+function cancelAt(bytes: Uint8Array): number {
+  const can = bytes.indexOf(0x18);
+  const sub = bytes.indexOf(0x1a);
+  return can < 0 || sub < 0 ? Math.max(can, sub) : Math.min(can, sub);
+}
+
+/**
+ * 合図は ESC \ で終わる。ほかの ESC か、CAN か、SUB が先に来たら、合図を捨て、そこから文字として読み直す。
+ * xterm の APC の読み方と同じ。送る途中でプログラムが止まると、合図は閉じない。
+ * つなぎ直したら、前のつながりで読みかけの合図は引き継がない。
+ */
 export class KittyReader {
   /** かたまりの末尾の ESC か ESC _ 。 */
   #tail = new Uint8Array();
-  /** null は APC の外。上限を超えたら中身を捨て、終わりの ESC \ だけを探す。 */
+  /** null は APC の外。上限を超えたら中身を捨て、終わりだけを探す。 */
   #body: string | null = null;
   #size = 0;
 
@@ -47,26 +58,44 @@ export class KittyReader {
     let text: Uint8Array | undefined;
     let length = 0;
     let start = 0;
-    for (let i = data.indexOf(ESC); i >= 0; i = data.indexOf(ESC, i + 1)) {
-      const inside = this.#body !== null;
-      if (i + 1 === data.length || (!inside && data[i + 1] === 0x5f && i + 2 === data.length)) {
+    for (let i = data.indexOf(ESC); ; i = data.indexOf(ESC, i + 1)) {
+      if (this.#body !== null) {
+        const cut = cancelAt(data.subarray(start, i < 0 ? data.length : i));
+        if (cut >= 0) {
+          this.#leave();
+          start += cut;
+        }
+      }
+      if (i < 0) break;
+      if (i + 1 === data.length) {
         this.#tail = new Uint8Array(data.subarray(i));
         break;
       }
-      if (!inside && data[i + 1] === 0x5f && data[i + 2] === 0x47) { // ESC _ G
+      const next = data[i + 1];
+      if (this.#body !== null) {
+        if (next === 0x5c) { // ESC \
+          this.#append(data.subarray(start, i));
+          const command = this.#size > MAX_KITTY_BYTES ? null : parse(this.#body, length);
+          if (command) commands.push(command);
+          this.#leave();
+          i++;
+          start = i + 1;
+          continue;
+        }
+        this.#leave();
+        start = i;
+      }
+      if (next !== 0x5f) continue;
+      if (i + 2 === data.length) {
+        this.#tail = new Uint8Array(data.subarray(i));
+        break;
+      }
+      if (data[i + 2] === 0x47) { // ESC _ G
         text ??= new Uint8Array(data.length);
         text.set(data.subarray(start, i), length);
         length += i - start;
         this.#body = "";
         i += 2;
-        start = i + 1;
-      } else if (inside && data[i + 1] === 0x5c) { // ESC \
-        this.#append(data.subarray(start, i));
-        const command = this.#size > MAX_KITTY_BYTES ? null : parse(this.#body!, length);
-        if (command) commands.push(command);
-        this.#body = null;
-        this.#size = 0;
-        i++;
         start = i + 1;
       }
     }
@@ -79,6 +108,11 @@ export class KittyReader {
       this.#append(rest);
     }
     return { text: text?.subarray(0, length) ?? new Uint8Array(), commands };
+  }
+
+  #leave(): void {
+    this.#body = null;
+    this.#size = 0;
   }
 
   #append(bytes: Uint8Array): void {
