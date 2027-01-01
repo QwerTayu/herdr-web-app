@@ -744,6 +744,27 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await until(() => line.typed(channel).includes("\x1b[<65;"));
     });
 
+    test("打つ先でない端末を指で縦や横になぞっても、プログラムに伝えない。打つ先なら伝わる", async () => {
+      await openSplit(DEVICES.ipad);
+      await untilShown("server");
+      const { channel } = await attachOf("t3");
+      await reportMouse("server", channel, "\x1b[?1049h\x1b[?1000h");
+      const swipe = async (dx: number, dy: number) => {
+        const [x, y] = await center(screenOf("server"));
+        await page.touchscreen.touchStart(x, y);
+        for (let i = 1; i <= 8; i++) await page.touchscreen.touchMove(x + dx * i, y + dy * i);
+        await page.touchscreen.touchEnd();
+        await pause(200);
+      };
+      await swipe(0, -12);
+      await swipe(-12, 0);
+      expect(acts("t3")).toEqual([]);
+      await tap(screenOf("server"));
+      await untilActive("server");
+      await swipe(-12, 0);
+      await until(() => line.typed(channel).includes("\x1b[<67;"));
+    });
+
     test("px で決まった場所が画面より大きくても、どの端末も見えて、下の段に重ならない", async () => {
       const column = [block("t1", { size: { px: 500 } }), block("t2", { size: { px: 400 } }), block("t3")];
       core.layout.write({ spaces: [{ id: "web", name: "web", tabs: [tab("dev", { type: "column", children: column })] }] });

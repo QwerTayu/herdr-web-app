@@ -543,7 +543,8 @@ export class Screen {
     new TouchScreen(this.#xterm, {
       scrollsItself: () => this.#scrollsItself,
       scrollsSideways: () => this.#xterm.modes.mouseTrackingMode !== "none",
-      scrollSideways: (columns, at) => this.#scrollSideways(columns, at),
+      // 縦になぞった分はホイールとして届くので、上の `scroll` が止める。
+      scrollSideways: (columns, at) => this.isActive && this.#scrollSideways(columns, at),
       openPath: (rawPaths) => this.#input.openPath?.(rawPaths),
     }).watch(element);
   }
