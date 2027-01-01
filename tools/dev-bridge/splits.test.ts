@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import type { Terminal } from "../../src/protocol/index.ts";
 import { type Attach, type ExecCall, FakeExecs, FakeFiles, FakeLayout, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS, dropFiles } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS, dropFiles, traceFinger } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -763,6 +763,22 @@ describe.skipIf(!existsSync(CHROME))("分割を写した画面", { timeout: 30_0
       await untilActive("server");
       await swipe(-12, 0);
       await until(() => line.typed(channel).includes("\x1b[<67;"));
+    });
+
+    test("縮めて写している端末を横になぞっても、始めの少しの縦のぶれを、縦のホイールとして伝えない", async () => {
+      elsewhere = { t1: { cols: 180, rows: 70 } };
+      await openSplit(DEVICES.ipad);
+      const { channel } = await attachOf("t1");
+      await reportMouse("直す", channel, "\x1b[?1049h\x1b[?1000h");
+      await until(async () => (await fontOf("直す")) < 13);
+      const { x, y, width, height } = await rectOf(screenOf("直す"));
+      // 1 行は、向きを決めるまでの 10px より低い。
+      expect(height / 70).toBeLessThan(9);
+      const [startX, startY] = [x + width / 2, y + height / 2];
+      await traceFinger(page, screenOf("直す"), [[startX, startY], [startX - 3, startY - 9], [startX - 60, startY - 9]]);
+      await until(() => line.typed(channel) !== "");
+      await pause(200);
+      expect([...new Set(line.typed(channel).match(/\x1b\[<\d+;/g))]).toEqual(["\x1b[<67;"]);
     });
 
     test("px で決まった場所が画面より大きくても、どの端末も見えて、下の段に重ならない", async () => {

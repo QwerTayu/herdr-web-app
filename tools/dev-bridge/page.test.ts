@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { type Attach, FakeFiles, FakeSocket, terminal } from "../../src/web/test/fake-hub.ts";
 import { APP_VERSION } from "../../src/web/version.ts";
 import { type Bridge, builtPage, startBridge } from "./bridge.ts";
-import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS, dropFiles, keyboardView } from "./chrome.ts";
+import { CHROME, DEVICES, FAKE_KEYBOARD, REPORT_VIOLATIONS, dropFiles, keyboardView, traceFinger } from "./chrome.ts";
 import type { Connect } from "./machines.ts";
 import { makePng, noise, PDF, UNREADABLE_HEIC, withExif } from "./sample-files.ts";
 
@@ -673,6 +673,32 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     await until(() => codes().length > 1);
     await pause(200);
     expect(codes()).toEqual(["\x1b[<67;", "\x1b[<65;"]);
+  });
+
+  test("指でなぞると、始めに少しほかの向きにぶれても、始めの場所から動いた桁か行の数だけ届く", async () => {
+    await openPage(DEVICES.iphone);
+    const channel = await choose("t1");
+    line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hready");
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    const { width, height } = await rectOf(".xterm-screen");
+    const cell = width / (line.attaches[0]?.cols ?? 0);
+    const row = height / (line.attaches[0]?.rows ?? 0);
+    const codes = () => line.typed(channel).match(/\x1b\[<\d+;/g) ?? [];
+    // 10px に足りない縦のぶれは、行の高さの半分を超える。
+    await traceFinger(page, ".xterm-screen", [[300, 300], [297, 291], [300 - 2.7 * cell, 291]]);
+    await until(() => codes().length > 0);
+    await pause(200);
+    expect(codes()).toEqual(Array(2).fill("\x1b[<67;"));
+
+    // 少しずつ動かしても、向きが決まるまでの 10px を失わない。
+    await traceFinger(page, ".xterm-screen", Array.from({ length: 12 }, (_, i) => [300 - (i / 2) * cell, 300] as const));
+    await until(() => codes().length > 2);
+    await pause(200);
+    expect(codes()).toEqual(Array(7).fill("\x1b[<67;"));
+    await traceFinger(page, ".xterm-screen", Array.from({ length: 10 }, (_, i) => [300, 300 - (i / 2) * row] as const));
+    await until(() => codes().length > 7);
+    await pause(200);
+    expect(codes().slice(7)).toEqual(Array(4).fill("\x1b[<65;"));
   });
 
   test.each([

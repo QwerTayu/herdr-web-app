@@ -54,3 +54,19 @@ export async function dropFiles(page: Page, selector: string, ...files: string[]
   const at = { x: x + width / 2, y: y + height / 2, data: { items: [], files, dragOperationsMask: 1 } };
   for (const type of ["dragEnter", "dragOver", "drop"] as const) await cdp.send("Input.dispatchDragEvent", { type, ...at });
 }
+
+/**
+ * 1 本の指で、`selector` の要素に触れ、`points` を順に通って離す。Chrome は、指が 15px 動くまでの touchmove を
+ * ページに届けないので、届ける Safari と同じ並びのイベントを、ページの中で作る。
+ */
+export async function traceFinger(page: Page, selector: string, points: readonly (readonly [number, number])[]): Promise<void> {
+  await page.$eval(
+    selector,
+    (target, points) => {
+      const fire = (type: string, touches: Touch[]) => target.dispatchEvent(new TouchEvent(type, { touches, bubbles: true, cancelable: true }));
+      points.forEach(([clientX, clientY], i) => fire(i === 0 ? "touchstart" : "touchmove", [new Touch({ identifier: 1, target, clientX, clientY })]));
+      fire("touchend", []);
+    },
+    points,
+  );
+}

@@ -156,12 +156,16 @@ export class TouchScreen {
     if (gesture.kind === "press" && Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > LONG_PRESS_MOVE_PX) {
       clearTimeout(this.#timer);
       const sideways = Math.abs(touch.clientX - gesture.x) > SIDEWAYS * Math.abs(touch.clientY - gesture.y) && this.#host.scrollsSideways();
+      // 横に動かせるようになる前に、縦に動かした端数が残っていることがある。
+      if (sideways) this.#unscrolled = 0;
       this.#gesture = { kind: "scroll", sideways };
     } else if (gesture.kind !== "press" && gesture.kind !== "scroll") {
       // 何もしない指。`#lastY` は前の指のもので、ここで遡ると画面が飛ぶ。
       return;
     }
     event.preventDefault();
+    // 横にも動かせる端末では、向きが決まるまで動かさない。`#lastX` と `#lastY` は触れた場所のままなので、決まったら、そこからの分が動く。
+    if (this.#gesture.kind === "press" && this.#host.scrollsSideways()) return;
     if (this.#gesture.kind === "scroll" && this.#gesture.sideways) this.#scrollSideways(touch);
     else this.#scroll(event, touch);
   }
