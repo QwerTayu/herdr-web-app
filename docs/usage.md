@@ -110,7 +110,7 @@ A keyboard attached to an iPad or an iPhone works like the Mac.
 
 In Chrome, text that a program in the terminal copies with OSC 52 also reaches the clipboard, up to 1 MiB. Anything larger is not copied. A program's request to read the clipboard gets no answer.
 
-The terminal displays images that use kitty Unicode placeholders (U=1), such as Claude Code thumbnails. After you reload the page, only images that the program sends again appear. Claude Code sends them again.
+The terminal displays images that use kitty Unicode placeholders (U=1), such as Claude Code thumbnails. Only the form Claude Code uses, a PNG placed with these placeholders, appears, and images that programs send in any other form do not. After you reload the page, only images that the program sends again appear. Claude Code sends them again.
 
 Programs that use the mouse also receive a horizontal wheel, a sideways touchpad swipe, and the wheel with Shift held. Wide tables in Claude Code scroll sideways this way.
 
