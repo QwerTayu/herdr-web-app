@@ -103,12 +103,12 @@ test("Claude Code の 24 列 6 行の印を行ごとにまとめる。途中を�
   expect(ctx.drawImage.mock.calls).toEqual([[bitmap, 180, 320, 240, 240], [bitmap, 180, 320, 240, 240]]);
 });
 
-test("マスの外にはみ出す印の字形は描かせず、隣の枠や、同じ色の文字は残す", async () => {
+test("マスの外にはみ出す印の字形は描かせず、隣の枠や、同じ色の文字や、カーソルと背景色だけの空白は残す", async () => {
   const { spans, write, render } = setup(10, 1, { cols: 2, rows: 1 });
   const mark = "\u{10eeee}\u0305\u0305";
   await write(`\x1b[38;2;80;202;159m${mark}`);
-  const row = [`${mark}\u{10eeee}\u0305\u030d`, "│", `${mark}x`].map((textContent) => ({ textContent, style: {} as { visibility?: string } }));
+  const row = [`${mark}\u{10eeee}\u0305\u030d`, ` ${mark} `, "│", `${mark}x`, " ", "\u00a0\u00a0"].map((textContent) => ({ textContent, style: {} as { visibility?: string } }));
   spans.push(row);
   render({ start: 0, end: 0 });
-  expect(row.map(({ style }) => style.visibility)).toEqual(["hidden", undefined, undefined]);
+  expect(row.map(({ style }) => style.visibility)).toEqual(["hidden", "hidden", undefined, undefined, undefined, undefined]);
 });

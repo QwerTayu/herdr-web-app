@@ -635,6 +635,30 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(line.typed(channel)).toBe("");
   });
 
+  describe("kitty の文字の印で置いた画像", () => {
+    const mark = "\u{10eeee}\u0305";
+    /** 1 行目に印を 2 つ、2 行目に文を出す。`after` は、印のすぐ右に続ける。 */
+    async function openMarks(after = ""): Promise<void> {
+      await openPage(DEVICES.desktop);
+      const channel = await choose("t1");
+      line.data(channel, `\x1b[2J\x1b[2Hsome words\x1b[H\x1b[38;5;42m${mark}\u0305${mark}\u030d\x1b[39m${after}`);
+      await page.waitForSelector(".term-kitty");
+    }
+    /** 1 行目の、印の字形と、ほかのものが、見えているか。 */
+    const visibility = () =>
+      page.$$eval(".xterm-rows > div:first-child > span", (spans) => {
+        const of = (marks: boolean) =>
+          spans.filter((span) => span.textContent.includes("\u{10eeee}") === marks).map((span) => getComputedStyle(span).visibility);
+        return { marks: of(true), others: of(false) };
+      });
+
+    test("印の字形だけを隠し、同じ行のカーソルと、背景色の付いた空白は見せる", async () => {
+      await openMarks("\x1b[41m   \x1b[0m");
+      expect(await page.$$eval(".xterm-rows > div:first-child > .xterm-cursor, .xterm-rows > div:first-child > .xterm-bg-1", (spans) => spans.length)).toBe(2);
+      expect(await visibility()).toEqual({ marks: ["hidden"], others: ["visible", "visible"] });
+    });
+  });
+
   const TERMINAL = ".xterm-helper-textarea";
   const FIELD = ".write textarea";
   const SEND = ".card .enter";

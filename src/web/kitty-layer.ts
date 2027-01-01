@@ -2,8 +2,11 @@ import type { IBufferCell, IBufferLine, Terminal as Xterm } from "@xterm/xterm";
 import type { KittyImages } from "./kitty-images.ts";
 
 const PLACEHOLDER = "\u{10eeee}";
-/** 印だけの span。同じ色の文字が混ざった span は、その文字まで隠さないように除く。 */
-const ONLY_PLACEHOLDERS = /^(?:\u{10eeee}\p{M}*|\s)+$/u;
+/**
+ * 印と空白だけの span。同じ色の文字が混ざった span は、その文字まで隠さないように除く。
+ * 印のない空白だけの span も除く。カーソルや、背景色の付いた空白のことがある。
+ */
+const ONLY_PLACEHOLDERS = /^\s*(?:\u{10eeee}\p{M}*\s*)+$/u;
 
 // kitty の rowcolumn-diacritics.txt の順。符号位置は連続していない。
 // https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders
