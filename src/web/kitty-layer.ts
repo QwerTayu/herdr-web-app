@@ -107,6 +107,15 @@ export function fitKittyImage(image: { width: number; height: number }, width: n
   return { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h };
 }
 
+/** 印に付く結合文字の字形は、マスの外まではみ出す。塗って隠すと隣のマスに残るので、`rows` の行の字形を描かせない。 */
+export function hidePlaceholders(rows: Iterable<Element>): void {
+  for (const row of rows) {
+    for (const span of row.children) {
+      if (ONLY_PLACEHOLDERS.test(span.textContent ?? "")) (span as HTMLElement).style.visibility = "hidden";
+    }
+  }
+}
+
 /** 印が初めて見えるまで、画面いっぱいの canvas のメモリは取らない。 */
 export function watchKitty(xterm: Xterm, screen: HTMLElement, cell: KittyCell, images: Pick<KittyImages, "get">, background: string): void {
   let ctx: CanvasRenderingContext2D | null = null;
@@ -137,10 +146,6 @@ export function watchKitty(xterm: Xterm, screen: HTMLElement, cell: KittyCell, i
     for (let y = start; y <= end; y++) {
       const line = buffer.getLine(buffer.viewportY + y);
       if (!line?.translateToString(true).includes(PLACEHOLDER)) continue;
-      // 印に付く結合文字の字形は、マスの外まではみ出す。塗って隠すと隣のマスに残るので、字形を描かせない。
-      for (const span of screen.querySelector(".xterm-rows")?.children[y]?.children ?? []) {
-        if (ONLY_PLACEHOLDERS.test(span.textContent ?? "")) (span as HTMLElement).style.visibility = "hidden";
-      }
       if (!ctx) {
         const canvas = document.createElement("canvas");
         canvas.className = "term-kitty";

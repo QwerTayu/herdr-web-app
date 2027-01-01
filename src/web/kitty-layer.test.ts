@@ -1,7 +1,7 @@
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { fitKittyImage, type KittyCell, watchKitty } from "./kitty-layer.ts";
+import { fitKittyImage, hidePlaceholders, type KittyCell, watchKitty } from "./kitty-layer.ts";
 
 test("24 列 6 行に収める。横長なら上下、縦長なら左右に同じ幅を空ける", () => {
   expect(fitKittyImage({ width: 800, height: 200 }, 240, 120)).toEqual({ x: 0, y: 30, width: 240, height: 60 });
@@ -14,12 +14,9 @@ function setup(cols: number, rows: number, image: { cols: number; rows: number }
   xterm.loadAddon(new Unicode11Addon());
   xterm.unicode.activeVersion = "11";
   const write = (text: string) => new Promise<void>((done) => xterm.write(text, done));
-  // xterm が描いた行。字形を隠すところだけが読む。
-  const spans: { textContent: string; style: { visibility?: string } }[][] = [];
   const screen = {
     style: { width: `${cols * 10}px`, height: `${rows * 20}px` },
     append: vi.fn(),
-    querySelector: () => ({ children: spans.map((children) => ({ children })) }),
   };
   const canvas = { width: 0, height: 0, getContext: () => ctx };
   const ctx = {
@@ -49,7 +46,7 @@ function setup(cols: number, rows: number, image: { cols: number; rows: number }
   const bitmap = { width: 40, height: 40 } as ImageBitmap;
   const images = { get: (id: number) => id === 5294751 ? { bitmap, ...image } : null };
   watchKitty(xterm, screen as unknown as HTMLElement, xterm.buffer.active.getNullCell() as KittyCell, images, "#181818");
-  return { xterm, screen, spans, canvas, ctx, bitmap, write, render };
+  return { xterm, screen, canvas, ctx, bitmap, write, render };
 }
 
 test("見えている行の印だけに画像を描く。画像がなければ地の色で隠し、印を上書きすると消える", async () => {
@@ -103,12 +100,11 @@ test("Claude Code の 24 列 6 行の印を行ごとにまとめる。途中を�
   expect(ctx.drawImage.mock.calls).toEqual([[bitmap, 180, 320, 240, 240], [bitmap, 180, 320, 240, 240]]);
 });
 
-test("マスの外にはみ出す印の字形は描かせず、隣の枠や、同じ色の文字や、カーソルと背景色だけの空白は残す", async () => {
-  const { spans, write, render } = setup(10, 1, { cols: 2, rows: 1 });
+test("マスの外にはみ出す印の字形は描かせず、隣の枠や、同じ色の文字や、カーソルと背景色だけの空白は残す", () => {
   const mark = "\u{10eeee}\u0305\u0305";
-  await write(`\x1b[38;2;80;202;159m${mark}`);
-  const row = [`${mark}\u{10eeee}\u0305\u030d`, ` ${mark} `, "│", `${mark}x`, " ", "\u00a0\u00a0"].map((textContent) => ({ textContent, style: {} as { visibility?: string } }));
-  spans.push(row);
-  render({ start: 0, end: 0 });
-  expect(row.map(({ style }) => style.visibility)).toEqual(["hidden", "hidden", undefined, undefined, undefined, undefined]);
+  const spans = [`${mark}\u{10eeee}\u0305\u030d`, ` ${mark} `, "│", `${mark}x`, " ", "\u00a0\u00a0"].map(
+    (textContent) => ({ textContent, style: {} as { visibility?: string } }),
+  );
+  hidePlaceholders([{ children: spans } as unknown as Element]);
+  expect(spans.map(({ style }) => style.visibility)).toEqual(["hidden", "hidden", undefined, undefined, undefined, undefined]);
 });

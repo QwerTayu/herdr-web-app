@@ -97,20 +97,20 @@ export function fitGlyphs(rows: Iterable<Element>, grid: Grid): void {
 }
 
 /**
- * `rows`（`.xterm-rows`）の行が描き直されるたびに、はみ出す字形を縮める。返した関数を呼ぶと止まる。
+ * `rows`（`.xterm-rows`）の行が描き直されるたびに、その行を `redrawn` に渡す。返した関数を呼ぶと止まる。
  *
  * xterm の `onRender` は、選択・フォーカス・リンクの下線で描き直したときには来ないので、DOM を見張る。
- * 見張るのは行の差し替え（`rows` の子の childList）だけで、こちらが包みを入れた分は、
+ * 見張るのは行の差し替え（`rows` の子の childList）だけで、`redrawn` が包みを入れた分は、
  * 親が行ではないことで見分けて読み飛ばす。
  */
-export function watchGlyphs(rows: Element, grid: () => Grid): () => void {
-  fitGlyphs(rows.children, grid());
+export function watchRows(rows: Element, redrawn: (rows: Iterable<Element>) => void): () => void {
+  redrawn(rows.children);
   const observer = new MutationObserver((records) => {
     const changed = new Set<Element>();
     for (const { target } of records) {
       if (target.parentNode === rows && target instanceof Element) changed.add(target);
     }
-    if (changed.size > 0) fitGlyphs(changed, grid());
+    if (changed.size > 0) redrawn(changed);
   });
   observer.observe(rows, { childList: true, subtree: true });
   return () => observer.disconnect();

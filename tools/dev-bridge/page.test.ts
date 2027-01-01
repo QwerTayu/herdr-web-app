@@ -646,7 +646,8 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     }
     /** 1 行目の、印の字形と、ほかのものが、見えているか。 */
     const visibility = () =>
-      page.$$eval(".xterm-rows > div:first-child > span", (spans) => {
+      page.evaluate(() => {
+        const spans = [...document.querySelectorAll(".xterm-rows > div:first-child > span")];
         const of = (marks: boolean) =>
           spans.filter((span) => span.textContent.includes("\u{10eeee}") === marks).map((span) => getComputedStyle(span).visibility);
         return { marks: of(true), others: of(false) };
@@ -656,6 +657,27 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
       await openMarks("\x1b[41m   \x1b[0m");
       expect(await page.$$eval(".xterm-rows > div:first-child > .xterm-cursor, .xterm-rows > div:first-child > .xterm-bg-1", (spans) => spans.length)).toBe(2);
       expect(await visibility()).toEqual({ marks: ["hidden"], others: ["visible", "visible"] });
+    });
+
+    test.each<[string, (at: (col: number, row: number) => readonly [number, number]) => Promise<unknown>]>([
+      ["端末から離れて", () => page.evaluate("document.activeElement.blur()")],
+      ["端末を押して", (at) => page.mouse.click(...at(20, 5))],
+      ["文字を選んで", async (at) => {
+        await page.mouse.move(...at(0, 1));
+        await page.mouse.down();
+        await page.mouse.move(...at(6, 1), { steps: 3 });
+        await page.mouse.up();
+      }],
+      ["パスにマウスを重ねて", (at) => page.mouse.move(...at(6, 0))],
+    ])("%s行が描き直されても、印の字形は隠れたまま", async (_, act) => {
+      // カーソルのある行は、xterm があとで描き直して onRender を呼ぶ。カーソルは別の行に置く。
+      await openMarks(" ./main.rs\x1b[4H");
+      const box = await rectOf(".xterm-screen");
+      const { cols, rows } = line.attaches[0] ?? { cols: 0, rows: 0 };
+      await page.$eval(".xterm-rows > div:first-child > span", (span) => span.setAttribute("data-before", ""));
+      await act((col, row) => [box.x + ((col + 0.5) * box.width) / cols, box.y + ((row + 0.5) * box.height) / rows]);
+      await page.waitForFunction('!document.querySelector("[data-before]")');
+      expect((await visibility()).marks).toEqual(["hidden"]);
     });
   });
 

@@ -4,11 +4,11 @@ import { Terminal as Xterm } from "@xterm/xterm";
 import type { AttachStream, Display } from "../protocol/index.ts";
 import { copiedText, pastedFiles } from "./clipboard.ts";
 import { afterComposing } from "./composition.ts";
-import { watchGlyphs } from "./glyph-fit.ts";
+import { fitGlyphs, watchRows } from "./glyph-fit.ts";
 import { watchKeyRequests } from "./key-requests.ts";
 import { encodeKey, type KeyModes } from "./keys.ts";
 import { KittyImages } from "./kitty-images.ts";
-import { type KittyCell, watchKitty } from "./kitty-layer.ts";
+import { hidePlaceholders, type KittyCell, watchKitty } from "./kitty-layer.ts";
 import { KittyReader, kittyReply } from "./kitty.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
@@ -176,8 +176,8 @@ export class Screen {
   /** xterm が今読んでいるバイト列の出どころ。xterm は遅れて読むので、つなぎ直した直後は前のつながりのことがある。 */
   #source: AttachStream | null = null;
   readonly #images = new KittyImages(() => this.#xterm.refresh(0, this.#xterm.rows - 1));
-  /** セルからはみ出す字形を縮める見張りを止める。 */
-  #stopWatchingGlyphs: (() => void) | null = null;
+  /** 描き直された行の見張りを止める。 */
+  #stopWatchingRows: (() => void) | null = null;
   /** 入力欄を通さずに端末に打ったことを、入力欄の文字を送るところ（typed-text.ts）に伝える。開くまでは、入力欄がない。 */
   #typedOutside = () => {};
 
@@ -271,8 +271,8 @@ export class Screen {
     // xterm は、変換中は描くたびに、あとで変換の窓を動かし直す。捨てたあとに動くと例外になるので、変換を終わらせておく。
     // 外付けキーボードの iPad は、端末から離れても変換を続ける。
     if (element?.querySelector(".composition-view.active")) textarea?.dispatchEvent(new CompositionEvent("compositionend"));
-    this.#stopWatchingGlyphs?.();
-    this.#stopWatchingGlyphs = null;
+    this.#stopWatchingRows?.();
+    this.#stopWatchingRows = null;
     element?.remove();
     this.#xterm.write("", () => {
       this.#images.reset(false);
@@ -403,11 +403,14 @@ export class Screen {
     const { _core: { unicodeService }, buffer } = this.#xterm as unknown as XtermInternals;
     const screen = element.querySelector<HTMLElement>(".xterm-screen");
     if (screen) watchKitty(this.#xterm, screen, buffer.active.getNullCell(), this.#images, THEME.background);
-    this.#stopWatchingGlyphs = watchGlyphs(rows, () => ({
-      // xterm は行の要素を「セルの幅 × 桁数」にする。書いてある値なので、読んでもレイアウトのやり直しは起きない。
-      cell: Number.parseFloat((rows.firstElementChild as HTMLElement | null)?.style.width ?? "") / this.#xterm.cols,
-      cells: (cp) => unicodeService.wcwidth(cp),
-    }));
+    this.#stopWatchingRows = watchRows(rows, (redrawn) => {
+      hidePlaceholders(redrawn);
+      fitGlyphs(redrawn, {
+        // xterm は行の要素を「セルの幅 × 桁数」にする。書いてある値なので、読んでもレイアウトのやり直しは起きない。
+        cell: Number.parseFloat((rows.firstElementChild as HTMLElement | null)?.style.width ?? "") / this.#xterm.cols,
+        cells: (cp) => unicodeService.wcwidth(cp),
+      });
+    });
     let focused = false;
     const setFocused = (value: boolean) => {
       focused = value;
