@@ -675,6 +675,32 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(codes()).toEqual(["\x1b[<67;", "\x1b[<65;"]);
   });
 
+  test.each([
+    { unit: "マス", mode: "", edge: "1" },
+    { unit: "ピクセル", mode: "\x1b[?1016h", edge: "0" },
+  ])("横になぞる指が端末の外に出ても、端末の端の場所で、横の報告が届く。場所は整数（$unit）", async ({ mode, edge }) => {
+    await openPage(DEVICES.ipad);
+    const channel = await choose("t1");
+    line.data(channel, `\x1b[?1049h\x1b[?1000h\x1b[?1006h${mode}ready`);
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    const box = await rectOf(".xterm-screen");
+    const cell = box.width / (line.attaches[0]?.cols ?? 0);
+    const [x, y] = [box.x + 3.3 * cell, box.y + 100.4];
+    // 一覧が左にあるので、端末の外も画面の中。
+    expect(box.x).toBeGreaterThan(8 * cell);
+    // puppeteer の touchscreen は、指の場所を整数に丸める。本物の指の場所には、小数がある。
+    const cdp = await page.createCDPSession();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 7; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - i * 1.5 * cell, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const reports = () => line.typed(channel).split("M").slice(0, -1);
+    await until(() => reports().length > 0);
+    await pause(200);
+    expect(reports().filter((report) => !/^\x1b\[<67;\d+;\d+$/.test(report))).toEqual([]);
+    expect(reports()).toHaveLength(10);
+    expect(reports().at(-1)?.split(";")[1]).toBe(edge);
+  });
+
   test("マウスを使うプログラムには、Alt を押して回すと Alt の付いた報告が 3 つ届く", async () => {
     await openPage(DEVICES.desktop);
     const channel = await choose("t1");

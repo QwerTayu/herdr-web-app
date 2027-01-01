@@ -355,13 +355,18 @@ export class Screen {
     const box = this.#box;
     if (!box) return;
     const { coreMouseService } = (this.#xterm as unknown as XtermInternals)._core;
-    const x = clientX - box.left;
-    const y = clientY - box.top;
-    const col = Math.floor((x / box.width) * this.#xterm.cols);
-    const row = Math.floor((y / box.height) * this.#xterm.rows);
+    // xterm の getMouseReportCoords と同じく、端末の外に出た場所は端に寄せる。外の場所は、xterm が報告を捨てる。
+    const left = Math.min(Math.max(clientX - box.left, 0), box.width - 1);
+    const top = Math.min(Math.max(clientY - box.top, 0), box.height - 1);
+    const at = {
+      col: Math.floor((left / box.width) * this.#xterm.cols),
+      row: Math.floor((top / box.height) * this.#xterm.rows),
+      x: Math.floor(left),
+      y: Math.floor(top),
+    };
     // xterm の番号。ボタン 4 はホイール、動き 2 は左、3 は右。xterm は渡したものを書き換えるので、毎回作る。
     for (let i = 0; i < Math.abs(columns); i++) {
-      coreMouseService.triggerMouseEvent({ col, row, x, y, button: 4, action: columns < 0 ? 2 : 3, ctrl: false, alt: false, shift: false });
+      coreMouseService.triggerMouseEvent({ ...at, button: 4, action: columns < 0 ? 2 : 3, ctrl: false, alt: false, shift: false });
     }
   }
 
