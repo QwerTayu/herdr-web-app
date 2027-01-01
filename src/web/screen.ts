@@ -432,6 +432,7 @@ export class Screen {
         if (key !== "Enter" || !shiftKey || ctrlKey || altKey || metaKey || isComposing || keyCode === 229) return;
         event.preventDefault();
         event.stopPropagation();
+        this.#typedOutside();
         this.#xterm.input("\x1b\r");
       },
       { capture: true },

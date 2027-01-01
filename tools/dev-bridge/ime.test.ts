@@ -268,6 +268,17 @@ describe.skipIf(!existsSync(CHROME))("日本語入力", { timeout: 30_000 }, () 
       });
     });
 
+    test("Shift+Enter のあとに、前の文字を変換し直しても、端末の文字を消さない", async () => {
+      await commit("記者が");
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("Enter");
+      await page.keyboard.up("Shift");
+      const caret = { selectionStart: 3, selectionEnd: 3 };
+      await cdp.send("Input.imeSetComposition", { text: "貴社が", ...caret, replacementStart: 0, replacementEnd: 3 });
+      await commit("貴社が");
+      expect(await typedSoFar()).toBe("記者が\x1b\r貴社が");
+    });
+
     test("Shift+Enter は、Alt+Enter と同じく改行として届き、Enter は Enter のまま", async () => {
       await page.keyboard.type("ls");
       await page.keyboard.down("Shift");
