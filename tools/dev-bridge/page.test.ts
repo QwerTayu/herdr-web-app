@@ -586,6 +586,24 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(line.typed(channel).match(/\x1b\[<\d+;/g)).toEqual([...Array(5).fill("\x1b[<67;"), ...Array(3).fill("\x1b[<66;")]);
   });
 
+  test("Shift を押して回すと、少し横にぶれても、大きく動いた向きに動く。動きのないイベントをはさんでも、端数を失わない", async () => {
+    await openPage(DEVICES.desktop);
+    const channel = await choose("t1");
+    line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hready");
+    await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+    const cell = (await rectOf(".xterm-screen")).width / (line.attaches[0]?.cols ?? 0);
+    await page.mouse.move(...(await center(".xterm-screen")));
+    await page.keyboard.down("Shift");
+    await page.mouse.wheel({ deltaX: 1, deltaY: -2.5 * cell });
+    await page.mouse.wheel({ deltaX: 0, deltaY: 0 });
+    await page.mouse.wheel({ deltaX: 1, deltaY: -0.6 * cell });
+    await page.keyboard.up("Shift");
+    await until(() => line.typed(channel) !== "");
+    await pause(200);
+    // 66 は左。2.5 桁と 0.6 桁で 3 桁。
+    expect(line.typed(channel).match(/\x1b\[<\d+;/g)).toEqual(Array(3).fill("\x1b[<66;"));
+  });
+
   test("指で横になぞると、マウスを使うプログラムに横の報告だけが届く。始めに縦なら、途中で横に動いても縦のまま", async () => {
     await openPage(DEVICES.iphone);
     const channel = await choose("t1");

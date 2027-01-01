@@ -147,9 +147,10 @@ function correctKeyCode(event: KeyboardEvent): void {
 function columnsOf(event: WheelEvent, cell: number, cols: number): number | null {
   const mode = event.deltaMode;
   const { deltaX, deltaY, shiftKey } = event;
-  // 縦になぞる指やタッチパッドは、少し横にもぶれる。
-  if (!shiftKey && Math.abs(deltaX) <= Math.abs(deltaY)) return null;
-  const delta = deltaX || deltaY;
+  // 縦になぞる指やタッチパッドは、少し横にもぶれる。Shift を押して縦に回したときも同じなので、大きく動いた方を使う。
+  const sideways = Math.abs(deltaX) > Math.abs(deltaY);
+  const delta = sideways ? deltaX : deltaY;
+  if (!delta || (!sideways && !shiftKey)) return null;
   if (mode === WheelEvent.DOM_DELTA_LINE) return delta * NOTCH_LINES;
   if (mode === WheelEvent.DOM_DELTA_PAGE) return delta * cols;
   return delta / cell;
