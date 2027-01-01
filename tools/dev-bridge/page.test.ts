@@ -604,6 +604,55 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(line.typed(channel).match(/\x1b\[<\d+;/g)).toEqual(Array(3).fill("\x1b[<66;"));
   });
 
+  describe("端末の大きさが 0 の間に動かしても、何も送らずに止まらず、戻ってからは端数の続きから動く", () => {
+    async function openMouse(viewport: Viewport) {
+      await openPage(viewport);
+      const channel = await choose("t1");
+      line.data(channel, "\x1b[?1049h\x1b[?1000h\x1b[?1006hready");
+      await page.waitForFunction('document.querySelector(".xterm-rows").textContent.includes("ready")');
+      const { width, height } = await rectOf(".xterm-screen");
+      const { cols, rows } = line.attaches[0] ?? { cols: 0, rows: 0 };
+      return { codes: () => line.typed(channel).match(/\x1b\[<\d+;/g) ?? [], cell: width / cols, row: height / rows };
+    }
+    /** 端末の幅か高さを 0 にして `act` をし、戻す。 */
+    async function whileZero(side: "width" | "height", act: () => Promise<unknown>): Promise<void> {
+      const resize = (to: string) => page.$eval(".xterm-screen", (screen, side, to) => (screen as HTMLElement).style.setProperty(side, to), side, to);
+      const before = (await rectOf(".xterm-screen"))[side];
+      await resize("0px");
+      await act();
+      await resize(`${before}px`);
+    }
+
+    test("横のホイール", async () => {
+      const { codes, cell } = await openMouse(DEVICES.desktop);
+      await page.mouse.move(...(await center(".xterm-screen")));
+      await page.mouse.wheel({ deltaX: 1.6 * cell });
+      await until(() => codes().length > 0);
+      await whileZero("width", () => page.mouse.wheel({ deltaX: 5 * cell }));
+      await page.mouse.wheel({ deltaX: 0.6 * cell });
+      await until(() => codes().length > 1);
+      await pause(200);
+      expect(codes()).toEqual(Array(2).fill("\x1b[<67;"));
+    });
+
+    test.each([
+      { way: "横", side: "width", code: "\x1b[<67;", step: [-1, 0] },
+      { way: "縦", side: "height", code: "\x1b[<65;", step: [0, -1] },
+    ] as const)("指のなぞり（$way）", async ({ side, code, step: [x, y] }) => {
+      const { codes, cell, row } = await openMouse(DEVICES.iphone);
+      const moveTo = (steps: number) => page.touchscreen.touchMove(300 + steps * x * cell, 400 + steps * y * row);
+      await page.touchscreen.touchStart(300, 400);
+      await moveTo(2.6);
+      await until(() => codes().length > 1);
+      await whileZero(side, () => moveTo(5));
+      await moveTo(5.6);
+      await page.touchscreen.touchEnd();
+      await until(() => codes().length > 2);
+      await pause(200);
+      expect(codes()).toEqual(Array(3).fill(code));
+    });
+  });
+
   test("指で横になぞると、マウスを使うプログラムに横の報告だけが届く。始めに縦なら、途中で横に動いても縦のまま", async () => {
     await openPage(DEVICES.iphone);
     const channel = await choose("t1");

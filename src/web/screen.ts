@@ -344,9 +344,15 @@ export class Screen {
     return this.#xterm.buffer.active.type === "alternate" || this.#xterm.modes.mouseTrackingMode !== "none";
   }
 
+  /** 端末を描いてある範囲。隠れていて大きさが 0 なら、行と桁に直せないので null。 */
+  get #box(): DOMRect | null {
+    const box = this.#xterm.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    return box && box.width > 0 && box.height > 0 ? box : null;
+  }
+
   /** マウスを使うプログラムに、横のホイールを `columns` 回（右が正）伝える。Claude Code は、1 回で表を 1 桁動かす。 */
   #scrollSideways(columns: number, { clientX, clientY }: { readonly clientX: number; readonly clientY: number }): void {
-    const box = this.#xterm.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    const box = this.#box;
     if (!box) return;
     const { coreMouseService } = (this.#xterm as unknown as XtermInternals)._core;
     const x = clientX - box.left;
@@ -472,11 +478,13 @@ export class Screen {
       if (!this.isActive) return event.stopPropagation();
       if (event.isTrusted && this.#xterm.modes.mouseTrackingMode !== "none") {
         const { cols } = this.#xterm;
-        const columns = columnsOf(event, (screen?.getBoundingClientRect().width ?? 0) / cols, cols);
+        const box = this.#box;
+        const columns = columnsOf(event, (box?.width ?? 0) / cols, cols);
         if (columns !== null) {
           // Mac のブラウザが、横の動きで前のページに戻らないように、ここで止める。
           event.preventDefault();
           event.stopPropagation();
+          if (!box) return;
           if (Math.sign(unscrolledColumns) !== Math.sign(columns)) unscrolledColumns = 0;
           unscrolledColumns += columns;
           const whole = Math.trunc(unscrolledColumns);

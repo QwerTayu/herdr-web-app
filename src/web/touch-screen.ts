@@ -184,25 +184,31 @@ export class TouchScreen {
     this.#host.openPath(pathCandidates(this.#xterm.buffer.active, link));
   }
 
+  /** 指の動いた `distance` が、行か桁のいくつ分か。1 つに足りない分は、次に足す。 */
+  #stepsOf(distance: number, size: number): number {
+    // 隠れている間は大きさが 0 で、数えられない。
+    if (!(size > 0)) return 0;
+    this.#unscrolled += distance / size;
+    const steps = Math.trunc(this.#unscrolled);
+    this.#unscrolled -= steps;
+    return steps;
+  }
+
   #scrollSideways(touch: Touch): void {
     const element = this.#screen();
     if (!element) return;
-    this.#unscrolled += (this.#lastX - touch.clientX) / (element.clientWidth / this.#xterm.cols);
+    const columns = this.#stepsOf(this.#lastX - touch.clientX, element.clientWidth / this.#xterm.cols);
     this.#lastX = touch.clientX;
-    const columns = Math.trunc(this.#unscrolled);
-    this.#unscrolled -= columns;
+    if (columns === 0) return;
     this.#host.scrollSideways(columns, touch);
   }
 
   #scroll(event: TouchEvent, touch: Touch): void {
     const element = this.#screen();
     if (!element) return;
-    const rowHeight = element.clientHeight / this.#xterm.rows;
     const { clientX, clientY } = touch;
-    this.#unscrolled += (this.#lastY - clientY) / rowHeight;
+    const lines = this.#stepsOf(this.#lastY - clientY, element.clientHeight / this.#xterm.rows);
     this.#lastY = clientY;
-    const lines = Math.trunc(this.#unscrolled);
-    this.#unscrolled -= lines;
     if (lines === 0) return;
 
     if (!this.#host.scrollsItself()) {
