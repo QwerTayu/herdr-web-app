@@ -1,6 +1,33 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { Terminal } from "@xterm/xterm";
-import { tappedPaths } from "./touch-screen.ts";
+import { tappedPaths, TouchScreen } from "./touch-screen.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const write = (term: Terminal, text: string) => new Promise<void>((done) => term.write(text, done));
+
+/** 20 桁 4 行、1 セル 8x17 px の画面に、指のイベントを渡す。 */
+function touchable() {
+  class Screen extends EventTarget {
+    closest() { return null; }
+    querySelector() { return this; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 160, height: 68 }; }
+  }
+  vi.stubGlobal("Element", Screen);
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  const term = new Terminal({ cols: 20, rows: 4, allowProposedApi: true });
+  const element = new Screen();
+  Object.defineProperty(term, "element", { value: element });
+  const opened: (readonly string[])[] = [];
+  const host = { scrollsItself: () => false, scrollsSideways: () => false, scrollSideways() {}, openPath: (paths: readonly string[]) => void opened.push(paths) };
+  new TouchScreen(term, host, false).watch(element as unknown as HTMLElement);
+  /** ブラウザに任せなければ true。 */
+  const fire = (name: string, clientX: number, clientY: number): boolean => {
+    const touches = name === "touchstart" ? [{ clientX, clientY }] : [];
+    return !element.dispatchEvent(Object.assign(new Event(name, { cancelable: true }), { touches }));
+  };
+  return { term, opened, fire };
+}
 
 test("直上を優先し、空きセルからは px で近い方だけを拾う", async () => {
   const term = new Terminal({ cols: 20, rows: 3 });
@@ -25,4 +52,13 @@ test("OSC 8 の相対・絶対パスを復号し、表示の文字から拾っ�
     expect(tappedPaths(term, 5, i * 20 + 10, 320, 60)).toEqual([path]);
   }
   term.dispose();
+});
+
+test("指を当てている間に画面が流れても、触れたときに下にあったパスを開く", async () => {
+  const { term, opened, fire } = touchable();
+  await write(term, "one\r\n./wanted.png\r\n./other.png\r\nlast");
+  fire("touchstart", 20, 25);
+  await write(term, "\r\nnew line");
+  fire("touchend", 20, 25);
+  expect(opened).toEqual([["./wanted.png"]]);
 });

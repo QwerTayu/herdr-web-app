@@ -40,8 +40,8 @@ export type TouchHost = {
 type Gesture =
   /** 指が触れていない。触れていても、もう何もしない。 */
   | { readonly kind: "none" }
-  /** 1 本の指が降りて、長押しになるか、なぞりになるか、タップになるかを待っている。 */
-  | { readonly kind: "press"; readonly x: number; readonly y: number; readonly cell: { readonly x: number; readonly y: number } | null }
+  /** 1 本の指が降りて、長押しになるか、なぞりになるか、タップになるかを待っている。離すまでに画面が流れるので、`paths` は触れたときに決める。 */
+  | { readonly kind: "press"; readonly x: number; readonly y: number; readonly cell: { readonly x: number; readonly y: number } | null; readonly paths: readonly string[] | null }
   /** なぞって動かしている。向きは始めに決め、途中で変えない。 */
   | { readonly kind: "scroll"; readonly sideways: boolean }
   /** 長押しで単語を選び、指でそこから広げている。 */
@@ -116,7 +116,9 @@ export class TouchScreen {
       return;
     }
     const cell = this.#cellAt(touch.clientX, touch.clientY, false);
-    this.#gesture = { kind: "press", x: touch.clientX, y: touch.clientY, cell };
+    const rect = cell && this.#screen()?.getBoundingClientRect();
+    const paths = rect ? tappedPaths(this.#xterm, touch.clientX - rect.left, touch.clientY - rect.top, rect.width, rect.height) : null;
+    this.#gesture = { kind: "press", x: touch.clientX, y: touch.clientY, cell, paths };
     this.#timer = setTimeout(() => this.#longPress(), LONG_PRESS_MS);
   }
 
@@ -179,15 +181,11 @@ export class TouchScreen {
       event.preventDefault();
       return;
     }
-    if (gesture.kind !== "press" || !gesture.cell) return;
-    const rect = this.#screen()?.getBoundingClientRect();
-    if (!rect) return;
-    const paths = tappedPaths(this.#xterm, gesture.x - rect.left, gesture.y - rect.top, rect.width, rect.height);
     // パス以外のタップは、今までどおりブラウザに任せる（xterm が選択を消す）。
-    if (!paths) return;
+    if (gesture.kind !== "press" || !gesture.paths) return;
     event.preventDefault();
     this.#clear();
-    this.#host.openPath(paths);
+    this.#host.openPath(gesture.paths);
   }
 
   /** 指の動いた `distance` が、行か桁のいくつ分か。1 つに足りない分は、次に足す。 */
