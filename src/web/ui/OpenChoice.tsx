@@ -57,6 +57,8 @@ type Overlay = ChoiceState | ViewerState;
 export type OpenChoiceControl = {
   readonly isOpen: boolean;
   readonly overlay: ComponentChildren;
+  /** 確かめている間と、開けなかったときの知らせ。見出しを隠さないように、端末の場所（`.stage`）の中に置く。 */
+  readonly notice: ComponentChildren;
 };
 
 const STOPS = "button:not(:disabled), input:not(:disabled), select:not(:disabled)";
@@ -160,11 +162,12 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
         />
       ) : overlay?.kind === "viewer" ? (
         <OverlayViewer state={overlay} sheet={!wide} onClose={() => close(overlay.pane)} />
-      ) : notice ? (
-        <div class="made" style={{ pointerEvents: "none" }}>
-          <div class="notice" role="status" style={{ overflowWrap: "anywhere" }}>{notice}</div>
-        </div>
       ) : null,
+    notice: notice && !overlay && (
+      <div class="made" style={{ pointerEvents: "none" }}>
+        <div class="notice" role="status" style={{ overflowWrap: "anywhere" }}>{notice}</div>
+      </div>
+    ),
   };
 }
 

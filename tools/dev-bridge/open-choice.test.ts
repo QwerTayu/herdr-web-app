@@ -667,5 +667,15 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await new Promise((r) => setTimeout(r, 150));
     expect(await page.$(".dialog.open-choice")).toBeNull();
     expect(execs.length).toBe(1);
+
+    // 開けなかった知らせは、見出しの下に出る
+    await page.waitForSelector(".made .notice");
+    const { notice, stage } = await page.evaluate(() => {
+      const top = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().top;
+      return { notice: top(".made .notice"), stage: top(".stage") };
+    });
+    expect(stage).toBeGreaterThan(0);
+    expect(notice).toBeGreaterThanOrEqual(stage);
+    await shoot("iphone-missing-notice");
   });
 });

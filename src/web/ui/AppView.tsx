@@ -198,6 +198,7 @@ function WorkspaceView({ app, workspace }: WorkspaceProps) {
         </div>
         <div class="stage" data-panel={wide && panel !== null} style={wide && panel ? { "--panel-width": `${panelWidth}px` } : undefined}>
           <MakerNotice workspace={workspace} />
+          {choice.notice}
           <div class="slots">
             {view?.slots.map(({ id, pane: paneId, rect, content }) => {
               if (content.kind === "unknown") return <OtherPlace key={id} rect={rect} />;
