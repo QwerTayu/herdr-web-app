@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Where a program attaches a destination to text in the terminal (OSC 8), as Claude Code does for Markdown links, tapping or Cmd/Ctrl+clicking opens that file. A path that Claude Code split over several lines opens from any of them. After a reconnect or a reload, herdr-core sends the text without the destinations, so paths are read from the text again until the program redraws them.
+- A tap that lands slightly beside a path opens it. A tap on a web link still opens the link.
+- When a path can't be opened, a short message says whether it wasn't found or couldn't be checked. Pressing another path while one is being checked switches to the new one.
+
+### Fixed
+
+- On an iPhone, the terminal and the key bar are measured again after the screen is rotated, so that the keyboard doesn't cover them.
+
 ## [1.7.0] - 2027-01-01
 
 ### Added
