@@ -111,10 +111,10 @@ async function poll() {
   await watcher.poll();
 }
 /** 前の見回りから 30 秒たって、そのブラウザの設定を保存する。 */
-function choose(browser: string, blocked: boolean, done: boolean) {
+function choose(browser: string, blocked: boolean, done: boolean, endpoint = `https://push/${browser}`) {
   vi.setSystemTime(now + 30_000);
   db.prepare("INSERT OR IGNORE INTO registrations (token_hash,subject,expires_at,id) VALUES (?,'me',?,?)").run(browser, now + 1e9, browser);
-  gate.subscription(browser, "me", { endpoint: `https://push/${browser}`, p256dh: "", auth: "", origin: "", blocked, done });
+  gate.subscription(browser, "me", { endpoint, p256dh: "", auth: "", origin: "", blocked, done });
 }
 /** 前に聞いてから送った通知。 */
 function sent() {
@@ -169,6 +169,21 @@ test("マシンに届かない間にオンにしたブラウザにも、前か�
   boxes.mac.error = null;
   await poll();
   expect(sent()).toEqual([["phone", ...WAITING]]);
+});
+
+test("購読がなくなってオンにし直したブラウザに、その前から待っている端末を知らせない", async () => {
+  choose("phone", true, false);
+  await poll();
+  boxes.mac.error = new Error();
+  mac("blocked");
+  await poll();
+  choose("phone", true, false, "https://push/renewed");
+  boxes.mac.error = null;
+  await poll();
+  expect(sent()).toEqual([]);
+  mac("blocked", { turn: 2 });
+  await poll();
+  expect(sent()).toEqual([["renewed", ...WAITING]]);
 });
 
 test("完了をあとからオンにしても、前に終えた端末は知らせず、入力待ちの知らせは途切れない", async () => {

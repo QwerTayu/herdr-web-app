@@ -171,7 +171,7 @@ export class Gate extends DurableObject<Env> {
 
   /**
    * そのブラウザの通知の送り先。`change` を渡すと、先に書き換える（null なら消す）。`hash` がその人の登録でなければ null。
-   * オンのままの種類は、オンにした時刻を引き継ぐ。
+   * 同じ送り先でオンのままの種類は、オンにした時刻を引き継ぐ。送り先が替わるのは、購読をなくした人が、オンにし直したとき。
    */
   subscription(hash: string, subject: string, change?: Destination | null): { to: Subscriber | null } | null {
     if (this.ownerOf(hash) !== subject) return null;
@@ -179,7 +179,8 @@ export class Gate extends DurableObject<Env> {
     const old: Subscriber | null = push ? JSON.parse(push) : null;
     if (change === undefined) return { to: old };
     const now = Date.now();
-    const since = (kind: Kind) => (old?.[kind] && change?.[kind] ? old.since[kind] : now);
+    const isSame = old?.endpoint === change?.endpoint;
+    const since = (kind: Kind) => (isSame && old?.[kind] && change?.[kind] ? old.since[kind] : now);
     const to = change && { ...change, since: { blocked: since("blocked"), done: since("done") } };
     this.#sql.exec("UPDATE registrations SET push = ? WHERE token_hash = ?", to && JSON.stringify(to), hash);
     return { to };
