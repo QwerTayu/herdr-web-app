@@ -2,6 +2,7 @@ import { thisBrowser } from "./browser-label.ts";
 import { type Barred, barredBy, readRefusal } from "./hub.ts";
 import type { Place } from "./overview.ts";
 
+/** 通知を押した知らせを待つ。このページが開いていなければ、sw.js が `#push=` を付けて開く。 */
 export function listenForPush(open: (place: Place) => void) {
   function receive(data: unknown) {
     if (
@@ -25,12 +26,14 @@ export function listenForPush(open: (place: Place) => void) {
   } catch {}
 }
 
+/** 設定の文に出す機器の呼び名と、ホーム画面に足さないと通知を使えないか。 */
 export function device() {
   const label = thisBrowser();
   const name = label.endsWith("iPhone") ? "iPhone" : label.endsWith("iPad") ? "iPad" : "browser";
   return { name, install: name !== "browser" && !label.startsWith("Home Screen app") };
 }
 
+/** このブラウザの購読をやめる。なければ何もしない。 */
 export async function unsubscribe() {
   if (typeof navigator === "undefined") return;
   const registration = await navigator.serviceWorker?.getRegistration("/");
@@ -38,6 +41,7 @@ export async function unsubscribe() {
   await sub?.unsubscribe();
 }
 
+/** 知らせる種類。入力待ちと完了。 */
 export type Choices = { blocked: boolean; done: boolean };
 /** `publicKey` は、Hub に鍵がないのに、オフにだけしたとき null。 */
 export type Settings = { readonly publicKey: string | null; readonly settings: Choices | null };

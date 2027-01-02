@@ -1,8 +1,8 @@
-import type { Watcher } from "./watcher.ts";
 import { ConfigError, type HubConfig, type Machine, readConfig } from "./config.ts";
 import type { Gate } from "./gate.ts";
 import { refuse, refuseMisconfigured } from "./refusal.ts";
 import type { Relay } from "./relay.ts";
+import type { Watcher } from "./watcher.ts";
 
 export interface Env {
   /** wrangler.jsonc の vars。 */
@@ -10,10 +10,12 @@ export interface Env {
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
   /** Worker の secret。 */
-  readonly VAPID_PRIVATE_KEY?: unknown;
-  readonly WATCHER?: DurableObjectNamespace<Watcher>;
   readonly SSH_KEY?: unknown;
   readonly TOTP_SECRET?: unknown;
+  /** プッシュ通知の署名に使う。なければ、通知を使わない。 */
+  readonly VAPID_PRIVATE_KEY?: unknown;
+  /** プッシュ通知のために、毎分マシンを見回る。 */
+  readonly WATCHER?: DurableObjectNamespace<Watcher>;
   /** Workers VPC。マシンの sshd に届く。 */
   readonly MESH?: Fetcher;
   readonly RELAY: DurableObjectNamespace<Relay>;

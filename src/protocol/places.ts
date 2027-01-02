@@ -42,15 +42,18 @@ export function spaceName(space: Space, terminals: readonly Terminal[]): string 
   return folder.replace(/^\/(Users|home)\/[^/]+\/*$/, "~").match(/[^/]+(?=\/*$)/)?.[0] ?? (folder || "~");
 }
 
+/** 最初の端末と、それが今いるフォルダ。端末がなければ、space のフォルダ。 */
 export function currentFolder(space: Space, terminals: readonly Terminal[]): { folder: string; first: Terminal | null } {
   const first = space.tabs.flatMap((tab) => terminalsIn(tab, terminals))[0] ?? null;
   return { folder: first ? first.foreground?.cwd || first.cwd : space.folder, first };
 }
 
+/** タブの中の端末のうち、`terminals` にあるもの。`terminalsOf` の順。 */
 export function terminalsIn(tab: Tab, terminals: readonly Terminal[]): Terminal[] {
   return terminalsOf(tab).flatMap((address) => terminals.find((terminal) => terminal.address === address) ?? []);
 }
 
+/** どのタブにどの端末があるか。同じ端末が 2 つのタブにあれば、2 度出る。 */
 export function* terminalPlaces(spaces: readonly Space[]) {
   for (const space of spaces) {
     for (const tab of space.tabs) {
