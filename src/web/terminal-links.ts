@@ -509,9 +509,24 @@ function oscPath(uri: string): string | null {
 export type TerminalLink = BufferLink & { readonly linked?: true };
 
 export function terminalLinks(term: Terminal, row: number): readonly TerminalLink[] {
+  return readLinks(term, row).links;
+}
+
+/** そのセルに、ファイルでない行き先（https など）が付いているか。 */
+export function hasOtherLink(term: Terminal, cell: CellPos): boolean {
+  return readLinks(term, cell.y - 1).others.some(({ start, end }) => isCellInRange(cell, start, end));
+}
+
+/** `others` は、ファイルでない行き先が付いた範囲。 */
+type LineLinks = {
+  readonly links: readonly TerminalLink[];
+  readonly others: readonly { readonly start: CellPos; readonly end: CellPos }[];
+};
+
+function readLinks(term: Terminal, row: number): LineLinks {
   const buffer = term.buffer.active;
   const service = (term as unknown as XtermInternals)._core?._oscLinkService;
-  if (typeof service?.getLinkData !== "function") return findLinksInBuffer(buffer, row);
+  if (typeof service?.getLinkData !== "function") return { links: findLinksInBuffer(buffer, row), others: [] };
   const spans: { id: number; from: number; to: number }[] = [];
   const line = collectLogicalLine(buffer, row, (cell, at, length) => {
     const id = (cell as { extended?: { urlId?: number } }).extended?.urlId;
@@ -521,9 +536,10 @@ export function terminalLinks(term: Terminal, row: number): readonly TerminalLin
     else spans.push({ id, from: at, to: at + length });
   });
   const textLinks = textLinksInLine(line);
-  if (!line || !spans.length) return textLinks;
+  if (!line || !spans.length) return { links: textLinks, others: [] };
 
   const links: TerminalLink[] = [];
+  const others: { start: CellPos; end: CellPos }[] = [];
   const covered = new Set<BufferLink>();
   for (const { id, from, to } of spans) {
     let uri: string | undefined;
@@ -541,8 +557,9 @@ export function terminalLinks(term: Terminal, row: number): readonly TerminalLin
     }
     const path = oscPath(uri);
     if (path) links.push({ start, end, path, text: line.text.slice(from, to), linked: true });
+    else others.push({ start, end });
   }
-  return links.concat(textLinks.filter((link) => !covered.has(link)));
+  return { links: links.concat(textLinks.filter((link) => !covered.has(link))), others };
 }
 
 export function terminalPaths(buffer: BufferLike, link: TerminalLink): readonly string[] {

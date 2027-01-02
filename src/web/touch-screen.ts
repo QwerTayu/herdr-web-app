@@ -1,5 +1,5 @@
 import type { Terminal as Xterm } from "@xterm/xterm";
-import { type TerminalLink, terminalLinks, terminalPaths } from "./terminal-links.ts";
+import { hasOtherLink, type TerminalLink, terminalLinks, terminalPaths } from "./terminal-links.ts";
 import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, snapToLeadingCell, wordSpanAt } from "./terminal-select.ts";
 
 // 指で使う画面の、端末の上での指の扱い。
@@ -456,6 +456,8 @@ export function tappedPaths(term: Xterm, x: number, y: number, width: number, he
   const reach = Math.min(radius, ch * 0.45);
   const buffer = term.buffer.active;
   const top = buffer.viewportY;
+  // https などのリンクの上なら、近くのパスを探さず、xterm に開かせる。
+  if (hasOtherLink(term, { x: Math.floor(x / cw) + 1, y: top + Math.floor(y / ch) + 1 })) return null;
   let nearest: TerminalLink | null = null;
   let distance = Infinity;
   for (let row = Math.max(0, Math.floor((y - reach) / ch)); row < term.rows && row * ch <= y + reach; row++) {

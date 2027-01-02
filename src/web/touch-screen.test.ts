@@ -79,3 +79,14 @@ test.each(["https://example.com/x", "mailto:a@example.com", "file:///bad%"])("�
   expect(fire("touchend", 20, 8)).toBe(false);
   expect(opened).toEqual([]);
 });
+
+test("https のリンクの真上のタップは、横や上の行のパスに取られない", async () => {
+  const { term, opened, fire } = touchable();
+  const site = link("https://example.com/x", "site");
+  await write(term, `${site} ./a.png\r\n${site}`);
+  for (const [x, y] of [[28, 8], [12, 21]] as const) {
+    fire("touchstart", x, y);
+    expect(fire("touchend", x, y)).toBe(false);
+  }
+  expect(opened).toEqual([]);
+});
