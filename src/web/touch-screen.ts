@@ -83,7 +83,11 @@ export class TouchScreen {
     element.addEventListener("touchmove", (event) => this.#move(event), { passive: false });
     const end = (event: TouchEvent) => this.#end(event);
     element.addEventListener("touchend", end, { passive: false });
-    element.addEventListener("touchcancel", end, { passive: false });
+    // 通知や端からのスワイプで iPhone が指の操作を取り上げたとき。タップではないので、パスを開かない。
+    element.addEventListener("touchcancel", (event) => {
+      if (this.#gesture.kind === "press") this.#gesture = { kind: "none" };
+      this.#end(event);
+    }, { passive: false });
     // 指の画面だけ止める。PC の右クリックは、xterm が選んだ文字を写せるようにブラウザのメニューに任せる。
     if (this.#forTouch) {
       element.addEventListener("contextmenu", (event) => {

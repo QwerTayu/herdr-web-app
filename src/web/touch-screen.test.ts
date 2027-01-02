@@ -62,3 +62,11 @@ test("指を当てている間に画面が流れても、触れたときに下�
   fire("touchend", 20, 25);
   expect(opened).toEqual([["./wanted.png"]]);
 });
+
+test("取り消された指では、パスを開かない", async () => {
+  const { term, opened, fire } = touchable();
+  await write(term, "./a.png");
+  fire("touchstart", 20, 8);
+  expect(fire("touchcancel", 20, 8)).toBe(false);
+  expect(opened).toEqual([]);
+});
