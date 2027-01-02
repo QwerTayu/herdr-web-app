@@ -678,4 +678,13 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     expect(notice).toBeGreaterThanOrEqual(stage);
     await shoot("iphone-missing-notice");
   });
+
+  test("iPhone: 長い名前でも、開けなかった知らせは 1 行に収まる", async () => {
+    terminalOutput = `$ ls\r\n${"QUJD".repeat(20)}/${"eHl6".repeat(220)}\r\n./docs\r\n$ `;
+    await openPage(DEVICES.iphone, "ios");
+    const { x, y } = await cellPoint(4, 4);
+    await page.touchscreen.tap(x, y);
+    await page.waitForSelector(".made .notice");
+    expect(await page.$eval(".made .notice", (el) => el.getBoundingClientRect().height)).toBeLessThan(50);
+  });
 });

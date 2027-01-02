@@ -165,7 +165,9 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
       ) : null,
     notice: notice && !overlay && (
       <div class="made" style={{ pointerEvents: "none" }}>
-        <div class="notice" role="status" style={{ overflowWrap: "anywhere" }}>{notice}</div>
+        <div class="notice" role="status">
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{notice}</span>
+        </div>
       </div>
     ),
   };
