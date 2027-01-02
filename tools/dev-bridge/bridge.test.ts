@@ -45,6 +45,11 @@ test("マシンの名前を返す", async () => {
   expect(await (await fetch(new URL("/api/machines", bridge.url))).json()).toEqual({ machines: ["echo", "asleep"] });
 });
 
+test("通知は、使えないと答える", async () => {
+  const response = await fetch(new URL("/api/push", bridge.url), { method: "POST" });
+  expect([response.status, await response.json()]).toEqual([503, { reason: "pushOff" }]);
+});
+
 test("ほかの名前で来たものには、何も返さない（DNS の付け替え）", async () => {
   expect(await status("/api/machines", { host: "evil.example.com" })).toBe(403);
   expect(await status("/", { host: "evil.example.com" })).toBe(403);

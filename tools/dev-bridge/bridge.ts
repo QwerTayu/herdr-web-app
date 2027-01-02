@@ -79,6 +79,11 @@ export async function startBridge(
       response.statusCode = 503;
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ reason: "feedbackOff" }));
+    } else if (path === "/api/push") {
+      // 手元のつなぎ口は、見回りをしない。
+      response.statusCode = 503;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ reason: "pushOff" }));
     } else if (path.startsWith("/api/") || path.startsWith("/ws/")) {
       refuse(response, 404);
     } else {
