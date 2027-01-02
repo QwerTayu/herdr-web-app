@@ -497,7 +497,8 @@ function oscPath(uri: string): string | null {
   try {
     let raw = uri.split("#", 1)[0] ?? "";
     if (/^file:\//i.test(raw)) raw = new URL(raw).pathname;
-    else if (/^[a-z][a-z\d+.-]*:/i.test(raw) || raw.startsWith("//")) return null;
+    // `README.md:12` の `README.md:` は、スキームではない。`tel:12` と見分けるため、名前に `.` があるものだけ。
+    else if ((/^[a-z][a-z\d+.-]*:/i.test(raw) && !/^[^:/]*\.[^:/]*(?::\d+){1,2}$/.test(raw)) || raw.startsWith("//")) return null;
     const path = decodeURIComponent(raw).replace(/:\d+(?::\d+)?$/, "");
     return path && !path.includes("\0") ? path : null;
   } catch {

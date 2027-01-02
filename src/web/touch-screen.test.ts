@@ -90,3 +90,9 @@ test("https のリンクの真上のタップは、横や上の行のパスに�
   }
   expect(opened).toEqual([]);
 });
+
+test.each([["pointer.ts:12", ["pointer.ts"]], ["README.md:3:1", ["README.md"]], ["tel:12", null]])("フォルダのない行き先 %s", async (uri, paths) => {
+  const { term } = touchable();
+  await write(term, link(uri, "label"));
+  expect(tappedPaths(term, 20, 8, 160, 68)).toEqual(paths);
+});
