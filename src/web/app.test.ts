@@ -1182,3 +1182,22 @@ describe("通知で押した端末のマシンにつながる前に、見てい�
     expect(panes.active?.target.machine.name).toBe("asleep");
   });
 });
+
+test("登録が切れる前に押した通知の端末を、登録し直したあとに開かない", async () => {
+  const { app, boxSocket } = await startReady();
+  app.openPush({ machine: "asleep", address: "t1" });
+  const { machines } = hub;
+  hub.machines = refusal(403, { reason: "register" });
+  boxSocket.drop(1011);
+  await vi.advanceTimersByTimeAsync(1_000);
+  hub.latest.drop();
+  await settle();
+  expect(app.state.get().kind).toBe("registrationNeeded");
+  hub.machines = machines;
+  hub.posted = async () => ({ ok: true, status: 204 });
+  await app.register("123456");
+  await settle();
+  hub.sockets.at(-1)!.open();
+  await settle();
+  expect(readyOf(app).workspace.panes.active).toBeNull();
+});

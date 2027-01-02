@@ -144,16 +144,17 @@ export class App {
     this.#pending = { place, moves: state.kind === "ready" ? state.workspace.moves : 0, isUpToDate: false, giveUp };
   }
 
+  #forgetPending(): void {
+    clearTimeout(this.#pending?.giveUp);
+    this.#pending = null;
+  }
+
   #openPending(): void {
     const state = this.#state.get();
     const pending = this.#pending;
     if (!pending || state.kind !== "ready") return;
     const { workspace } = state;
-    const finish = () => {
-      clearTimeout(pending.giveUp);
-      this.#pending = null;
-    };
-    if (pending.moves !== workspace.moves) return finish();
+    if (pending.moves !== workspace.moves) return this.#forgetPending();
     const { place } = pending;
     const { sources } = workspace.state.get();
     const machine = workspace.machines.find(({ name }) => name === place.machine);
@@ -161,10 +162,10 @@ export class App {
     if (machine && (!machine.listed || !source?.layout)) return;
     const found = findTerminal(sources, place);
     if (source?.terminals.some(({ address, state }) => address === place.address && state === "live") && found) {
-      finish();
+      this.#forgetPending();
       workspace.openTerminal(found);
     } else if (!machine || pending.isUpToDate) {
-      finish();
+      this.#forgetPending();
       forgetSelection();
       workspace.follow(null);
     } else {
@@ -436,6 +437,7 @@ export class App {
     const state = this.#state.get();
     if (state.kind !== "ready") return;
     this.feedback.reset();
+    this.#forgetPending();
     const signsOut = why.kind === "registrationNeeded" && this.#unregistering?.browsers === "this";
     this.#unregistering = null;
     if (why.kind === "registrationNeeded") {
