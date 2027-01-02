@@ -1,3 +1,4 @@
+import type { Destination } from "./push.ts";
 import { DurableObject } from "cloudflare:workers";
 import { readGateConfig } from "./config.ts";
 import { REGISTRATION_SECONDS } from "./cookie.ts";
@@ -68,7 +69,7 @@ export class Gate extends DurableObject<Env> {
     this.#addColumns();
   }
 
-  /** v1.2.0 より前の表に、一覧のための列を足して埋める。登録した日は、切れる日から 30 日前。 */
+  /** 古い表に足りない列を足して埋める。登録した日は、切れる日から 30 日前。 */
   #addColumns(): void {
     const columns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(registrations)").toArray().map(({ name }) => name));
     for (const [name, type] of [
@@ -76,6 +77,8 @@ export class Gate extends DurableObject<Env> {
       ["browser", "TEXT"],
       ["registered_at", "INTEGER"],
       ["used_at", "INTEGER"],
+      ["push", "TEXT"],
+      ["epoch", "TEXT"],
     ] as const) {
       if (!columns.has(name)) this.#sql.exec(`ALTER TABLE registrations ADD COLUMN ${name} ${type}`);
     }
@@ -125,10 +128,20 @@ export class Gate extends DurableObject<Env> {
       console.warn(`Registration refused: ${result.kind}, mistake #${next.failures} in a row`);
       return result;
     }
+    const old =
+      replaces &&
+      this.#sql
+        .exec<{ push: string | null; epoch: string | null }>(
+          "SELECT push, epoch FROM registrations WHERE token_hash = ? AND subject = ? AND expires_at > ?",
+          replaces,
+          subject,
+          now,
+        )
+        .toArray()[0];
     if (replaces !== null) this.unregister(replaces, subject);
     const expiresAt = now + REGISTRATION_SECONDS * 1000;
     this.#sql.exec(
-      "INSERT INTO registrations (token_hash, subject, expires_at, id, browser, registered_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO registrations (token_hash, subject, expires_at, id, browser, registered_at, used_at, push, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       tokenHash,
       subject,
       expiresAt,
@@ -136,6 +149,8 @@ export class Gate extends DurableObject<Env> {
       browser,
       now,
       now,
+      old ? old.push : null,
+      old ? old.epoch : null,
     );
     return result;
   }
@@ -154,6 +169,35 @@ export class Gate extends DurableObject<Env> {
       )
       .toArray();
     return rows.map(({ hash, ...row }) => ({ ...row, current: hash === tokenHash }));
+  }
+
+  subscription(hash: string, subject: string, change?: Destination | null): { to: Destination | null } | null {
+    if (this.ownerOf(hash) !== subject) return null;
+    if (change !== undefined) {
+      // 最後の購読が消えたら、次の購読から見回りの記録を取り直す。
+      const epoch = change
+        ? (this.#sql.exec<{ epoch: string }>("SELECT epoch FROM registrations WHERE push IS NOT NULL LIMIT 1").toArray()[0]?.epoch ??
+          crypto.randomUUID())
+        : null;
+      this.#sql.exec("UPDATE registrations SET push = ?, epoch = ? WHERE token_hash = ?", change && JSON.stringify(change), epoch, hash);
+      return { to: change };
+    }
+    const { push } = this.#sql.exec<{ push: string | null }>("SELECT push FROM registrations WHERE token_hash = ?", hash).one();
+    return { to: push ? JSON.parse(push) : null };
+  }
+
+  destinations(): { epoch: string; to: Destination }[] {
+    this.#sql.exec("DELETE FROM registrations WHERE expires_at <= ?", Date.now());
+    return this.#sql
+      .exec<{ push: string; epoch: string }>("SELECT push, epoch FROM registrations WHERE push IS NOT NULL")
+      .toArray()
+      .map(({ push, epoch }) => ({ epoch, to: JSON.parse(push) }));
+  }
+
+  expiredPush(endpoints: string[]): void {
+    for (const endpoint of endpoints) {
+      this.#sql.exec("UPDATE registrations SET push = NULL, epoch = NULL WHERE json_extract(push, '$.endpoint') = ?", endpoint);
+    }
   }
 
   /** ほかの人の登録は、そのままにする。 */

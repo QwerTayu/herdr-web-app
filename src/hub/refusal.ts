@@ -13,6 +13,7 @@ const STATUS = {
   unavailable: 503,
   /** この Hub には、フィードバックを送る設定がない。 */
   feedbackOff: 503,
+  pushOff: 503,
   /** フィードバックを 1 時間に送れる数を越えた。 */
   tooMany: 429,
   /** メールを送れなかった。 */

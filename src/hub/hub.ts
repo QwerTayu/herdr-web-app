@@ -1,3 +1,4 @@
+import type { Watcher } from "./watcher.ts";
 import { ConfigError, type HubConfig, type Machine, readConfig } from "./config.ts";
 import type { Gate } from "./gate.ts";
 import { refuse, refuseMisconfigured } from "./refusal.ts";
@@ -9,6 +10,8 @@ export interface Env {
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
   /** Worker の secret。 */
+  readonly VAPID_PRIVATE_KEY?: unknown;
+  readonly WATCHER?: DurableObjectNamespace<Watcher>;
   readonly SSH_KEY?: unknown;
   readonly TOTP_SECRET?: unknown;
   /** Workers VPC。マシンの sshd に届く。 */

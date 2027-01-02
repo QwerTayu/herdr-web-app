@@ -1,3 +1,4 @@
+import { destination, sendPush, vapid } from "./push.ts";
 import { readSignIn, type SignIn } from "./access.ts";
 import { ConfigError, readGateConfig } from "./config.ts";
 import { cookieFor, EXPIRED_COOKIE, hashOf, newToken, readTokenHash } from "./cookie.ts";
@@ -129,6 +130,31 @@ function feedbackConfigOf(env: Env): FeedbackConfig | null {
   }
 }
 
+function push(action: "settings" | "save" | "off" | "test"): Route {
+  return async (request, env) => {
+    const visitor = await identify(request, env);
+    if (visitor.kind !== "signedIn") return visitor.response;
+    const hash = readTokenHash(request);
+    const gate = gateOf(env);
+    if (!hash || (await gate.ownerOf(hash)) !== visitor.subject) return refuse("register");
+    const keys = await vapid(env.VAPID_PRIVATE_KEY);
+    if (!keys && action !== "off") return refuse("pushOff");
+    const change =
+      action === "save" ? await destination(await readBody(request), new URL(request.url).origin) : action === "off" ? null : undefined;
+    if (action === "save" && !change) return refuse("badRequest");
+    const current = await gate.subscription(hash, visitor.subject, change);
+    if (!current) return refuse("register");
+    const { to } = current;
+    if (action === "test" && keys) {
+      if (!to) return refuse("badRequest");
+      const status = await sendPush(to, keys, JSON.stringify({ title: "Herdr", body: "Test notification" }));
+      if (status === 404 || status === 410) await gate.expiredPush([to.endpoint]);
+      if (status < 200 || status >= 300) return refuse("sendFailed");
+    }
+    return Response.json({ publicKey: keys?.publicKey, settings: to && { blocked: to.blocked, done: to.done } });
+  };
+}
+
 /**
  * 門番が自分で答える経路。POST だけを受ける。初めの 2 つは、まだ登録していないブラウザも使う。
  * 一覧も、ほかの経路と同じく Origin を確かめたいので POST にする。
@@ -140,6 +166,10 @@ export const registrationRoutes: ReadonlyMap<string, Route> = new Map([
   ["/api/browsers", browsers],
   ["/api/unregister-browser", unregisterOne],
   ["/api/feedback", feedback],
+  ["/api/push", push("settings")],
+  ["/api/push/save", push("save")],
+  ["/api/push/off", push("off")],
+  ["/api/push/test", push("test")],
 ]);
 
 type Visitor =

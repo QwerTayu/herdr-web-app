@@ -38,5 +38,6 @@ export class Relay extends ProductionRelay {
 }
 
 // 設定にある Durable Object なので、出さないと動かない。手元の入口は使わない。
+export { Watcher } from "./watcher.ts";
 export { Gate } from "./gate.ts";
 export default createHub(admitLocal);

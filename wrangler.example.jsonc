@@ -45,6 +45,8 @@
   },
   // SSH_KEY はマシンにログインする秘密鍵。TOTP_SECRET は、ブラウザの登録に使う番号の種（base32）。
   // 値は docs/setup.ja.md の手順で `wrangler secret put` に標準入力から渡す。ここには書かない。
+  // 任意の VAPID_PRIVATE_KEY は Web Push の署名用。設定しないと見回らない。
+  "triggers": { "crons": ["* * * * *"] },
   "secrets": { "required": ["SSH_KEY", "TOTP_SECRET"] },
 
   // Cloudflare Mesh のマシンに、Worker から TCP でつなぐ
@@ -53,12 +55,14 @@
   "durable_objects": {
     "bindings": [
       { "name": "RELAY", "class_name": "Relay" },
+      { "name": "WATCHER", "class_name": "Watcher" },
       { "name": "GATE", "class_name": "Gate" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Relay"] },
-    { "tag": "v2", "new_sqlite_classes": ["Gate"] }
+    { "tag": "v2", "new_sqlite_classes": ["Gate"] },
+    { "tag": "v3", "new_sqlite_classes": ["Watcher"] }
   ],
 
   // Settings の Feedback から、書いた文と画像を問い合わせのアドレスへメールで送る。使うときだけ、

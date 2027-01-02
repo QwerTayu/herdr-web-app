@@ -1,6 +1,6 @@
 // 本番の入口を workerd で動かし、通してはいけないリクエストが、マシンに届く前に断られることを確かめる。
 // 本物と違うのは、Access の公開鍵を testing/access.ts が答えることと、vars・secret・MESH だけ。
-import { createHash, randomBytes } from "node:crypto";
+import { generateKeyPairSync, createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -176,6 +176,7 @@ beforeAll(async () => {
     ACCESS_TEAM_DOMAIN: access.teamDomain,
     ACCESS_AUD: access.audience,
     TOTP_SECRET: phone.secret,
+    VAPID_PRIVATE_KEY: JSON.stringify(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" })),
     MACHINES: {
       box: { address: `127.0.0.1:${box.port}`, user: userInfo().username, hostKey: hostKey.publicKey },
     },
@@ -898,4 +899,32 @@ test("Hub のログには、断ったわけがあり、JWT・Cookie・番号・�
   expect(log).not.toMatch(/uncaught|unhandled/i);
   expect(secrets.size).toBeGreaterThan(20);
   for (const secret of secrets) expect(log).not.toContain(secret);
+});
+
+test("通知の設定とテスト送信は、画面からの登録済みの POST だけを通す", async () => {
+  await withoutSsh(async () => {
+    for (const path of ["/api/push", "/api/push/save", "/api/push/off", "/api/push/test"]) {
+      expect((await send(path, { cookie: mine })).status).toBe(405);
+      expect((await post(path, { cookie: mine, headers: { Origin: EVIL } })).status).toBe(403);
+      expect((await post(path, { cookie: mine, token: null })).status).toBe(401);
+      expect((await post(path)).status).toBe(403);
+    }
+  });
+});
+
+test("購読は同じ人の登録し直しで引き継ぎ、登録と一緒に消える", async () => {
+  const cookie = await newBrowser();
+  const key = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const body = {
+    endpoint: "https://web.push.apple.com/test",
+    auth: randomBytes(16).toString("base64url"),
+    p256dh: Buffer.concat([Buffer.of(4), Buffer.from(key.x!, "base64url"), Buffer.from(key.y!, "base64url")]).toString("base64url"),
+    blocked: true,
+    done: false,
+  };
+  expect((await post("/api/push/save", { cookie, body })).status).toBe(200);
+  const next = await newBrowser({ cookie });
+  expect(await (await post("/api/push", { cookie: next })).json()).toMatchObject({ settings: { blocked: true, done: false } });
+  expect((await post("/api/unregister", { cookie: next })).status).toBe(204);
+  expect(await sql("SELECT id FROM registrations WHERE push IS NOT NULL")).toEqual([]);
 });
