@@ -45,13 +45,16 @@ export async function destination(
 
 export type Vapid = { key: CryptoKey; publicKey: string };
 
+/** 署名の鍵（JWK）。登録していないか、読めなければ null。 */
 export async function vapid(secret: unknown): Promise<Vapid | null> {
-  if (typeof secret !== "string") return null;
+  if (typeof secret !== "string" || secret === "") return null;
   try {
     const jwk = JSON.parse(secret);
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
     return { key, publicKey: Buffer.concat([Buffer.of(4), decode(jwk.x), decode(jwk.y)]).toString("base64url") };
   } catch {
+    // わけには値の一部が入ることがあるので、出さない。
+    console.warn("The VAPID_PRIVATE_KEY secret can't be read as a P-256 private key in JWK form");
     return null;
   }
 }

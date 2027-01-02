@@ -76,3 +76,14 @@ test("転送せず、登録時の origin を署名に含める", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+test("読めない鍵は、値を出さずにログに書く。登録していないだけなら書かない", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  expect(await vapid(undefined)).toBeNull();
+  expect(await vapid("")).toBeNull();
+  expect(warn).not.toHaveBeenCalled();
+  for (const secret of ["SECRET", JSON.stringify({ ...jwk, d: "SECRET" })]) expect(await vapid(secret)).toBeNull();
+  expect(warn).toHaveBeenCalledTimes(2);
+  expect(warn.mock.calls.flat().join()).not.toContain("SECRET");
+  warn.mockRestore();
+});
