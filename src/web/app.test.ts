@@ -1151,3 +1151,34 @@ test("購読をやめる返事が来なくても、3 秒でログアウトする
   await vi.advanceTimersByTimeAsync(200);
   expect(hub.visits).toHaveLength(1);
 });
+
+describe("通知で押した端末のマシンにつながる前に、見ていた端末の方が動いた", () => {
+  const tab = (id: string, address: string) => ({ id, name: id, root: { id: `${id}-pane`, type: "block", content: { terminal: address } } });
+  const arrange = (...tabs: ReturnType<typeof tab>[]) => hub.layout.write({ spaces: [{ id: "s", name: "s", tabs }] });
+  const startAtT2 = async () => {
+    arrange(tab("a", "t1"), tab("b", "t2"));
+    const ready = await startReady();
+    await ready.choose("t2");
+    ready.app.openPush({ machine: "asleep", address: "t1" });
+    return ready;
+  };
+
+  test("アプリが別のタブへ移しても、通知の端末を開く", async () => {
+    const { panes, boxSocket, asleepSocket } = await startAtT2();
+    arrange(tab("a", "t1"), tab("c", "t2"));
+    boxSocket.documentChanged();
+    await vi.advanceTimersByTimeAsync(300);
+    asleepSocket.open();
+    await settle();
+    expect(panes.active?.target.machine.name).toBe("asleep");
+  });
+
+  test("端末が終わって隣のタブへ移っても、通知の端末を開く", async () => {
+    const { panes, boxSocket, asleepSocket } = await startAtT2();
+    boxSocket.event("finished", "t2", {});
+    await vi.advanceTimersByTimeAsync(1_500);
+    asleepSocket.open();
+    await settle();
+    expect(panes.active?.target.machine.name).toBe("asleep");
+  });
+});

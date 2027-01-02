@@ -85,11 +85,8 @@ const PUSH_LIMIT_MS = 10_000;
  */
 const UNSUBSCRIBE_LIMIT_MS = 3_000;
 
-/** `from` は、押したときに見ていた所。`isUpToDate` は、押したあとに、一覧が今のものだと確かめたか。 */
-type Pending = { readonly place: Place; readonly from: string; isUpToDate: boolean; readonly giveUp: ReturnType<typeof setTimeout> };
-
-/** 今見ている所。人がほかの端末を開くか、一覧に戻ると変わる。 */
-const whereabouts = () => JSON.stringify(history.state);
+/** `moves` は、押したときの `Workspace.moves`。変わったら、人がほかへ移っている。`isUpToDate` は、押したあとに、一覧が今のものだと確かめたか。 */
+type Pending = { readonly place: Place; readonly moves: number; isUpToDate: boolean; readonly giveUp: ReturnType<typeof setTimeout> };
 
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、入れてもらえなくなったら、中身を捨てる。 */
 export class App {
@@ -143,7 +140,8 @@ export class App {
     const giveUp = setTimeout(() => {
       this.#pending = null;
     }, PUSH_LIMIT_MS);
-    this.#pending = { place, from: whereabouts(), isUpToDate: false, giveUp };
+    const state = this.#state.get();
+    this.#pending = { place, moves: state.kind === "ready" ? state.workspace.moves : 0, isUpToDate: false, giveUp };
   }
 
   #openPending(): void {
@@ -155,7 +153,7 @@ export class App {
       clearTimeout(pending.giveUp);
       this.#pending = null;
     };
-    if (pending.from !== whereabouts()) return finish();
+    if (pending.moves !== workspace.moves) return finish();
     const { place } = pending;
     const { sources } = workspace.state.get();
     const machine = workspace.machines.find(({ name }) => name === place.machine);

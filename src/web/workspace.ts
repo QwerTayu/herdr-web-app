@@ -68,6 +68,8 @@ export class Workspace {
   readonly #state: Store<WorkspaceState>;
   readonly #stops: readonly (() => void)[];
   #selection: Selection | null = null;
+  /** 人がほかの端末やタブへ移るか、一覧に戻った回数。アプリがタブを動かしたり、端末が終わったりして移った分は数えない。 */
+  #moves = 0;
   /** 開き直してから、初めて見せるまで。 */
   #resuming = false;
   /** 全面にしたもの。このブラウザの中だけのこと。 */
@@ -104,6 +106,10 @@ export class Workspace {
     if (listed) this.openTerminal(listed);
     // 開いた端末の知らせは、描き直すときに消える。開けなかったものは、ここで消す。
     if (alert && this.alerts.state.get().includes(alert)) this.alerts.dismiss(id);
+  }
+
+  get moves(): number {
+    return this.#moves;
   }
 
   get state(): Readable<WorkspaceState> {
@@ -163,6 +169,7 @@ export class Workspace {
     const viewer = view?.viewers.find((viewer) => viewer.key === key);
     if (!view?.place || !viewer || view.viewer?.key === key) return;
     this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: null, viewer: viewer.id };
+    this.#moves++;
     goTo(this.#selection);
     this.#update();
   }
@@ -220,6 +227,7 @@ export class Workspace {
     const isKnown = this.machines.some(({ name }) => name === selection?.machine);
     // 設定から消えたマシン。
     if (selection && !isKnown) forgetSelection();
+    if (!resumed) this.#moves++;
     this.#zoomed = null;
     this.#resuming = resumed;
     this.#selection = isKnown ? selection : null;
@@ -246,6 +254,7 @@ export class Workspace {
     const view = this.#view;
     const terminal = view?.terminals.find((terminal) => terminal.key === key);
     if (!view?.place || !terminal || view.active?.key === key) return;
+    this.#moves++;
     this.#selection = { machine: view.place.machine, tab: view.place.tab.id, address: terminal.address, viewer: null };
     goTo(this.#selection);
     this.#update();
@@ -295,6 +304,7 @@ export class Workspace {
   #go(selection: Selection | null): void {
     // 人が選んだものは、開き直したページの続きではない。まだ一覧にない端末でも、終わった端末として捨てない。
     this.#resuming = false;
+    this.#moves++;
     this.#zoomed = null;
     this.#selection = selection;
     if (selection) goTo(selection);
