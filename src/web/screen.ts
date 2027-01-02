@@ -118,6 +118,8 @@ export function isLinkModifier(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "
  *   `unicode.activeVersion` で選んだ表そのものなので、数え方が食い違うことがない。
  * - `buffer.active.getNullCell()`: kitty の印が左のマスの続きかを見分けるのに、下線の色も要る。
  *   公開の IBufferCell には、下線の色と種類を読むメソッドがない。
+ * - `_oscLinkService.getLinkData` とセルの `extended.urlId`: プログラムが付けたリンクの行き先（OSC 8）を、セルから読む方法がない。
+ *   使うのは terminal-links.ts で、型もそちらにある。
  * - `coreMouseService.triggerMouseEvent`: xterm は横のホイールを捨てる。報告の形はプログラムの頼み方で変わるので、作るのは xterm に任せる。
  */
 type XtermInternals = {
