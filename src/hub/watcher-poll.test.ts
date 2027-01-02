@@ -17,7 +17,7 @@ vi.mock("cloudflare:workers", () => ({
   },
 }));
 vi.mock("./config.ts", () => ({
-  readConfig: () => ({ machines: new Map(["mac", "server"].map((name) => [name, { name }])) }),
+  readConfig: () => ({ machines: new Map(["mac", "server", "mac2"].map((name) => [name, { name }])) }),
   readGateConfig: () => ({}),
 }));
 vi.mock("./push.ts", () => ({ vapid: async (key: unknown) => key, sendPush: vi.fn() }));
@@ -52,7 +52,7 @@ const layout = (places: Record<string, string[]>) => ({
 });
 
 type Box = { terminals: Terminal[]; layout: unknown; error: Error | null };
-let boxes: { mac: Box; server: Box };
+let boxes: { mac: Box; server: Box; mac2: Box };
 let now: number;
 let db: DatabaseSync;
 let gate: Gate;
@@ -64,6 +64,7 @@ beforeEach(() => {
   boxes = {
     mac: { terminals: [terminal("t1", "working")], layout: layout({ web: ["t1"] }), error: null },
     server: { terminals: [], layout: layout({}), error: null },
+    mac2: { terminals: [], layout: layout({}), error: null },
   };
   vi.mocked(sendPush).mockReset().mockResolvedValue(201);
   vi.mocked(withConnection)
@@ -75,7 +76,7 @@ beforeEach(() => {
       return read({
         hello: { core: { id: `core-${name}`, name }, version: "", features: [] },
         listTerminals: async () => terminals,
-        listMachines: async () => (name === "mac" ? [{ name: "srv", core: { id: "core-server", name: "server" } }] : []),
+        listMachines: async () => (name !== "server" ? [{ name: "srv", core: { id: "core-server", name: "server" } }] : []),
         getDocument: async () => ({ version: 1, value: layout }),
       } as unknown as HcConnection);
     });
@@ -194,7 +195,7 @@ test("どのブラウザも両方をオフにしたら、マシンにつなが�
   mac("blocked");
   choose("phone", true, false);
   await poll();
-  expect(withConnection).toHaveBeenCalledTimes(2);
+  expect(withConnection).toHaveBeenCalledTimes(3);
   expect(sent()).toEqual([]);
 });
 
@@ -205,6 +206,25 @@ test("アプリがまだ拾っていない、ラベルだけでタブに入る�
   boxes.mac.terminals.push(terminal("t2", "blocked", { labels }), terminal("t3", "blocked"));
   await poll();
   expect(sent()).toEqual([["phone", "mac t2", "web", "Waiting for input"]]);
+});
+
+test("アプリで閉じたタブの端末は、ラベルを付けたまま動いていても、知らせない", async () => {
+  const labels = { "herdr.space": "web", "herdr.tab": "web-t2" };
+  const put = (state: string, statusMs: number) => {
+    boxes.mac.terminals = [terminal("t1", "working"), terminal("t2", state, { labels, statusMs })];
+  };
+  boxes.mac.layout = layout({ web: ["t1", "t2"] });
+  put("working", 1);
+  choose("phone", true, false);
+  await poll();
+  boxes.mac.layout = layout({ web: ["t1"] });
+  for (let i = 2; i < 6; i += 2) {
+    put("working", i);
+    await poll();
+    put("blocked", i + 1);
+    await poll();
+  }
+  expect(sent()).toEqual([]);
 });
 
 test("届かないマシンのわけを、変わったときだけログに出し、ほかのマシンのことは知らせる", async () => {
@@ -240,7 +260,7 @@ test("人が付けた space の名前は、/ で始まっていても、その�
 
 describe("Mac の space に置いた、サーバーの端末", () => {
   /** サーバーの t7 の状態。Mac からは `srv/t7` に見える。 */
-  const server = (state: string, over: Partial<Terminal> = {}) => {
+  const server = (state: string | null, over: Partial<Terminal> = {}) => {
     boxes.server.terminals = [terminal("t7", state, over), terminal("t8", state, over)];
     boxes.mac.terminals = [terminal("t1", "working"), terminal("srv/t7", state, over), terminal("srv/t8", state, over)];
   };
@@ -270,6 +290,95 @@ describe("Mac の space に置いた、サーバーの端末", () => {
     await poll();
     expect(sent()).toEqual([]);
     server("blocked", { statusMs: 3, turn: 2 });
+    await poll();
+    expect(sent()).toEqual([["phone", "mac srv/t7", "remote", "Waiting for input"]]);
+  });
+
+  const sleep = () => {
+    boxes.mac.error = new DisconnectedError("Can't reach the machine");
+  };
+  /** Mac とサーバーの間が切れて、Mac の一覧からサーバーの端末が消える。 */
+  const cut = () => {
+    boxes.mac.terminals = [terminal("t1", "working")];
+  };
+  const FROM_SERVER = ["phone", "server t7", "remote", "Waiting for input"];
+
+  test("眠る前にエージェントがいなくても、眠ったあとに始めたものを知らせる", async () => {
+    server(null);
+    await poll();
+    sleep();
+    server("working", { statusMs: 2 });
+    await poll();
+    server("blocked", { statusMs: 3 });
+    await poll();
+    expect(sent()).toEqual([FROM_SERVER]);
+  });
+
+  test("眠る前の最後の見回りで、Mac とサーバーの間が切れていても、知らせる", async () => {
+    cut();
+    await poll();
+    sleep();
+    server("blocked", { statusMs: 2 });
+    await poll();
+    expect(sent()).toEqual([FROM_SERVER]);
+  });
+
+  test("Mac とサーバーの間が切れている間も 1 度だけ知らせ、戻っても、同じことは知らせない", async () => {
+    server("blocked", { statusMs: 2 });
+    cut();
+    await poll();
+    await poll();
+    expect(sent()).toEqual([FROM_SERVER]);
+    server("blocked", { statusMs: 2 });
+    await poll();
+    expect(sent()).toEqual([]);
+  });
+
+  test("Mac が起きて、まだサーバーとつながっていなくても、知らせたことをもう一度知らせない", async () => {
+    sleep();
+    server("blocked", { statusMs: 2 });
+    await poll();
+    expect(sent()).toEqual([FROM_SERVER]);
+    boxes.mac.error = null;
+    cut();
+    await poll();
+    server("blocked", { statusMs: 2 });
+    await poll();
+    expect(sent()).toEqual([]);
+  });
+
+  test("Hub からサーバーに届かなくても、Mac から見えていれば知らせる", async () => {
+    boxes.server.error = new DisconnectedError("Can't reach the machine");
+    server("blocked", { statusMs: 2 });
+    await poll();
+    boxes.server.error = null;
+    await poll();
+    expect(sent()).toEqual([["phone", "mac srv/t7", "remote", "Waiting for input"]]);
+  });
+
+  test("サーバーの space にも置いてあっても 1 度だけ知らせ、Mac が起きても、同じことは知らせない", async () => {
+    boxes.server.layout = layout({ home: ["t7"] });
+    server("blocked", { statusMs: 2 });
+    await poll();
+    expect(sent()).toHaveLength(1);
+    sleep();
+    server("blocked", { statusMs: 3 });
+    await poll();
+    expect(sent()).toEqual([["phone", "server t7", "home", "Waiting for input"]]);
+    boxes.mac.error = null;
+    await poll();
+    expect(sent()).toEqual([]);
+  });
+
+  test("眠っている別の Mac の space にも置いてあっても、1 度だけ知らせる", async () => {
+    boxes.mac2.layout = layout({ other: ["srv/t7"] });
+    boxes.mac2.terminals = boxes.mac.terminals;
+    await poll();
+    boxes.mac2.error = new DisconnectedError("Can't reach the machine");
+    server("blocked", { statusMs: 2 });
+    await poll();
+    boxes.mac2.error = null;
+    boxes.mac2.terminals = boxes.mac.terminals;
     await poll();
     expect(sent()).toEqual([["phone", "mac srv/t7", "remote", "Waiting for input"]]);
   });

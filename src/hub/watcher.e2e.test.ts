@@ -124,7 +124,7 @@ test("待ち始めた端末を、署名と暗号を付けて 1 度だけ知ら�
   await poll();
   expect(received).toHaveLength(1);
   // 見回りが頼んでよいのは、読むことだけ。
-  expect(new Set(readFileSync(log, "utf8").trim().split("\n"))).toEqual(new Set(["terminal.list", "doc.get"]));
+  expect(new Set(readFileSync(log, "utf8").trim().split("\n"))).toEqual(new Set(["terminal.list", "machine.list", "doc.get"]));
 
   const [{ headers, body }] = received as [(typeof received)[0]];
   expect(headers["x-endpoint"]).toBe(ENDPOINT);

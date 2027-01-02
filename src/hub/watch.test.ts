@@ -1,11 +1,16 @@
 import { expect, test, vi } from "vitest";
-import { LAYOUT_DOCUMENT, type Terminal } from "../protocol/index.ts";
-import { changes as compare, inspect, type Snapshot, withConnection } from "./watch.ts";
+import type { Terminal } from "../protocol/index.ts";
+import { compare, look as read, type Memory, withConnection } from "./watch.ts";
 
-const changes = (previous: Snapshot | undefined, at: number, core: string, terminals: Terminal[]) => {
-  const { stamps, changed } = compare(previous, core, terminals);
-  return { snapshot: { at, core, stamps, guests: new Map() }, changed };
+const look = (at: number, core: string, terminals: Terminal[], memory?: Memory) => {
+  const addresses = [...new Set(terminals.map(({ address }) => address))];
+  const root = { kind: "row", id: "r", size: { weight: 1 }, hidden: false, children: addresses.map(paneOf) } as const;
+  const sight = { machine: "box", core, terminals, added: [], spaces: [{ id: "s", name: "", folder: "", tabs: [{ id: "tab", name: "", root }] }] };
+  const next = compare(memory, [sight], at, new Set(["box"]));
+  return { memory: next.memory, kinds: next.notices.map(({ kind, message }) => [JSON.parse(message).address, kind]) };
 };
+const paneOf = (address: string) =>
+  ({ kind: "pane", id: address, size: { weight: 1 }, hidden: false, name: null, content: { kind: "terminal", address } }) as const;
 const terminal = (state: string): Terminal => ({
   address: "t1",
   name: null,
@@ -23,15 +28,14 @@ const terminal = (state: string): Terminal => ({
   rows: 24,
 });
 const blocked = terminal("blocked");
-const to = { origin: "", endpoint: "", p256dh: "", auth: "", blocked: true, done: false, since: { blocked: 0, done: 0 } };
-const start = changes(undefined, 1, "core", [blocked]);
+const start = look(1, "core", [blocked]);
 test("初回、同じ待ち、core の交替では鳴らさない", () => {
-  expect(start.changed.size).toBe(0);
-  for (const core of ["core", "new"]) expect(changes(start.snapshot, 2, core, [blocked]).changed.size).toBe(0);
+  expect(start.kinds).toEqual([]);
+  for (const core of ["core", "new"]) expect(look(2, core, [blocked], start.memory).kinds).toEqual([]);
 });
 test("状態、回、時刻のどれかが変わった待ちと完了、新しく現れた待ちを拾う", () => {
   for (const item of [terminal("done"), { ...blocked, turn: 2 }, { ...blocked, statusMs: null }, { ...blocked, address: "t2" }]) {
-    expect([...changes(start.snapshot, 2, "core", [item]).changed]).toEqual([[item.address, item.status?.state]]);
+    expect(look(2, "core", [item], start.memory).kinds).toEqual([[item.address, item.status?.state]]);
   }
   for (const item of [
     terminal("working"),
@@ -40,33 +44,18 @@ test("状態、回、時刻のどれかが変わった待ちと完了、新し�
     { ...blocked, state: "finished" },
     { ...terminal("done"), labels: { "herdr.seen": "1" } },
   ])
-    expect(changes(start.snapshot, 2, "core", [item]).changed.size).toBe(0);
-  const empty = changes(start.snapshot, 2, "core", []);
-  expect(changes(empty.snapshot, 2, "core", [terminal("error")]).changed.get("t1")).toBe("blocked");
+    expect(look(2, "core", [item], start.memory).kinds).toEqual([]);
+  const empty = look(2, "core", [], start.memory);
+  expect(look(3, "core", [terminal("error")], empty.memory).kinds).toEqual([["t1", "blocked"]]);
 });
-test("一覧と必要なときだけ並びを読み、タブにある端末の名前と状態だけを知らせる", async () => {
-  const root = { id: "p", type: "block", content: { terminal: "t1" } };
+test("マシンから読むのは、端末の一覧・足したマシンの一覧・並びだけ", async () => {
   const reader = {
     hello: { core: { id: "core", name: "box" }, version: "", features: [] },
-    listTerminals: vi.fn(async () => [blocked, { ...blocked, address: "t2" }]),
-    listMachines: vi.fn(async () => []),
-    getDocument: vi.fn(async () => ({
-      version: 1,
-      value: { spaces: [{ id: "s", name: "", folder: "", tabs: [{ id: "tab", name: "", root }] }] },
-    })),
+    listTerminals: async () => [blocked],
+    listMachines: async () => [],
+    getDocument: async () => ({ version: 1, value: null }),
   };
-  const first = await inspect(reader, "box", undefined, 2, [to]);
-  expect(first.notices).toEqual([]);
-  expect(reader.getDocument).not.toHaveBeenCalled();
-  const empty = changes(undefined, 2, "core", []).snapshot;
-  await inspect(reader, "box", empty, 2, [{ ...to, blocked: false }]);
-  expect(reader.getDocument).not.toHaveBeenCalled();
-  const next = await inspect(reader, "box", empty, 2, [to]);
-  expect(reader.listTerminals).toHaveBeenCalledTimes(3);
-  expect(reader.getDocument.mock.calls).toEqual([[LAYOUT_DOCUMENT]]);
-  expect(next.notices.map((n) => JSON.parse(n.message))).toEqual([
-    { title: "project", body: "Waiting for input", machine: "box", address: "t1" },
-  ]);
+  expect(await read(reader, "box")).toEqual({ machine: "box", core: "core", terminals: [blocked], added: [], spaces: [] });
 });
 test("返事がない接続は25秒で閉じる", async () => {
   vi.useFakeTimers();
@@ -88,13 +77,12 @@ test("返事がない接続は25秒で閉じる", async () => {
 });
 test("同じ回の完了は、プログラムの言葉が done から idle に変わっても、もう一度知らせない", () => {
   const labels = { "herdr.seen": "1" };
-  const working = changes(undefined, 2, "core", [{ ...terminal("working"), labels }]);
-  const done = changes(working.snapshot, 2, "core", [{ ...terminal("done"), labels, turn: 2, statusMs: 10 }]);
-  expect([...done.changed.values()]).toEqual(["done"]);
-  const idle = changes(done.snapshot, 2, "core", [{ ...terminal("idle"), labels, turn: 2, statusMs: 20 }]);
-  expect(idle.changed.size).toBe(0);
-  const next = changes(idle.snapshot, 2, "core", [{ ...terminal("idle"), labels, turn: 3, statusMs: 30 }]);
-  expect([...next.changed.values()]).toEqual(["done"]);
+  const working = look(2, "core", [{ ...terminal("working"), labels }]);
+  const done = look(3, "core", [{ ...terminal("done"), labels, turn: 2, statusMs: 10 }], working.memory);
+  expect(done.kinds).toEqual([["t1", "done"]]);
+  const idle = look(4, "core", [{ ...terminal("idle"), labels, turn: 2, statusMs: 20 }], done.memory);
+  expect(idle.kinds).toEqual([]);
+  expect(look(5, "core", [{ ...terminal("idle"), labels, turn: 3, statusMs: 30 }], idle.memory).kinds).toEqual([["t1", "done"]]);
 });
 test("つなげなかったわけは、画面に出すのと同じ、アドレスの入らない文になる", async () => {
   const dial = async () => (events: { ended(reason: "unreachable", detail: string): void }) => {

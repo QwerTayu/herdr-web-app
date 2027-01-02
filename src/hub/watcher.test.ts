@@ -30,22 +30,26 @@ test("見回りを重ねず、保存後に有効な購読だけに上限内で�
   expect(withConnection).not.toHaveBeenCalled();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const snapshot = { at: 1, core: "core", stamps: new Map(), guests: new Map() };
+  const see = (state: string) => {
+    const content = { kind: "terminal", address: "t1" };
+    const root = { kind: "pane", id: "p", size: { weight: 1 }, hidden: false, name: null, content };
+    const terminal = { address: "t1", cwd: "/work", state: "live", status: { state }, statusMs: 1, turn: 1, labels: {} };
+    return { machine: "box", core: "core", terminals: [terminal], added: [], spaces: [{ id: "s", name: "", tabs: [{ id: "t", root }] }] };
+  };
+  vi.mocked(withConnection).mockResolvedValueOnce(see("working"));
+  await watcher.poll();
+  expect(sendPush).not.toHaveBeenCalled();
+  vi.mocked(withConnection).mockClear();
   vi.mocked(withConnection).mockImplementationOnce(async () => {
     started.resolve();
     await release.promise;
-    return {
-      unplaced: [],
-      snapshot,
-      notices: [
-        { kind: "done", message: "done", baseline: 1 },
-        { kind: "blocked", message: "blocked", baseline: 1 },
-      ],
-    };
+    return see("blocked");
   });
+  let kept: unknown;
   vi.mocked(sendPush).mockImplementation(async ({ endpoint }, _, message) => {
-    expect(records.get("box")).toEqual(snapshot);
-    expect(message).toBe("blocked");
+    kept = structuredClone(records.get("@memory"));
+    expect(kept).toMatchObject({ seen: new Map([["core", { stamps: new Map([["t1", { status: "blocked" }]]) }]]) });
+    expect(JSON.parse(message).body).toBe("Waiting for input");
     expect(endpoint).not.toBe("0");
     return endpoint === "1" ? 404 : endpoint === "2" ? 410 : 201;
   });
@@ -60,6 +64,6 @@ test("見回りを重ねず、保存後に有効な購読だけに上限内で�
   expect(gate.expiredPush).toHaveBeenCalledWith(["1", "2"]);
   vi.mocked(withConnection).mockRejectedValueOnce(new Error());
   await watcher.poll();
-  expect(records.get("box")).toEqual(snapshot);
+  expect(records.get("@memory")).toEqual(kept);
   expect(sendPush).toHaveBeenCalledTimes(45);
 });

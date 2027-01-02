@@ -24,8 +24,8 @@ process.stdin.on("data", (chunk: Buffer) => {
     const { id, method } = JSON.parse(new TextDecoder().decode(frame.data));
     appendFileSync(logFile, `${method}\n`);
     const { terminals, layout } = JSON.parse(readFileSync(stateFile, "utf8"));
-    const result = method === "terminal.list" ? { terminals } : { value: layout, version: 1 };
-    process.stdout.write(encodeFrame({ channel: 0, kind: "data", data: bytesOf({ jsonrpc: "2.0", id, result }) }));
+    const results: Record<string, unknown> = { "terminal.list": { terminals }, "machine.list": { machines: [] }, "doc.get": { value: layout, version: 1 } };
+    process.stdout.write(encodeFrame({ channel: 0, kind: "data", data: bytesOf({ jsonrpc: "2.0", id, result: results[method] }) }));
   }
 });
 process.stdin.on("end", () => process.exit(0));

@@ -4,7 +4,7 @@ import { gateOf } from "./gate.ts";
 import type { Env } from "./hub.ts";
 import { sendPush, vapid } from "./push.ts";
 import { prepareHcConnect } from "./ssh.ts";
-import { inspect, noticesForAsleep, type Snapshot, type Visit, wants, withConnection } from "./watch.ts";
+import { compare, look, type Memory, type Sight, wants, withConnection } from "./watch.ts";
 
 // Cron からの呼び出しと Gate の一覧 2 回、失効した送り先の削除 1 回を引く。
 const REQUESTS = 50 - 4;
@@ -18,6 +18,16 @@ function reasonOf(error: unknown): string {
 /** 毎分の Cron に呼ばれて全部のマシンを調べ、入力待ちや完了になった端末を、購読しているブラウザに知らせる。 */
 export class Watcher extends DurableObject<Env> {
   #busy = false;
+
+  /** 同じわけが続く間は、毎分書かないように、変わったときだけログに出す。`line` が null なら、直ったこととして忘れる。 */
+  #warn(about: string, line: string | null): void {
+    const storage = this.ctx.storage.kv;
+    const key = `@warned:${about}`;
+    if ((storage.get(key) ?? null) === line) return;
+    if (line === null) return void storage.delete(key);
+    storage.put(key, line);
+    console.warn(line);
+  }
 
   async poll() {
     if (this.#busy) return;
@@ -40,33 +50,24 @@ export class Watcher extends DurableObject<Env> {
         storage.put("@offset", (offset + REQUESTS - 1) % names.length);
         names.length = REQUESTS - 1;
       }
-      const visit = async (name: string): Promise<Visit> => {
+      // 届かないマシンがあっても、ほかのマシンのことは知らせる。眠っているマシンは、何時間も届かない。
+      const visit = async (name: string): Promise<Sight | null> => {
         const machine = machines.get(name)!;
-        const previous = storage.get<Snapshot>(name);
-        const seen = await withConnection(
-          () => prepareHcConnect({ machine, sshKey, mesh }),
-          (connection) => inspect(connection, name, previous, at, subscribers),
-        );
-        storage.put(name, seen.snapshot);
-        storage.delete(`@failed:${name}`);
-        return { machine: name, baseline: previous?.at ?? 0, ...seen };
+        try {
+          const sight = await withConnection(
+            () => prepareHcConnect({ machine, sshKey, mesh }),
+            (connection) => look(connection, name),
+          );
+          this.#warn(name, null);
+          return sight;
+        } catch (error) {
+          this.#warn(name, `Can't watch ${name}: ${reasonOf(error)}`);
+          return null;
+        }
       };
-      // 眠っているマシンは何時間も届かない。毎分書かないように、わけが変わったときだけログに出す。
-      const failed = (name: string, error: unknown) => {
-        const reason = reasonOf(error);
-        if (storage.get(`@failed:${name}`) !== reason) console.warn(`Can't watch ${name}: ${reason}`);
-        storage.put(`@failed:${name}`, reason);
-        return null;
-      };
-      // 届かないマシンがあっても、ほかのマシンのことは知らせる。
-      const visits = (await Promise.all(names.map((name) => visit(name).catch((error) => failed(name, error))))).filter((seen) => seen !== null);
-      const asleep = new Map<string, Snapshot>();
-      for (const name of names) {
-        const last = visits.some(({ machine }) => machine === name) ? undefined : storage.get<Snapshot>(name);
-        if (last) asleep.set(name, last);
-      }
-      const notices = [...visits.flatMap(({ notices }) => notices), ...noticesForAsleep(visits, [...asleep.values()])];
-      for (const [name, last] of asleep) storage.put(name, last);
+      const sights = (await Promise.all(names.map(visit))).filter((sight) => sight !== null);
+      const { memory, notices } = compare(storage.get<Memory>("@memory"), sights, at, machines);
+      storage.put("@memory", memory);
       if (!notices.length) return;
       // SSH の返事を待つ間に外れた登録には送らない。
       const current = await gate.destinations();

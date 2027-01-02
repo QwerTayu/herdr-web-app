@@ -1,132 +1,154 @@
-import { type AddedMachine, DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
+import { DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
 import { agentStatus, spaceName, terminalPlaces } from "../protocol/places.ts";
-import { withLabeledTabs } from "../protocol/provisional.ts";
+import { SPACE_LABEL, TAB_LABEL, withLabeledTabs } from "../protocol/provisional.ts";
 import { type Dial, ENDINGS } from "./pipe.ts";
 import type { Kind, Subscriber } from "./push.ts";
 
-type Stamp = { status: ReturnType<typeof agentStatus>; turn: number; statusMs: number | null };
-/** 前の見回りで見たもの。`at` は、その見回りを始めた時刻。 */
-export type Snapshot = { at: number; core: string; stamps: Map<string, Stamp>; guests: Map<string, Guest> };
+// 同じ端末が、動くマシンからは `t7`、ほかのマシンからは `server/t7` に見える。どこから見ても 1 つの端末として扱うため、
+// 状態は、端末が動く core ごとに 1 つだけ覚える。どのマシンの space にあるかは、それとは別に、マシンごとに覚える。
 
-/**
- * そのマシンの space に置いてある、ほかのマシンの端末。キーは、どこから見ても同じ `<core の id>/<その core での住所>`。
- * `address` は、置いたマシンから見た住所（`server/t7`）。
- */
-type Guest = { address: string; title: string };
+type Stamp = { status: ReturnType<typeof agentStatus>; turn: number; statusMs: number | null };
+/** core 1 つの端末を、最後に見たときの状態。キーは、その core での住所。`at` は、その見回りを始めた時刻。 */
+type Seen = { at: number; stamps: Map<string, Stamp> };
+/** マシン 1 台の space に、最後に見たとき置いてあった端末。 */
+type Desk = {
+  core: string;
+  /** キーは `<端末が動く core の id>/<その core での住所>`。`address` は、このマシンから見た住所。 */
+  places: Map<string, { address: string; title: string }>;
+  /** 今ある端末のラベルが指すタブのうち、並びに入ったことのあるもの（`<space の id>/<タブの id>`）。 */
+  placed: Set<string>;
+};
+/** 前の見回りまでに見たもの。`seen` のキーは core の id、`desks` のキーはマシンの名前。 */
+export type Memory = { seen: Map<string, Seen>; desks: Map<string, Desk> };
+
 /** `baseline` は、比べた前の見回りの `at`。 */
 type Notice = { kind: Kind; message: string; baseline: number };
 
 /** その種類をオンにしたあとの見回りと比べて、変わったものだけを知らせる。オンにする前から待っている端末では鳴らさない。 */
 export const wants = (to: Subscriber, kind: Kind, baseline: number): boolean => to[kind] && to.since[kind] <= baseline;
 
-/** 前の見回りから、入力待ちか完了になった端末。初めてか、core が替わっていたら、覚えるだけにする。 */
-export function changes(previous: Snapshot | undefined, core: string, terminals: readonly Terminal[]) {
-  const before = previous?.core === core ? previous.stamps : null;
-  const stamps = new Map<string, Stamp>();
-  const changed = new Map<string, Kind>();
-  for (const terminal of terminals) {
-    const { address, turn, statusMs } = terminal;
-    const status = agentStatus(terminal);
-    stamps.set(address, { status, turn, statusMs });
-    if (!before || (status !== "blocked" && status !== "done")) continue;
-    const old = before.get(address);
-    // 終えた回を伝えたあとに、プログラムの言葉が done から idle に変わることがある。同じ回の完了は 1 度だけ知らせる。
-    // 入力待ちは、同じ回の中で何度も起きるので、時刻も比べる。
-    const again = status === "blocked" && old?.statusMs !== statusMs;
-    if (old?.status !== status || old.turn !== turn || again) changed.set(address, status);
-  }
-  return { stamps, changed };
+/** 前に見たときから、入力待ちか完了になったなら、その種類。 */
+function changeOf(old: Stamp | undefined, { status, turn, statusMs }: Stamp): Kind | null {
+  if (status !== "blocked" && status !== "done") return null;
+  // 終えた回を伝えたあとに、プログラムの言葉が done から idle に変わることがある。同じ回の完了は 1 度だけ知らせる。
+  // 入力待ちは、同じ回の中で何度も起きるので、時刻も比べる。
+  const again = status === "blocked" && old?.statusMs !== statusMs;
+  return old?.status !== status || old.turn !== turn || again ? status : null;
 }
 
 type Reader = Pick<HcConnection, "hello" | "listTerminals" | "listMachines"> & {
   getDocument(name: typeof LAYOUT_DOCUMENT): ReturnType<HcConnection["getDocument"]>;
 };
 
-function bodyOf(kind: Kind, terminals: readonly Terminal[], address: string): string {
-  if (kind === "done") return "Finished";
-  const terminal = terminals.find((terminal) => terminal.address === address);
-  return terminal?.status?.state === "error" ? "Stopped with an error" : "Waiting for input";
+/** マシン 1 台を見たもの。 */
+export type Sight = Awaited<ReturnType<typeof look>>;
+
+/** マシン 1 台の端末の一覧・足したマシンの一覧・space の並びを読む。 */
+export async function look(connection: Reader, machine: string) {
+  const terminals = await connection.listTerminals();
+  const added = await connection.listMachines();
+  const { value } = await connection.getDocument(LAYOUT_DOCUMENT);
+  return { machine, core: connection.hello.core.id, terminals, added, spaces: readLayout(value) };
 }
 
-/** sw.js が読む形。端末の中身は入れない。 */
-const messageOf = (machine: string, address: string, title: string, body: string) => JSON.stringify({ machine, address, title, body });
-
-/** `address` が別のマシンの端末なら、`Snapshot.guests` のキー。 */
-function guestKey(address: string, machines: readonly AddedMachine[]): string | null {
+/** `<足したマシンの名前>/<そこでの住所>` を分ける。自分の端末なら `name` は null。 */
+function split(address: string): { name: string | null; local: string } {
   const slash = address.indexOf("/");
-  const machine = machines.find(({ name }) => name === address.slice(0, slash));
-  return slash >= 0 && machine ? `${machine.core.id}/${address.slice(slash + 1)}` : null;
+  return slash < 0 ? { name: null, local: address } : { name: address.slice(0, slash), local: address.slice(slash + 1) };
 }
+
+function deskOf({ core, terminals, added, spaces }: Sight, before: Desk | undefined): Desk {
+  const labelled = new Set(terminals.map(({ labels }) => `${labels[SPACE_LABEL]}/${labels[TAB_LABEL]}`));
+  const tabs = spaces.flatMap((space) => space.tabs.map((tab) => `${space.id}/${tab.id}`));
+  const placed = new Set([...(before?.core === core ? before.placed : []), ...tabs].filter((tab) => labelled.has(tab)));
+  const places: Desk["places"] = new Map();
+  // アプリがまだ拾っていない端末も、画面と同じに、ラベルの space とタブにあるとみなす。
+  for (const { space, address } of terminalPlaces(withLabeledTabs({ spaces, placed }, terminals).spaces)) {
+    const { name, local } = split(address);
+    const owner = name === null ? core : added.find((machine) => machine.name === name)?.core.id;
+    if (owner) places.set(`${owner}/${local}`, { address, title: spaceName(space, terminals).slice(0, 200) });
+  }
+  return { core, places, placed };
+}
+
+/** ある core の端末を、あるマシンから見たもの。`address` は、そのマシンから見た住所。 */
+type View = { core: string; machine: string; terminals: { local: string; address: string; terminal: Terminal }[] };
 
 /**
- * マシン 1 台を調べる。並びは、知らせることがありそうなときと、別のマシンのエージェントが見えるときだけ読む。
- * `unplaced` は、知らせることがあるのに、このマシンのどのタブにもない端末。
+ * 見えている core ごとに 1 つ。その core のマシンに届いていればそこから、いなければ、ほかのマシンから見たものを使う。
+ * つながっていないマシンの端末は一覧に出ないので、そのときは入れず、前に見た状態を残す。
  */
-export async function inspect(
-  connection: Reader,
-  machine: string,
-  previous: Snapshot | undefined,
-  at: number,
-  subscribers: readonly Subscriber[],
-) {
-  const terminals = await connection.listTerminals();
-  const core = connection.hello.core.id;
-  const { stamps, changed } = changes(previous, core, terminals);
-  const notices: Notice[] = [];
-  const guests = new Map<string, Guest>();
-  const baseline = previous?.at ?? 0;
-  const isWanted = (kind: Kind) => subscribers.some((to) => wants(to, kind, baseline));
-  const unplaced = new Map([...changed].filter(([, kind]) => isWanted(kind)));
-  const hasGuests = terminals.some((terminal) => terminal.address.includes("/") && agentStatus(terminal) !== null);
-  if (unplaced.size > 0 || hasGuests) {
-    const machines = hasGuests ? await connection.listMachines() : [];
-    const { value } = await connection.getDocument(LAYOUT_DOCUMENT);
-    // アプリがまだ拾っていない端末も、画面と同じに、ラベルの space とタブにあるとみなす。
-    const { spaces } = withLabeledTabs({ spaces: readLayout(value), placed: new Set() }, terminals);
-    for (const { space, address } of terminalPlaces(spaces)) {
-      const title = spaceName(space, terminals).slice(0, 200);
-      const key = guestKey(address, machines);
-      if (key) guests.set(key, { address, title });
-      const kind = unplaced.get(address);
-      if (!kind) continue;
-      unplaced.delete(address);
-      notices.push({ kind, baseline, message: messageOf(machine, address, title, bodyOf(kind, terminals, address)) });
+function viewsOf(sights: readonly Sight[]): View[] {
+  const own: View[] = [];
+  const others: View[] = [];
+  for (const { machine, core, terminals, added } of sights) {
+    const seen = Map.groupBy(
+      terminals.map((terminal) => ({ ...split(terminal.address), address: terminal.address, terminal })),
+      ({ name }) => name,
+    );
+    own.push({ core, machine, terminals: seen.get(null) ?? [] });
+    for (const { name, core } of added) {
+      const terminals = seen.get(name);
+      if (terminals) others.push({ core: core.id, machine, terminals });
     }
   }
-  const snapshot: Snapshot = { at, core, stamps, guests };
-  return { snapshot, notices, unplaced: [...unplaced].map(([address, kind]) => ({ address, kind, body: bodyOf(kind, terminals, address) })) };
+  const views = new Map<string, View>();
+  for (const view of [...own, ...others]) if (!views.has(view.core)) views.set(view.core, view);
+  return [...views.values()];
 }
 
-export type Visit = { machine: string; baseline: number } & Awaited<ReturnType<typeof inspect>>;
+function bodyOf(kind: Kind, { status }: Terminal): string {
+  if (kind === "done") return "Finished";
+  return status?.state === "error" ? "Stopped with an error" : "Waiting for input";
+}
 
 /**
- * 届かないマシンの space に置いてある端末を、その端末が動くマシンの側から知らせる。Mac を閉じている間も、Mac の space に
- * 置いたサーバーの端末を知らせるため。どこにも置いていない端末は、エージェントが裏で動かしていることが多いので知らせない。
- *
- * `asleep` は、届かないマシンを最後に見たときのもの。知らせた端末の分を書き換えるので、呼んだ側が書き戻す。
- * そのマシンに届いたとき、同じことをもう一度知らせないため。
+ * 今見たものを、覚えているものと比べる。届かなかったマシンの space は、最後に見たときのままとみなす。Mac を閉じている間も、
+ * Mac の space に置いたサーバーの端末を知らせるため。どの space にもない端末は、エージェントが裏で動かしていることが多いので
+ * 知らせない。`configured` にないマシンのことは忘れる。
  */
-export function noticesForAsleep(visits: readonly Visit[], asleep: readonly Snapshot[]): Notice[] {
-  return visits.flatMap(({ machine, baseline, snapshot, unplaced }) =>
-    unplaced.flatMap(({ address, kind, body }) => {
-      const stamp = snapshot.stamps.get(address);
-      const holders = asleep.flatMap((seen) => {
-        const guest = seen.guests.get(`${snapshot.core}/${address}`);
-        if (guest && stamp) seen.stamps.set(guest.address, stamp);
-        return guest ?? [];
+export function compare(
+  memory: Memory | undefined,
+  sights: readonly Sight[],
+  at: number,
+  configured: { has(machine: string): boolean },
+): { memory: Memory; notices: Notice[] } {
+  const unseen = [...(memory?.desks ?? [])].filter(([name]) => configured.has(name) && !sights.some(({ machine }) => machine === name));
+  // 届いたマシンを先にする。知らせには、初めに見つかった space の名前を使う。
+  const desks = new Map([...sights.map((sight) => [sight.machine, deskOf(sight, memory?.desks.get(sight.machine))] as const), ...unseen]);
+  const listed = new Map(sights.map(({ machine, terminals }) => [machine, new Set(terminals.map(({ address }) => address))]));
+  const seen = new Map(memory?.seen);
+  const notices: Notice[] = [];
+  for (const { core, machine, terminals } of viewsOf(sights)) {
+    const before = memory?.seen.get(core);
+    const stamps = new Map<string, Stamp>();
+    seen.set(core, { at, stamps });
+    for (const { local, address, terminal } of terminals) {
+      const stamp = { status: agentStatus(terminal), turn: terminal.turn, statusMs: terminal.statusMs };
+      stamps.set(local, stamp);
+      // 初めて見た core は、覚えるだけにする。
+      const kind = before && changeOf(before.stamps.get(local), stamp);
+      if (!kind) continue;
+      const holders = [...desks].flatMap(([machine, { places }]) => {
+        const place = places.get(`${core}/${local}`);
+        return place ? [{ machine, ...place }] : [];
       });
-      return holders.slice(0, 1).map(({ title }) => ({ kind, baseline, message: messageOf(machine, address, title, body) }));
-    }),
-  );
+      const [first] = holders;
+      if (!first) continue;
+      // 押したときに開けるように、置いたマシンから今見えていればその住所、見えていなければ、見えているマシンの住所にする。
+      const at = holders.find((holder) => listed.get(holder.machine)?.has(holder.address)) ?? { machine, address, title: first.title };
+      // sw.js が読む形。端末の中身は入れない。
+      const message = JSON.stringify({ machine: at.machine, address: at.address, title: at.title, body: bodyOf(kind, terminal) });
+      notices.push({ kind, baseline: before.at, message });
+    }
+  }
+  return { memory: { seen, desks }, notices };
 }
 
 const NO_ANSWER = "No answer within 25 seconds";
 
 /** マシンにつないで `read` を 1 度呼び、切る。つなげないか、25 秒で終わらなければ、わけを持って reject する。 */
-export async function withConnection(
-  prepare: () => Promise<Dial>,
-  read: (connection: Reader) => Promise<Awaited<ReturnType<typeof inspect>>>,
-) {
+export async function withConnection<T>(prepare: () => Promise<Dial>, read: (connection: Reader) => Promise<T>): Promise<T> {
   let close: (() => void) | undefined;
   let receiver: TransportReceiver | undefined;
   let finished = false;
