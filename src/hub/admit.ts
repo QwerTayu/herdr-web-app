@@ -160,7 +160,7 @@ function push(action: "settings" | "save" | "off" | "test"): Route {
         to = null;
       } else if (status < 200 || status >= 300) return refuse("sendFailed");
     }
-    return Response.json({ publicKey: keys?.publicKey, settings: to && { blocked: to.blocked, done: to.done } });
+    return Response.json({ publicKey: keys?.publicKey ?? null, settings: to && { blocked: to.blocked, done: to.done } });
   };
 }
 

@@ -1078,3 +1078,13 @@ test("このブラウザの登録を外すと、ログアウト前に購読も�
   await app.unregister("this");
   expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  [401, "signIn", "signInNeeded"],
+  [403, "register", "registrationNeeded"],
+])("通知の設定を頼んで %i %s で断られたら、ログインか登録の画面に移る", async (status, reason, kind) => {
+  const { app } = await startReady();
+  vi.stubGlobal("fetch", async () => Response.json({ reason }, { status }));
+  expect(await app.push("")).toBeNull();
+  expect(app.state.get().kind).toBe(kind);
+});

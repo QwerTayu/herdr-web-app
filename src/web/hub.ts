@@ -124,7 +124,7 @@ export async function sendFeedback(form: FormData): Promise<FeedbackReply> {
 }
 
 /** 登録したブラウザだけが使える経路の、断った答え。 */
-async function barredBy(path: string, response: Response): Promise<Barred> {
+export async function barredBy(path: string, response: Response): Promise<Barred> {
   if (needsSignIn(response)) return { kind: "signInNeeded" };
   const { reason, problem } = await readRefusal(response);
   if (reason === "register") return { kind: "registrationNeeded" };
@@ -171,7 +171,7 @@ function needsSignIn({ type, status }: Response): boolean {
 }
 
 /** 断った答えの本文。読めなければ、わけはわからないままにする。 */
-async function readRefusal(
+export async function readRefusal(
   response: Response,
 ): Promise<{ readonly reason?: unknown; readonly problem?: unknown; readonly retryAfterSeconds?: unknown }> {
   try {

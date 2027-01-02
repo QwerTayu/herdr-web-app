@@ -1,5 +1,3 @@
-import { findTerminal, type Place } from "./overview.ts";
-import { unsubscribe } from "./push.ts";
 import { forgetAgentChecks } from "./agents.ts";
 import { FeedbackDraft, type FeedbackResult } from "./feedback-draft.ts";
 import {
@@ -16,6 +14,8 @@ import {
 } from "./hub.ts";
 import { Machine, type RestReason, retryDelay } from "./machine.ts";
 import { currentSelection, forgetLast, forgetSelection, resumeLast } from "./navigation.ts";
+import { findTerminal, type Place } from "./overview.ts";
+import { type PushReply, requestPush, unsubscribe } from "./push.ts";
 import type { Screen, ScreenInput } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
 import { Workspace } from "./workspace.ts";
@@ -211,6 +211,14 @@ export class App {
     if (reply === null) return false;
     if (reply.kind !== "ok") this.#barred(reply);
     return true;
+  }
+
+  /** 通知の設定を Hub に頼む。入れてもらえなければ、その画面に移って null。Hub に届かなければ reject する。 */
+  async push(...request: Parameters<typeof requestPush>): Promise<Exclude<PushReply, Barred> | null> {
+    const reply = await requestPush(...request);
+    if (reply.kind === "ok" || reply.kind === "off" || reply.kind === "unknownService") return reply;
+    this.#barred(reply);
+    return null;
   }
 
   /** フィードバックを送る。入れてもらえなければ、その画面に移って `barred`。Hub に届かなければ `noAnswer`。 */

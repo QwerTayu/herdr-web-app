@@ -1,5 +1,6 @@
-import type { Place } from "./overview.ts";
 import { thisBrowser } from "./browser-label.ts";
+import { type Barred, barredBy, readRefusal } from "./hub.ts";
+import type { Place } from "./overview.ts";
 
 export function listenForPush(open: (place: Place) => void) {
   function receive(data: unknown) {
@@ -38,31 +39,42 @@ export async function unsubscribe() {
 }
 
 export type Choices = { blocked: boolean; done: boolean };
-export type Settings = { publicKey: string; settings: Choices | null };
+/** `publicKey` は、Hub に鍵がないのに、オフにだけしたとき null。 */
+export type Settings = { readonly publicKey: string | null; readonly settings: Choices | null };
 
-export async function requestPush(path = "", body?: object): Promise<Settings | null> {
-  const response = await fetch("/api/push" + path, {
-    method: "POST",
-    redirect: "manual",
-    signal: AbortSignal.timeout(10000),
-    body: JSON.stringify(body ?? {}),
-  });
-  const reply = await response.json();
-  if (reply?.reason === "pushOff") return null;
-  if (!response.ok) throw new Error();
-  if (path === "/off") return null;
-  const { publicKey, settings } = reply;
-  if (
-    typeof publicKey !== "string" ||
-    !/^[\w-]{87}$/.test(publicKey) ||
-    (settings !== null && (typeof settings?.blocked !== "boolean" || typeof settings?.done !== "boolean"))
-  )
-    throw new Error();
-  return { publicKey, settings };
+export type PushReply =
+  | ({ readonly kind: "ok" } & Settings)
+  /** この Hub では、通知を使えない。 */
+  | { readonly kind: "off" }
+  /** このブラウザのプッシュサービスには、Hub が送らない。 */
+  | { readonly kind: "unknownService" }
+  | Barred;
+
+/** Hub に届かないときと、ほかの答えのときは reject する。 */
+export async function requestPush(path: "" | "/save" | "/off" | "/test", body: object = {}): Promise<PushReply> {
+  const url = `/api/push${path}`;
+  const response = await fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(10_000), body: JSON.stringify(body) });
+  if (response.ok) return { kind: "ok", ...readSettings(await response.json()) };
+  // 手元で動かす Hub には、この経路がない。
+  if (response.status === 405) return { kind: "off" };
+  if (response.status === 503 || response.status === 400) {
+    const { reason } = await readRefusal(response.clone());
+    if (reason === "pushOff") return { kind: "off" };
+    if (reason === "pushServiceUnknown") return { kind: "unknownService" };
+  }
+  return barredBy(url, response);
 }
 
-/** `renew` なら、ブラウザに残っている購読を捨てて取り直す。Hub に設定がないのは、その購読がもう届かないからかもしれない。 */
-export async function savePush(publicKey: string, choices: Choices, renew: boolean) {
+function readSettings(reply: unknown): Settings {
+  const { publicKey = null, settings } = reply as { publicKey?: unknown; settings?: Partial<Choices> | null };
+  const isKey = publicKey === null || (typeof publicKey === "string" && /^[\w-]{87}$/.test(publicKey));
+  const isChosen = settings === null || (typeof settings?.blocked === "boolean" && typeof settings.done === "boolean");
+  if (!isKey || !isChosen) throw new Error("Can't read the answer of /api/push");
+  return { publicKey, settings: settings as Choices | null };
+}
+
+/** このブラウザを購読して、Hub に渡す形で返す。`renew` なら、ブラウザに残っている購読を捨てて取り直す。Hub に設定がないのは、その購読がもう届かないからかもしれない。 */
+export async function subscribe(publicKey: string, renew: boolean): Promise<object> {
   await navigator.serviceWorker.register("/sw.js");
   const registration = await navigator.serviceWorker.ready;
   const current = await registration.pushManager.getSubscription();
@@ -73,5 +85,5 @@ export async function savePush(publicKey: string, choices: Choices, renew: boole
   if (current && !same) await current.unsubscribe();
   const subscription = current && same ? current : await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
   const { endpoint, keys } = subscription.toJSON();
-  return requestPush("/save", { endpoint, ...keys, ...choices });
+  return { endpoint, ...keys };
 }

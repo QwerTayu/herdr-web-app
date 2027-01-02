@@ -103,7 +103,7 @@ function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close
             )}
             {section === "notices" && (
               <>
-                <PushSettings />
+                <PushSettings app={app} />
                 <NoticePlace />
               </>
             )}
