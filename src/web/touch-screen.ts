@@ -1,5 +1,5 @@
 import type { Terminal as Xterm } from "@xterm/xterm";
-import { type BufferLink, findLinkAtCell, findLinksInBuffer, pathCandidates } from "./terminal-links.ts";
+import { type TerminalLink, terminalLinks, terminalPaths } from "./terminal-links.ts";
 import { type CellSpan, cellOfOffset, extendSpan, moveEdge, offsetOfCell, selectArgs, snapToLeadingCell, wordSpanAt } from "./terminal-select.ts";
 
 // 指で使う画面の、端末の上での指の扱い。
@@ -180,12 +180,14 @@ export class TouchScreen {
       return;
     }
     if (gesture.kind !== "press" || !gesture.cell) return;
-    const link = this.#linkAt(gesture.cell);
+    const rect = this.#screen()?.getBoundingClientRect();
+    if (!rect) return;
+    const paths = tappedPaths(this.#xterm, gesture.x - rect.left, gesture.y - rect.top, rect.width, rect.height);
     // パス以外のタップは、今までどおりブラウザに任せる（xterm が選択を消す）。
-    if (!link) return;
+    if (!paths) return;
     event.preventDefault();
     this.#clear();
-    this.#host.openPath(pathCandidates(this.#xterm.buffer.active, link));
+    this.#host.openPath(paths);
   }
 
   /** 指の動いた `distance` が、行か桁のいくつ分か。1 つに足りない分は、次に足す。 */
@@ -300,10 +302,6 @@ export class TouchScreen {
     return snapToLeadingCell(buffer, { x: col + 1, y: buffer.viewportY + row + 1 });
   }
 
-  #linkAt(cell: { readonly x: number; readonly y: number }): BufferLink | null {
-    return findLinkAtCell(this.#xterm.buffer.active, cell);
-  }
-
   // ---- 重ねて描くもの ----
 
   #build(element: HTMLElement): void {
@@ -388,7 +386,7 @@ export class TouchScreen {
       let last = row;
       while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last++;
       row = last + 1;
-      for (const link of findLinksInBuffer(buffer, first)) {
+      for (const link of terminalLinks(this.#xterm, first)) {
         for (let y = link.start.y; y <= link.end.y; y++) {
           const at = y - 1 - top;
           if (at < 0 || at >= rows) continue;
@@ -444,4 +442,35 @@ export class TouchScreen {
     const y = room ? above : (tailRow + 1) * cell.height;
     copy.style.cssText = `left:${left}px;top:${y}px;--lift:${room ? "calc(-100% - 6px)" : "6px"}`;
   }
+}
+
+/** セルの縦横比が違うので、指の中心から下線の付いた文字の矩形までを px で比べる。 */
+export function tappedPaths(term: Xterm, x: number, y: number, width: number, height: number): readonly string[] | null {
+  if (x < 0 || y < 0 || x >= width || y >= height) return null;
+  const radius = 14;
+  const cw = width / term.cols;
+  const ch = height / term.rows;
+  // 隣の行の真ん中を押したときは、その行を押したとみなす。
+  const reach = Math.min(radius, ch * 0.45);
+  const buffer = term.buffer.active;
+  const top = buffer.viewportY;
+  let nearest: TerminalLink | null = null;
+  let distance = Infinity;
+  for (let row = Math.max(0, Math.floor((y - reach) / ch)); row < term.rows && row * ch <= y + reach; row++) {
+    const line = top + row + 1;
+    for (const link of terminalLinks(term, line - 1)) {
+      if (line < link.start.y || line > link.end.y) continue;
+      const left = line === link.start.y ? (link.start.x - 1) * cw : 0;
+      const right = line === link.end.y ? link.end.x * cw : width;
+      if (x >= left && x < right && Math.floor(y / ch) === row) return terminalPaths(buffer, link);
+      const dx = Math.max(0, left - x, x - right);
+      const dy = Math.max(0, row * ch - y, y - (row + 1) * ch);
+      const d = Math.hypot(dx, dy);
+      if (dx <= radius && dy <= reach && d < distance) {
+        nearest = link;
+        distance = d;
+      }
+    }
+  }
+  return nearest && terminalPaths(buffer, nearest);
 }

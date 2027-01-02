@@ -281,3 +281,29 @@ test("リンクのクリックは修飾キーがあるときだけ開き、ふ�
   expect(opened).toEqual(["/tmp/shot.png"]);
   expect(prevented).toBe(true);
 });
+
+test("幅46で分かれた OSC 8 の範囲だけをリンクにし、どの行でも同じファイルだけを開く", async () => {
+  const { provider, xterm, opened, output } = show();
+  xterm.resize(46, 24);
+  const path = "/private/tmp/claude-501/s/261790016861/scratchpad/push-mock/push-mock.png";
+  const osc = (label: string) => "\x1b]8;;file://example.com" + path + ":12:3#L12\x07" + label + "\x1b]8;;\x07";
+  const parts = ["/private/tmp/claude-501/s/2617", "90016861/scratchpad/push-mock/", "push-mock.png"];
+  await output(["  ›      ", "  [image]", "         "].map((prefix, i) =>
+    prefix + osc(parts[i]!) + [" (263.7", "KB)", ""][i]).join("\r\n"));
+  for (const [i, label] of parts.entries()) {
+    const links = await new Promise<ILink[] | undefined>((resolve) => provider.provideLinks(i + 1, resolve));
+    expect(links?.map((l) => [l.text, l.range.start.x, l.range.end.x])).toEqual([[label, 10, 9 + label.length]]);
+    const mac = /^(Mac|iP)/.test(globalThis.navigator?.platform ?? "");
+    opened.length = 0;
+    links![0]!.activate({ metaKey: mac, ctrlKey: !mac, preventDefault() {} } as MouseEvent, label);
+    expect(opened).toEqual([path]);
+  }
+});
+
+test("スキームなしの OSC 8 を読み、ほかのスキームと壊れた % は無視する", async () => {
+  const { provider, output } = show();
+  const targets = ["src/web/pointer.ts", "/a%20b", "https://example.com", "mailto:a", "javascript:x", "file:///bad%"];
+  await output(targets.map((target, i) => "\x1b]8;;" + target + "\x07label" + i + "\x1b]8;;\x07").join(" "));
+  const links = await new Promise<ILink[] | undefined>((resolve) => provider.provideLinks(1, resolve));
+  expect(links?.map((l) => l.text)).toEqual(["label0", "label1"]);
+});

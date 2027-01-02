@@ -1,3 +1,4 @@
+import type { Terminal } from "@xterm/xterm";
 import { type AbsolutePath, readAbsolutePath } from "../protocol/index.ts";
 
 // 端末の画面に出たローカルのパスを、行の中から見つけて、絶対パスに直す。
@@ -306,7 +307,7 @@ export type LogicalLine = {
  * 折り返した行（`isWrapped`）をつないで 1 本の論理行とセル位置の対応表を作る。
  * `row` は 0-based のバッファ行番号。
  */
-export function collectLogicalLine(buffer: BufferLike, row: number): LogicalLine | null {
+export function collectLogicalLine(buffer: BufferLike, row: number, visit?: (cell: BufferCellLike, at: number, length: number) => void): LogicalLine | null {
   const current = buffer.getLine(row);
   if (!current) return null;
   const { first, last } = logicalRows(buffer, row);
@@ -341,6 +342,7 @@ export function collectLogicalLine(buffer: BufferLike, row: number): LogicalLine
       const chars = cell.getChars() || " ";
       const startPos: CellPos = { x: x + 1, y: y + 1 };
       const endPos: CellPos = { x: x + Math.max(1, width), y: y + 1 };
+      visit?.(cell, text.length, chars.length);
       text += chars;
       for (let k = 0; k < chars.length; k++) {
         starts.push(startPos);
@@ -370,7 +372,10 @@ export type BufferLink = {
 
 /** `bufferRow`（0-based）を含む論理行から、xterm.js の 1-based セル範囲付きのパス候補を返す。 */
 export function findLinksInBuffer(buffer: BufferLike, bufferRow: number): readonly BufferLink[] {
-  const logical = collectLogicalLine(buffer, bufferRow);
+  return textLinksInLine(collectLogicalLine(buffer, bufferRow));
+}
+
+function textLinksInLine(logical: LogicalLine | null): readonly BufferLink[] {
   if (!logical || logical.text === "") return [];
   const results: BufferLink[] = [];
   for (const match of findPathsInLine(logical.text)) {
@@ -481,4 +486,64 @@ export function pathCandidates(buffer: BufferLike, link: BufferLink): readonly s
   };
   const candidates = [joined(prev, next), joined("", next), joined(prev, ""), link.path];
   return [...new Set(candidates.filter((path): path is string => path !== null))];
+}
+
+// xterm 6 の公開 API には、指定したセルの OSC 8 を読む手段がない。
+type XtermInternals = {
+  _core?: { _oscLinkService?: { getLinkData?(id: number): { uri?: string } | undefined } };
+};
+
+function oscPath(uri: string): string | null {
+  try {
+    let raw = uri.split("#", 1)[0] ?? "";
+    if (/^file:\//i.test(raw)) raw = new URL(raw).pathname;
+    else if (/^[a-z][a-z\d+.-]*:/i.test(raw) || raw.startsWith("//")) return null;
+    const path = decodeURIComponent(raw).replace(/:\d+(?::\d+)?$/, "");
+    return path && !path.includes("\0") ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `linked` は、プログラムが行き先を付けたもの（OSC 8）。 */
+export type TerminalLink = BufferLink & { readonly linked?: true };
+
+export function terminalLinks(term: Terminal, row: number): readonly TerminalLink[] {
+  const buffer = term.buffer.active;
+  const service = (term as unknown as XtermInternals)._core?._oscLinkService;
+  if (typeof service?.getLinkData !== "function") return findLinksInBuffer(buffer, row);
+  const spans: { id: number; from: number; to: number }[] = [];
+  const line = collectLogicalLine(buffer, row, (cell, at, length) => {
+    const id = (cell as { extended?: { urlId?: number } }).extended?.urlId;
+    if (!id || typeof id !== "number") return;
+    const last = spans.at(-1);
+    if (last && last.id === id && last.to === at) last.to += length;
+    else spans.push({ id, from: at, to: at + length });
+  });
+  const textLinks = textLinksInLine(line);
+  if (!line || !spans.length) return textLinks;
+
+  const links: TerminalLink[] = [];
+  const covered = new Set<BufferLink>();
+  for (const { id, from, to } of spans) {
+    let uri: string | undefined;
+    try {
+      uri = service.getLinkData(id)?.uri;
+    } catch {
+      continue;
+    }
+    const path = typeof uri === "string" && oscPath(uri);
+    const start = line.starts[from];
+    const end = line.ends[to - 1];
+    if (!path || !start || !end) continue;
+    for (const link of textLinks) {
+      if (isCellInRange(start, link.start, link.end) || isCellInRange(link.start, start, end)) covered.add(link);
+    }
+    links.push({ start, end, path, text: line.text.slice(from, to), linked: true });
+  }
+  return links.concat(textLinks.filter((link) => !covered.has(link)));
+}
+
+export function terminalPaths(buffer: BufferLike, link: TerminalLink): readonly string[] {
+  return link.linked ? [link.path] : pathCandidates(buffer, link);
 }

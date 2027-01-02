@@ -13,7 +13,7 @@ import { KittyReader, kittyReply } from "./kitty.ts";
 import type { Picked } from "./prepare.ts";
 import "./screen.css";
 import { textSize } from "./preferences.ts";
-import { findLinksInBuffer, pathCandidates } from "./terminal-links.ts";
+import { terminalLinks, terminalPaths } from "./terminal-links.ts";
 import { TouchScreen } from "./touch-screen.ts";
 import { takeTypedText } from "./typed-text.ts";
 
@@ -214,7 +214,7 @@ export class Screen {
   #registerPathLinks(): void {
     this.#xterm.registerLinkProvider({
       provideLinks: (bufferLineNumber, callback) => {
-        const links = findLinksInBuffer(this.#xterm.buffer.active, bufferLineNumber - 1);
+        const links = terminalLinks(this.#xterm, bufferLineNumber - 1);
         if (links.length === 0) return callback(undefined);
         callback(
           links.map((link) => ({
@@ -223,7 +223,7 @@ export class Screen {
             activate: (event) => {
               if (!isLinkModifier(event)) return;
               event.preventDefault();
-              this.#input.openPath?.(pathCandidates(this.#xterm.buffer.active, link));
+              this.#input.openPath?.(terminalPaths(this.#xterm.buffer.active, link));
             },
           })),
         );
