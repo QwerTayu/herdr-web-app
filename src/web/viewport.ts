@@ -11,24 +11,44 @@ const KEYBOARD_MIN_PX = 150;
 export function followVisualViewport(root: HTMLElement): void {
   const viewport = window.visualViewport;
   if (!viewport) return;
-  const update = () => {
-    // 指で拡大している間は、拡大した範囲に合わせない。
+  let top: number | undefined;
+  let height: number | undefined;
+  let keyboard = root.classList.contains("keyboard");
+  const update = (settled: boolean) => {
     if (viewport.scale > 1.01) return;
-    root.style.setProperty("--view-top", `${viewport.offsetTop}px`);
-    root.style.setProperty("--view-height", `${viewport.height}px`);
-    const shown = root.clientHeight - viewport.height > KEYBOARD_MIN_PX;
-    const hidden = root.classList.contains("keyboard") && !shown;
+    if (top !== viewport.offsetTop) {
+      top = viewport.offsetTop;
+      root.style.setProperty("--view-top", `${top}px`);
+    }
+    if (height !== viewport.height) {
+      height = viewport.height;
+      root.style.setProperty("--view-height", `${height}px`);
+    }
+    const shown = root.clientHeight - height > KEYBOARD_MIN_PX;
+    // 回転途中に一度だけ画面全体の高さが返っても、入力を止めない。
+    if (keyboard === shown || (!shown && !settled)) return;
+    keyboard = shown;
     root.classList.toggle("keyboard", shown);
-    if (hidden) leaveTyping();
+    if (!shown) leaveTyping();
   };
-  viewport.addEventListener("resize", update);
-  viewport.addEventListener("scroll", update);
+  let timers: number[] = [];
+  const measure = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers = [100, 350, 600, 1000, 1500].map((ms) => setTimeout(() => update(ms === 1500), ms));
+    update(false);
+  };
+  viewport.addEventListener("resize", measure);
+  viewport.addEventListener("scroll", measure);
+  for (const event of ["orientationchange", "resize", "pageshow"]) window.addEventListener(event, measure);
+  window.screen?.orientation?.addEventListener("change", measure);
+  document.addEventListener("focusin", measure);
+  document.addEventListener("focusout", measure);
   // コントロールセンターや別のアプリから戻ると、iPhone はキーボードを出し直さないが、欄のフォーカスは残す。
   // PC では、タブを替えて戻ったら、そのまま打てるように残す。
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && !focusesTerminal()) leaveTyping();
   });
-  update();
+  measure();
 }
 
 /**
