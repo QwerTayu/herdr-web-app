@@ -100,7 +100,7 @@ export function PushSettings({ app }: { app: App }) {
             />
           </label>
         ))}
-        <p>Sent within about a minute.</p>
+        <p>Sent within about a minute. An agent that starts waiting in the first minute after you turn this on isn't included.</p>
         <button
           type="button"
           disabled={busy}

@@ -27,7 +27,7 @@ Only in the installed app:
 
 ## Push notifications
 
-On iPhone or iPad, choose **Add to Home Screen** from Safari’s Share menu. Open the app from the Home Screen and register there. In **Settings**, open **Notices**, choose **Turn on** and allow notifications. Use **Send a test** to check delivery. Only **Waiting for input** starts on. Enable **Finished** in each browser where you want it.
+On iPhone or iPad, choose **Add to Home Screen** from Safari’s Share menu. Open the app from the Home Screen and register there. In **Settings**, open **Notices**, choose **Turn on** and allow notifications. Use **Send a test** to check delivery. An agent that starts waiting in the first minute after you turn notifications on isn’t included. Only **Waiting for input** starts on. Enable **Finished** in each browser where you want it.
 
 The Hub checks about once a minute, even while you use the app or have it closed. Your lock screen may show the space name and status. A space without a name shows its folder name, as in the app. Terminals on other machines still notify you while your Mac is closed. Tap to open the terminal or return to the list if it is gone. **Turn off** stops delivery to this browser. Removing the registration or letting it expire also stops delivery.
 
