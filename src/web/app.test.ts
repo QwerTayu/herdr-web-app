@@ -1140,3 +1140,14 @@ test("裏にいた間に切れていて、新しい端末がまだ一覧にな�
   await settle();
   expect(panes.active?.target.address).toBe("t9");
 });
+
+test("購読をやめる返事が来なくても、3 秒でログアウトする", async () => {
+  const { app } = await startReady();
+  const getSubscription = async () => ({ unsubscribe: () => new Promise(() => {}) });
+  vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription } }) } });
+  void app.unregister("this");
+  await vi.advanceTimersByTimeAsync(2_900);
+  expect(hub.visits).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(hub.visits).toHaveLength(1);
+});

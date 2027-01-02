@@ -79,6 +79,12 @@ type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
 /** 通知で押された端末を開けるまで待つ上限。これより遅れて画面が変わると、人がしていることの邪魔になる。 */
 const PUSH_LIMIT_MS = 10_000;
 
+/**
+ * 購読をやめるのを待つ上限。プッシュサービスの答えを待つので、電波が悪いと終わらない。やめられなくても、Hub は送り先を
+ * 登録と一緒に消しているので、通知は届かない。
+ */
+const UNSUBSCRIBE_LIMIT_MS = 3_000;
+
 /** `from` は、押したときに見ていた所。`isUpToDate` は、押したあとに、一覧が今のものだと確かめたか。 */
 type Pending = { readonly place: Place; readonly from: string; isUpToDate: boolean; readonly giveUp: ReturnType<typeof setTimeout> };
 
@@ -103,6 +109,7 @@ export class App {
   #unregistering: Unregistering | null = null;
   /** 通知で押されて、まだ開けていない端末。 */
   #pending: Pending | null = null;
+  /** 登録がなくなって、購読をやめているところ。終わるか、待つ上限になるまで、ログアウトしない。 */
   #removingPush: Promise<unknown> | undefined;
   /** Settings の Feedback の書きかけ。入れてもらえなくなったら、端末の中身と一緒に捨てる。 */
   readonly feedback = new FeedbackDraft();
@@ -440,7 +447,8 @@ export class App {
     state.workspace.dispose();
     this.#state.set(screen);
     if (why.kind === "registrationNeeded") {
-      this.#removingPush = unsubscribe().catch(() => {});
+      const limit = new Promise((resolve) => setTimeout(resolve, UNSUBSCRIBE_LIMIT_MS));
+      this.#removingPush = Promise.race([unsubscribe().catch(() => {}), limit]);
       if (signsOut) void this.#removingPush.then(signOut);
     }
   }
