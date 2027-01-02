@@ -532,14 +532,15 @@ export function terminalLinks(term: Terminal, row: number): readonly TerminalLin
     } catch {
       continue;
     }
-    const path = typeof uri === "string" && oscPath(uri);
     const start = line.starts[from];
     const end = line.ends[to - 1];
-    if (!path || !start || !end) continue;
+    if (!uri || !start || !end) continue;
+    // 行き先がファイルでなくても、表示の文字をパスとは読まない。
     for (const link of textLinks) {
       if (isCellInRange(start, link.start, link.end) || isCellInRange(link.start, start, end)) covered.add(link);
     }
-    links.push({ start, end, path, text: line.text.slice(from, to), linked: true });
+    const path = oscPath(uri);
+    if (path) links.push({ start, end, path, text: line.text.slice(from, to), linked: true });
   }
   return links.concat(textLinks.filter((link) => !covered.has(link)));
 }

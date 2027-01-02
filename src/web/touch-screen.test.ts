@@ -5,6 +5,7 @@ import { tappedPaths, TouchScreen } from "./touch-screen.ts";
 afterEach(() => vi.unstubAllGlobals());
 
 const write = (term: Terminal, text: string) => new Promise<void>((done) => term.write(text, done));
+const link = (uri: string, label: string) => `\x1b]8;;${uri}\x07${label}\x1b]8;;\x07`;
 
 /** 20 桁 4 行、1 セル 8x17 px の画面に、指のイベントを渡す。 */
 function touchable() {
@@ -68,5 +69,13 @@ test("取り消された指では、パスを開かない", async () => {
   await write(term, "./a.png");
   fire("touchstart", 20, 8);
   expect(fire("touchcancel", 20, 8)).toBe(false);
+  expect(opened).toEqual([]);
+});
+
+test.each(["https://example.com/x", "mailto:a@example.com", "file:///bad%"])("行き先 %s が付いた文字は、パスに見えてもパスとして開かない", async (uri) => {
+  const { term, opened, fire } = touchable();
+  await write(term, link(uri, "README.md"));
+  fire("touchstart", 20, 8);
+  expect(fire("touchend", 20, 8)).toBe(false);
   expect(opened).toEqual([]);
 });
