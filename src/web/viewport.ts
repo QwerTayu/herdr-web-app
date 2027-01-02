@@ -28,6 +28,7 @@ export function followVisualViewport(root: HTMLElement): void {
     }, TURN_MS);
   };
   const update = () => {
+    // 指で拡大している間は、拡大した範囲に合わせない。
     if (viewport.scale > 1.01) return;
     // 幅は、回した知らせ（orientationchange）より先に変わることがある。
     if (width !== viewport.width) {
