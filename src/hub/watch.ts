@@ -1,4 +1,4 @@
-import { DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
+import { DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Space, type Terminal, type TransportReceiver } from "../protocol/index.ts";
 import { agentStatus, spaceName, terminalPlaces } from "../protocol/places.ts";
 import { withLabeledTabs } from "../protocol/provisional.ts";
 import { type Dial, ENDINGS } from "./pipe.ts";
@@ -36,6 +36,16 @@ type Reader = Pick<HcConnection, "hello" | "listTerminals"> & {
   getDocument(name: typeof LAYOUT_DOCUMENT): ReturnType<HcConnection["getDocument"]>;
 };
 
+const titleOf = (space: Space, terminals: readonly Terminal[]) => spaceName(space, terminals).slice(0, 200);
+
+function bodyOf(kind: Kind, terminal: Terminal | undefined): string {
+  if (kind === "done") return "Finished";
+  return terminal?.status?.state === "error" ? "Stopped with an error" : "Waiting for input";
+}
+
+/** sw.js が読む形。端末の中身は入れない。 */
+const messageOf = (machine: string, address: string, title: string, body: string) => JSON.stringify({ machine, address, title, body });
+
 /** マシン 1 台を調べる。並びは、知らせることがありそうなときだけ読む。 */
 export async function inspect(
   connection: Reader,
@@ -57,10 +67,8 @@ export async function inspect(
       const kind = changed.get(address);
       if (!kind || !isWanted(kind)) continue;
       changed.delete(address);
-      const name = spaceName(space, terminals);
-      const title = (name.startsWith("/") ? name.split(/[\\/]/).filter(Boolean).pop() || "Herdr" : name).slice(0, 200);
-      const body = kind === "blocked" ? "Waiting for input" : "Finished";
-      notices.push({ kind, baseline, message: JSON.stringify({ machine, address, title, body }) });
+      const body = bodyOf(kind, terminals.find((terminal) => terminal.address === address));
+      notices.push({ kind, baseline, message: messageOf(machine, address, titleOf(space, terminals), body) });
     }
   }
   return { snapshot, notices };

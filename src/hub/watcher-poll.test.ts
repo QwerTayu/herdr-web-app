@@ -228,3 +228,12 @@ test("届かないマシンのわけを、変わったときだけログに出�
     "Can't watch server: Can't reach the machine",
   ]);
 });
+
+test("人が付けた space の名前は、/ で始まっていても、そのまま出す。エラーで止まった端末は、そう書く", async () => {
+  boxes.mac.layout = layout({ "/api/v1": ["t1"] });
+  choose("phone", true, false);
+  await poll();
+  mac("error");
+  await poll();
+  expect(sent()).toEqual([["phone", "mac t1", "/api/v1", "Stopped with an error"]]);
+});
