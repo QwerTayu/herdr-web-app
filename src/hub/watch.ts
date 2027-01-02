@@ -1,15 +1,20 @@
 import { HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
 import { agentStatus, spaceName, terminalPlaces } from "../protocol/places.ts";
 import type { Dial } from "./pipe.ts";
-import type { Destination } from "./push.ts";
+import type { Kind, Subscriber } from "./push.ts";
 
 type Stamp = { status: ReturnType<typeof agentStatus>; turn: number; statusMs: number | null };
-export type Snapshot = { epoch: string; core: string; stamps: Map<string, Stamp> };
-type Kind = "blocked" | "done";
-type Notice = { kind: Kind; message: string };
+/** 前の見回りで見たもの。`at` は、その見回りを始めた時刻。 */
+export type Snapshot = { at: number; core: string; stamps: Map<string, Stamp> };
+/** `baseline` は、比べた前の見回りの `at`。 */
+type Notice = { kind: Kind; message: string; baseline: number };
 
-export function changes(previous: Snapshot | undefined, epoch: string, core: string, terminals: readonly Terminal[]) {
-  const before = previous?.epoch === epoch && previous.core === core ? previous.stamps : null;
+/** その種類をオンにしたあとの見回りと比べて、変わったものだけを知らせる。オンにする前から待っている端末では鳴らさない。 */
+export const wants = (to: Subscriber, kind: Kind, baseline: number): boolean => to[kind] && to.since[kind] <= baseline;
+
+/** 前の見回りから、入力待ちか完了になった端末。初めてか、core が替わっていたら、覚えるだけにする。 */
+export function changes(previous: Snapshot | undefined, at: number, core: string, terminals: readonly Terminal[]) {
+  const before = previous?.core === core ? previous.stamps : null;
   const stamps = new Map<string, Stamp>();
   const changed = new Map<string, Kind>();
   for (const terminal of terminals) {
@@ -23,27 +28,36 @@ export function changes(previous: Snapshot | undefined, epoch: string, core: str
     const again = status === "blocked" && old?.statusMs !== statusMs;
     if (old?.status !== status || old.turn !== turn || again) changed.set(address, status);
   }
-  return { snapshot: { epoch, core, stamps }, changed };
+  return { snapshot: { at, core, stamps }, changed };
 }
 
 type Reader = Pick<HcConnection, "hello" | "listTerminals"> & {
   getDocument(name: typeof LAYOUT_DOCUMENT): ReturnType<HcConnection["getDocument"]>;
 };
 
-export async function inspect(connection: Reader, machine: string, previous: Snapshot | undefined, epoch: string, targets: Destination[]) {
+/** マシン 1 台を調べる。並びは、知らせることがありそうなときだけ読む。 */
+export async function inspect(
+  connection: Reader,
+  machine: string,
+  previous: Snapshot | undefined,
+  at: number,
+  subscribers: readonly Subscriber[],
+) {
   const terminals = await connection.listTerminals();
-  const { snapshot, changed } = changes(previous, epoch, connection.hello.core.id, terminals);
+  const { snapshot, changed } = changes(previous, at, connection.hello.core.id, terminals);
   const notices: Notice[] = [];
-  if ([...changed.values()].some((kind) => targets.some((to) => to[kind]))) {
+  const baseline = previous?.at ?? 0;
+  const isWanted = (kind: Kind) => subscribers.some((to) => wants(to, kind, baseline));
+  if ([...changed.values()].some(isWanted)) {
     const { value } = await connection.getDocument(LAYOUT_DOCUMENT);
     for (const { space, address } of terminalPlaces(readLayout(value))) {
       const kind = changed.get(address);
-      if (!kind || !targets.some((to) => to[kind])) continue;
+      if (!kind || !isWanted(kind)) continue;
       changed.delete(address);
       const name = spaceName(space, terminals);
       const title = (name.startsWith("/") ? name.split(/[\\/]/).filter(Boolean).pop() || "Herdr" : name).slice(0, 200);
       const body = kind === "blocked" ? "Waiting for input" : "Finished";
-      notices.push({ kind, message: JSON.stringify({ machine, address, title, body }) });
+      notices.push({ kind, baseline, message: JSON.stringify({ machine, address, title, body }) });
     }
   }
   return { snapshot, notices };
@@ -96,17 +110,4 @@ export async function withConnection(
     clearTimeout(timer);
     end();
   }
-}
-
-type Subscriber = { epoch: string; to: Destination };
-export async function survey(
-  subscribers: Subscriber[],
-  machines: string[],
-  visit: (name: string, epoch: string, targets: Destination[]) => Promise<Notice[]>,
-) {
-  const epoch = subscribers[0]?.epoch;
-  if (!epoch) return [];
-  const targets = subscribers.map(({ to }) => to);
-  const results = await Promise.allSettled(machines.map((name) => visit(name, epoch, targets)));
-  return results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
 }

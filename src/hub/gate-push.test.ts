@@ -5,7 +5,7 @@ import type { Env } from "./hub.ts";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 
-test("最後の登録が外れるか切れたら、送り先が消え、見回りも初回に戻る", () => {
+test("登録が外れるか切れたら、送り先も消える。送り先がなくなっても、登録は残る", () => {
   const db = new DatabaseSync(":memory:");
   const sql = {
     exec(query: string, ...values: (string | number | null)[]) {
@@ -26,15 +26,14 @@ test("最後の登録が外れるか切れたら、送り先が消え、見回�
       done: false,
     });
     expect(gate.destinations()).toHaveLength(1);
-    return gate.destinations()[0]!.epoch;
   };
   try {
-    const first = add();
+    add();
     gate.unregister("hash", "other");
     expect(gate.destinations()).toHaveLength(1);
     gate.unregister("hash", "owner");
     expect(gate.destinations()).toEqual([]);
-    expect(add()).not.toBe(first);
+    add();
     db.exec("UPDATE registrations SET expires_at=0");
     expect(gate.destinations()).toEqual([]);
     add();

@@ -18,7 +18,7 @@ vi.mock("./watch.ts", async (importOriginal) => ({ ...(await importOriginal<type
 test("見回りを重ねず、保存後に有効な購読だけに上限内で送り、404 と 410 を外す", async () => {
   const records = new Map();
   const kv = { get: records.get.bind(records), put: records.set.bind(records) };
-  const subscribers = Array.from({ length: 60 }, (_, i) => ({ epoch: "a", to: { endpoint: String(i), blocked: true, done: false } }));
+  const subscribers = Array.from({ length: 60 }, (_, i) => ({ endpoint: String(i), blocked: true, done: false, since: { blocked: 0, done: 0 } }));
   const gate = { destinations: vi.fn(async () => subscribers), expiredPush: vi.fn() };
   const env = { GATE: { getByName: () => gate }, MESH: {}, VAPID_PRIVATE_KEY: "" };
   const watcher = new Watcher({ storage: { kv } } as unknown as DurableObjectState, env as unknown as Env);
@@ -30,15 +30,15 @@ test("見回りを重ねず、保存後に有効な購読だけに上限内で�
   expect(withConnection).not.toHaveBeenCalled();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const snapshot = { epoch: "a", core: "core", stamps: new Map() };
+  const snapshot = { at: 1, core: "core", stamps: new Map() };
   vi.mocked(withConnection).mockImplementationOnce(async () => {
     started.resolve();
     await release.promise;
     return {
       snapshot,
       notices: [
-        { kind: "done", message: "done" },
-        { kind: "blocked", message: "blocked" },
+        { kind: "done", message: "done", baseline: 1 },
+        { kind: "blocked", message: "blocked", baseline: 1 },
       ],
     };
   });

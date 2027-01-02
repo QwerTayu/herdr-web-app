@@ -1,8 +1,8 @@
-import type { Destination } from "./push.ts";
 import { DurableObject } from "cloudflare:workers";
 import { readGateConfig } from "./config.ts";
 import { REGISTRATION_SECONDS } from "./cookie.ts";
 import type { Env } from "./hub.ts";
+import type { Destination, Kind, Subscriber } from "./push.ts";
 import { type CodeResult, tryCode } from "./totp.ts";
 
 export interface Registering {
@@ -78,7 +78,6 @@ export class Gate extends DurableObject<Env> {
       ["registered_at", "INTEGER"],
       ["used_at", "INTEGER"],
       ["push", "TEXT"],
-      ["epoch", "TEXT"],
     ] as const) {
       if (!columns.has(name)) this.#sql.exec(`ALTER TABLE registrations ADD COLUMN ${name} ${type}`);
     }
@@ -131,8 +130,8 @@ export class Gate extends DurableObject<Env> {
     const old =
       replaces &&
       this.#sql
-        .exec<{ push: string | null; epoch: string | null }>(
-          "SELECT push, epoch FROM registrations WHERE token_hash = ? AND subject = ? AND expires_at > ?",
+        .exec<{ push: string | null }>(
+          "SELECT push FROM registrations WHERE token_hash = ? AND subject = ? AND expires_at > ?",
           replaces,
           subject,
           now,
@@ -141,7 +140,7 @@ export class Gate extends DurableObject<Env> {
     if (replaces !== null) this.unregister(replaces, subject);
     const expiresAt = now + REGISTRATION_SECONDS * 1000;
     this.#sql.exec(
-      "INSERT INTO registrations (token_hash, subject, expires_at, id, browser, registered_at, used_at, push, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO registrations (token_hash, subject, expires_at, id, browser, registered_at, used_at, push) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       tokenHash,
       subject,
       expiresAt,
@@ -150,7 +149,6 @@ export class Gate extends DurableObject<Env> {
       now,
       now,
       old ? old.push : null,
-      old ? old.epoch : null,
     );
     return result;
   }
@@ -171,32 +169,35 @@ export class Gate extends DurableObject<Env> {
     return rows.map(({ hash, ...row }) => ({ ...row, current: hash === tokenHash }));
   }
 
-  subscription(hash: string, subject: string, change?: Destination | null): { to: Destination | null } | null {
+  /**
+   * そのブラウザの通知の送り先。`change` を渡すと、先に書き換える（null なら消す）。`hash` がその人の登録でなければ null。
+   * オンのままの種類は、オンにした時刻を引き継ぐ。
+   */
+  subscription(hash: string, subject: string, change?: Destination | null): { to: Subscriber | null } | null {
     if (this.ownerOf(hash) !== subject) return null;
-    if (change !== undefined) {
-      // 最後の購読が消えたら、次の購読から見回りの記録を取り直す。
-      const epoch = change
-        ? (this.#sql.exec<{ epoch: string }>("SELECT epoch FROM registrations WHERE push IS NOT NULL LIMIT 1").toArray()[0]?.epoch ??
-          crypto.randomUUID())
-        : null;
-      this.#sql.exec("UPDATE registrations SET push = ?, epoch = ? WHERE token_hash = ?", change && JSON.stringify(change), epoch, hash);
-      return { to: change };
-    }
     const { push } = this.#sql.exec<{ push: string | null }>("SELECT push FROM registrations WHERE token_hash = ?", hash).one();
-    return { to: push ? JSON.parse(push) : null };
+    const old: Subscriber | null = push ? JSON.parse(push) : null;
+    if (change === undefined) return { to: old };
+    const now = Date.now();
+    const since = (kind: Kind) => (old?.[kind] && change?.[kind] ? old.since[kind] : now);
+    const to = change && { ...change, since: { blocked: since("blocked"), done: since("done") } };
+    this.#sql.exec("UPDATE registrations SET push = ? WHERE token_hash = ?", to && JSON.stringify(to), hash);
+    return { to };
   }
 
-  destinations(): { epoch: string; to: Destination }[] {
+  /** 切れていない登録の、通知の送り先のすべて。 */
+  destinations(): Subscriber[] {
     this.#sql.exec("DELETE FROM registrations WHERE expires_at <= ?", Date.now());
     return this.#sql
-      .exec<{ push: string; epoch: string }>("SELECT push, epoch FROM registrations WHERE push IS NOT NULL")
+      .exec<{ push: string }>("SELECT push FROM registrations WHERE push IS NOT NULL")
       .toArray()
-      .map(({ push, epoch }) => ({ epoch, to: JSON.parse(push) }));
+      .map(({ push }) => JSON.parse(push));
   }
 
+  /** プッシュサービスが、もうないと答えた送り先を消す。登録は残す。 */
   expiredPush(endpoints: string[]): void {
     for (const endpoint of endpoints) {
-      this.#sql.exec("UPDATE registrations SET push = NULL, epoch = NULL WHERE json_extract(push, '$.endpoint') = ?", endpoint);
+      this.#sql.exec("UPDATE registrations SET push = NULL WHERE json_extract(push, '$.endpoint') = ?", endpoint);
     }
   }
 

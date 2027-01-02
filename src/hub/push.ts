@@ -7,6 +7,11 @@ export type Destination = {
   done: boolean;
 };
 
+export type Kind = "blocked" | "done";
+
+/** 通知を受け取るブラウザ。`since` は、その種類を最後にオンにした時刻。 */
+export type Subscriber = Destination & { since: Record<Kind, number> };
+
 const ecdh = { name: "ECDH", namedCurve: "P-256" };
 const decode = (value: string) => Buffer.from(value, "base64url");
 const encode = (value: string) => Buffer.from(value).toString("base64url");

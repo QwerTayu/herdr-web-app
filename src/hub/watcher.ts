@@ -4,7 +4,7 @@ import { gateOf } from "./gate.ts";
 import type { Env } from "./hub.ts";
 import { sendPush, vapid } from "./push.ts";
 import { prepareHcConnect } from "./ssh.ts";
-import { inspect, type Snapshot, survey, withConnection } from "./watch.ts";
+import { inspect, type Snapshot, wants, withConnection } from "./watch.ts";
 
 // Cron からの呼び出しと Gate の一覧 2 回、失効した送り先の削除 1 回を引く。
 const REQUESTS = 50 - 4;
@@ -21,7 +21,8 @@ export class Watcher extends DurableObject<Env> {
       if (!keys || !mesh) return;
       const gate = gateOf(this.env);
       const subscribers = await gate.destinations();
-      if (!subscribers.length) return;
+      if (!subscribers.some(({ blocked, done }) => blocked || done)) return;
+      const at = Date.now();
       const { machines, sshKey } = readConfig(this.env);
       const storage = this.ctx.storage.kv;
       const names = [...machines.keys()];
@@ -32,25 +33,27 @@ export class Watcher extends DurableObject<Env> {
         storage.put("@offset", (offset + REQUESTS - 1) % names.length);
         names.length = REQUESTS - 1;
       }
-      const notices = await survey(subscribers, names, async (name, epoch, targets) => {
+      const visit = async (name: string) => {
         const machine = machines.get(name)!;
         const previous = storage.get<Snapshot>(name);
         const { snapshot, notices } = await withConnection(
           () => prepareHcConnect({ machine, sshKey, mesh }),
-          (connection) => inspect(connection, name, previous, epoch, targets),
+          (connection) => inspect(connection, name, previous, at, subscribers),
         );
         storage.put(name, snapshot);
         return notices;
-      });
+      };
+      // 届かないマシンがあっても、ほかのマシンのことは知らせる。
+      const notices = (await Promise.all(names.map((name) => visit(name).catch(() => [])))).flat();
       if (!notices.length) return;
       // SSH の返事を待つ間に外れた登録には送らない。
       const current = await gate.destinations();
       const expired: string[] = [];
       let left = REQUESTS - names.length;
       const jobs: Promise<void>[] = [];
-      outer: for (const { kind, message } of notices) {
-        for (const { to, epoch } of current) {
-          if (!to[kind] || !subscribers.some((old) => old.epoch === epoch && old.to.endpoint === to.endpoint && old.to[kind])) continue;
+      outer: for (const { kind, message, baseline } of notices) {
+        for (const to of current) {
+          if (!wants(to, kind, baseline)) continue;
           if (left-- <= 0) break outer;
           jobs.push(
             sendPush(to, keys, message).then((status) => {

@@ -1,0 +1,199 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { HcConnection, Terminal } from "../protocol/index.ts";
+import { Gate } from "./gate.ts";
+import type { Env } from "./hub.ts";
+import { sendPush } from "./push.ts";
+import { withConnection } from "./watch.ts";
+import { Watcher } from "./watcher.ts";
+
+// 本物の Gate と Watcher をつなぎ、マシンとプッシュサービスだけを代わりにして、何分かの見回りを通す。
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(ctx: unknown, env: unknown) {
+      Object.assign(this, { ctx, env });
+    }
+  },
+}));
+vi.mock("./config.ts", () => ({
+  readConfig: () => ({ machines: new Map(["mac", "server"].map((name) => [name, { name }])) }),
+  readGateConfig: () => ({}),
+}));
+vi.mock("./push.ts", () => ({ vapid: async (key: unknown) => key, sendPush: vi.fn() }));
+vi.mock("./ssh.ts", () => ({ prepareHcConnect: async ({ machine }: { machine: { name: string } }) => machine.name }));
+vi.mock("./watch.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./watch.ts")>()), withConnection: vi.fn() }));
+
+const terminal = (address: string, state: string | null, over: Partial<Terminal> = {}): Terminal => ({
+  address,
+  name: null,
+  title: "",
+  cwd: "/work/project",
+  argv: [],
+  foreground: null,
+  state: "live",
+  status: state === null ? null : { state, msg: "", app: null },
+  statusMs: 1,
+  turn: 1,
+  parent: null,
+  labels: {},
+  cols: 80,
+  rows: 24,
+  ...over,
+});
+/** `places` は、space の名前と、そのタブにある端末。 */
+const layout = (places: Record<string, string[]>) => ({
+  spaces: Object.entries(places).map(([name, addresses]) => ({
+    id: name,
+    name,
+    folder: "",
+    tabs: addresses.map((address) => ({ id: `${name}-${address}`, name: "", root: { id: address, type: "block", content: { terminal: address } } })),
+  })),
+});
+
+type Box = { terminals: Terminal[]; layout: unknown; error: Error | null };
+let boxes: { mac: Box; server: Box };
+let now: number;
+let db: DatabaseSync;
+let gate: Gate;
+let watcher: Watcher;
+
+beforeEach(() => {
+  now = 1_000_000;
+  vi.useFakeTimers({ now, toFake: ["Date"] });
+  boxes = {
+    mac: { terminals: [terminal("t1", "working")], layout: layout({ web: ["t1"] }), error: null },
+    server: { terminals: [], layout: layout({}), error: null },
+  };
+  vi.mocked(sendPush).mockReset().mockResolvedValue(201);
+  vi.mocked(withConnection)
+    .mockReset()
+    .mockImplementation(async (prepare, read) => {
+      const name = (await prepare()) as unknown as keyof typeof boxes;
+      const { terminals, layout, error } = boxes[name];
+      if (error) throw error;
+      return read({
+        hello: { core: { id: `core-${name}`, name }, version: "", features: [] },
+        listTerminals: async () => terminals,
+        listMachines: async () => (name === "mac" ? [{ name: "srv", core: { id: "core-server", name: "server" } }] : []),
+        getDocument: async () => ({ version: 1, value: layout }),
+      } as unknown as HcConnection);
+    });
+  db = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query: string, ...values: (string | number | null)[]) {
+      if (query.includes("CREATE TABLE")) db.exec(query);
+      const rows = query.includes("CREATE TABLE") ? [] : db.prepare(query).all(...values);
+      return { toArray: () => rows, one: () => rows[0] };
+    },
+  };
+  gate = new Gate({ storage: { sql } } as unknown as DurableObjectState, {} as Env);
+  const kept = new Map();
+  const kv = { get: kept.get.bind(kept), put: kept.set.bind(kept), delete: kept.delete.bind(kept) };
+  const env = { GATE: { getByName: () => gate }, MESH: {}, VAPID_PRIVATE_KEY: "key" } as unknown as Env;
+  watcher = new Watcher({ storage: { kv } } as unknown as DurableObjectState, env);
+});
+afterEach(() => {
+  db.close();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** 1 分たって、見回る。 */
+async function poll() {
+  now += 60_000;
+  vi.setSystemTime(now);
+  await watcher.poll();
+}
+/** 前の見回りから 30 秒たって、そのブラウザの設定を保存する。 */
+function choose(browser: string, blocked: boolean, done: boolean) {
+  vi.setSystemTime(now + 30_000);
+  db.prepare("INSERT OR IGNORE INTO registrations (token_hash,subject,expires_at,id) VALUES (?,'me',?,?)").run(browser, now + 1e9, browser);
+  gate.subscription(browser, "me", { endpoint: `https://push/${browser}`, p256dh: "", auth: "", origin: "", blocked, done });
+}
+/** 前に聞いてから送った通知。 */
+function sent() {
+  const calls = vi.mocked(sendPush).mock.calls.map(([to, , message]) => {
+    const { machine, address, title, body } = JSON.parse(message);
+    return [to.endpoint.split("/").pop(), `${machine} ${address}`, title, body];
+  });
+  vi.mocked(sendPush).mockClear();
+  return calls;
+}
+const WAITING = ["mac t1", "web", "Waiting for input"];
+const FINISHED = ["mac t1", "web", "Finished"];
+const mac = (state: string, over: Partial<Terminal> = {}) => {
+  boxes.mac.terminals = [terminal("t1", state, over)];
+};
+
+test("初めの見回りは覚えるだけで、次から変わったものを知らせる", async () => {
+  mac("blocked");
+  choose("phone", true, false);
+  await poll();
+  expect(sent()).toEqual([]);
+  mac("blocked", { turn: 2 });
+  await poll();
+  expect(sent()).toEqual([["phone", ...WAITING]]);
+  await poll();
+  expect(sent()).toEqual([]);
+});
+
+test("あとからオンにしたブラウザには、オンにする前から待っている端末を知らせない", async () => {
+  choose("phone", true, false);
+  await poll();
+  mac("blocked");
+  choose("tablet", true, false);
+  await poll();
+  expect(sent()).toEqual([["phone", ...WAITING]]);
+  mac("blocked", { turn: 2 });
+  await poll();
+  expect(sent()).toEqual([
+    ["phone", ...WAITING],
+    ["tablet", ...WAITING],
+  ]);
+});
+
+test("マシンに届かない間にオンにしたブラウザにも、前から待っている端末を知らせない", async () => {
+  choose("phone", true, false);
+  await poll();
+  mac("blocked");
+  boxes.mac.error = new Error();
+  for (let i = 0; i < 5; i++) await poll();
+  choose("tablet", true, false);
+  await poll();
+  boxes.mac.error = null;
+  await poll();
+  expect(sent()).toEqual([["phone", ...WAITING]]);
+});
+
+test("完了をあとからオンにしても、前に終えた端末は知らせず、入力待ちの知らせは途切れない", async () => {
+  choose("phone", true, false);
+  await poll();
+  mac("done", { turn: 2 });
+  choose("phone", true, true);
+  await poll();
+  expect(sent()).toEqual([]);
+  mac("blocked", { turn: 2 });
+  choose("phone", true, false);
+  await poll();
+  expect(sent()).toEqual([["phone", ...WAITING]]);
+  choose("phone", true, true);
+  await poll();
+  mac("done", { turn: 3 });
+  await poll();
+  expect(sent()).toEqual([["phone", ...FINISHED]]);
+});
+
+test("どのブラウザも両方をオフにしたら、マシンにつながない。またオンにしても、その間のことは知らせない", async () => {
+  choose("phone", true, false);
+  await poll();
+  choose("phone", false, false);
+  vi.mocked(withConnection).mockClear();
+  await poll();
+  expect(withConnection).not.toHaveBeenCalled();
+  mac("blocked");
+  choose("phone", true, false);
+  await poll();
+  expect(withConnection).toHaveBeenCalledTimes(2);
+  expect(sent()).toEqual([]);
+});
