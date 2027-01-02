@@ -38,3 +38,9 @@ test("オンにし直すときは、残っている購読を捨てて取り直�
   expect(endpoints).toEqual(["new"]);
   expect(kept.unsubscribe).toHaveBeenCalledTimes(1);
 });
+
+test("長さの違う鍵で取った購読は、取り直す", async () => {
+  const { endpoints } = browser(Uint8Array.of(...key, 0));
+  await savePush(publicKey, choices, false);
+  expect(endpoints).toEqual(["new"]);
+});

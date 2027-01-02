@@ -69,7 +69,7 @@ export async function savePush(publicKey: string, choices: Choices, renew: boole
   const bytes = Uint8Array.from(atob(publicKey.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
   const old = current?.options.applicationServerKey;
   const previous = old && new Uint8Array(old);
-  const same = !renew && previous && bytes.every((byte, i) => byte === previous[i]);
+  const same = !renew && previous?.length === bytes.length && bytes.every((byte, i) => byte === previous[i]);
   if (current && !same) await current.unsubscribe();
   const subscription = current && same ? current : await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
   const { endpoint, keys } = subscription.toJSON();
