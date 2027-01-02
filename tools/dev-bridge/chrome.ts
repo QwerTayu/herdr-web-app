@@ -1,7 +1,12 @@
 import type { Page, Viewport } from "puppeteer-core";
 
-/** 確かめに使う Chrome。いつも使い捨てのプロファイルで動かす。 */
-export const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+/**
+ * 確かめに使う Chrome。いつも使い捨てのプロファイルで動かす。
+ * Codex の sandbox（macOS）の中では、起動した Chrome が必ず落ち、macOS が「予期しない理由で終了しました」を出す。
+ * 空にして、Chrome がないときと同じくテストを飛ばす。
+ */
+export const CHROME =
+  process.env.CODEX_SANDBOX === "seatbelt" ? "" : (process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 
 /**
  * 画面の CSP 違反を、出た文書と、止められた呼び出しのある場所と一緒に `reportViolation` に渡す。
