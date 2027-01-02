@@ -285,9 +285,9 @@ test("リンクのクリックは修飾キーがあるときだけ開き、ふ�
 test("幅46で分かれた OSC 8 の範囲だけをリンクにし、どの行でも同じファイルだけを開く", async () => {
   const { provider, xterm, opened, output } = show();
   xterm.resize(46, 24);
-  const path = "/private/tmp/claude-501/s/261790016861/scratchpad/push-mock/push-mock.png";
+  const path = "/tmp/example/a-long-folder-name/with/another/folder/shots-1/push-mock.png";
   const osc = (label: string) => "\x1b]8;;file://example.com" + path + ":12:3#L12\x07" + label + "\x1b]8;;\x07";
-  const parts = ["/private/tmp/claude-501/s/2617", "90016861/scratchpad/push-mock/", "push-mock.png"];
+  const parts = ["/tmp/example/a-long-folder-nam", "e/with/another/folder/shots-1/", "push-mock.png"];
   await output(["  ›      ", "  [image]", "         "].map((prefix, i) =>
     prefix + osc(parts[i]!) + [" (263.7", "KB)", ""][i]).join("\r\n"));
   for (const [i, label] of parts.entries()) {
