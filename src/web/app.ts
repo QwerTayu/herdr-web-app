@@ -76,7 +76,7 @@ const TOUCHES = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]
 /** 人が頼んだ、登録を外すこと。 */
 type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
 
-/** 通知で押された端末を開けるまで待つ上限。これより遅れて画面が変わると、人がしていることの邪魔になる。 */
+/** マシンの一覧を読めてから、通知で押された端末を開けるまで待つ上限。これより遅れて画面が変わると、人がしていることの邪魔になる。 */
 const PUSH_LIMIT_MS = 10_000;
 
 /**
@@ -86,7 +86,7 @@ const PUSH_LIMIT_MS = 10_000;
 const UNSUBSCRIBE_LIMIT_MS = 3_000;
 
 /** `moves` は、押したときの `Workspace.moves`。変わったら、人がほかへ移っている。`isUpToDate` は、押したあとに、一覧が今のものだと確かめたか。 */
-type Pending = { readonly place: Place; readonly moves: number; isUpToDate: boolean; readonly giveUp: ReturnType<typeof setTimeout> };
+type Pending = { readonly place: Place; readonly moves: number; isUpToDate: boolean; readonly giveUp: ReturnType<typeof setTimeout> | undefined };
 
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、入れてもらえなくなったら、中身を捨てる。 */
 export class App {
@@ -137,10 +137,9 @@ export class App {
 
   #await(place: Place): void {
     clearTimeout(this.#pending?.giveUp);
-    const giveUp = setTimeout(() => {
-      this.#pending = null;
-    }, PUSH_LIMIT_MS);
     const state = this.#state.get();
+    // 開いたばかりのページには、まだ何も出ていない。一覧を読めたら、`#load` がもう一度呼んで数え始める。
+    const giveUp = state.kind === "ready" ? setTimeout(() => this.#forgetPending(), PUSH_LIMIT_MS) : undefined;
     this.#pending = { place, moves: state.kind === "ready" ? state.workspace.moves : 0, isUpToDate: false, giveUp };
   }
 

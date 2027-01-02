@@ -1201,3 +1201,17 @@ test("登録が切れる前に押した通知の端末を、登録し直した�
   await settle();
   expect(readyOf(app).workspace.panes.active).toBeNull();
 });
+
+test("通知から開いたページで一覧が届くのが遅くても、前に見ていた端末ではなく、通知の端末を開く", async () => {
+  await (await startReady()).choose("t2");
+  browserHistory.entries = [null];
+  const { machines } = hub;
+  hub.machines = () => new Promise((resolve) => setTimeout(() => resolve(machines()), 11_000));
+  const before = hub.sockets.length;
+  const app = await start();
+  app.openPush({ machine: "box", address: "t1" });
+  await vi.advanceTimersByTimeAsync(11_500);
+  hub.sockets[before]!.open();
+  await settle();
+  expect(readyOf(app).workspace.panes.active?.target.address).toBe("t1");
+});
