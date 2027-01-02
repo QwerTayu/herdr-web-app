@@ -20,7 +20,10 @@ vi.mock("./config.ts", () => ({
   readConfig: () => ({ machines: new Map(["mac", "server", "mac2"].map((name) => [name, { name }])) }),
   readGateConfig: () => ({}),
 }));
-vi.mock("./push.ts", () => ({ vapid: async (key: unknown) => key, sendPush: vi.fn() }));
+vi.mock("./push.ts", async (importOriginal) => {
+  const { vapid } = await importOriginal<typeof import("./push.ts")>();
+  return { vapid: (key: unknown, warn: () => void) => (key === "key" ? key : vapid(key, warn)), sendPush: vi.fn() };
+});
 vi.mock("./ssh.ts", () => ({ prepareHcConnect: async ({ machine }: { machine: { name: string } }) => machine.name }));
 vi.mock("./watch.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./watch.ts")>()), withConnection: vi.fn() }));
 
@@ -56,6 +59,7 @@ let boxes: { mac: Box; server: Box; mac2: Box };
 let now: number;
 let db: DatabaseSync;
 let gate: Gate;
+let env: Env;
 let watcher: Watcher;
 
 beforeEach(() => {
@@ -91,7 +95,7 @@ beforeEach(() => {
   gate = new Gate({ storage: { sql } } as unknown as DurableObjectState, {} as Env);
   const kept = new Map();
   const kv = { get: kept.get.bind(kept), put: kept.set.bind(kept), delete: kept.delete.bind(kept) };
-  const env = { GATE: { getByName: () => gate }, MESH: {}, VAPID_PRIVATE_KEY: "key" } as unknown as Env;
+  env = { GATE: { getByName: () => gate }, MESH: {}, VAPID_PRIVATE_KEY: "key" } as unknown as Env;
   watcher = new Watcher({ storage: { kv } } as unknown as DurableObjectState, env);
 });
 afterEach(() => {
@@ -247,6 +251,16 @@ test("届かないマシンのわけを、変わったときだけログに出�
     "Can't watch server: TypeError",
     "Can't watch server: Can't reach the machine",
   ]);
+});
+
+test("通知の鍵を読めないことを、毎分はログに出さない", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const keep = (key: string) => Object.assign(env, { VAPID_PRIVATE_KEY: key });
+  for (const key of ["{", "{", "key", "{", "{"]) {
+    keep(key);
+    await poll();
+  }
+  expect(warn).toHaveBeenCalledTimes(2);
 });
 
 test("人が付けた space の名前は、/ で始まっていても、そのまま出す。エラーで止まった端末は、そう書く", async () => {

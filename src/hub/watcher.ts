@@ -33,7 +33,8 @@ export class Watcher extends DurableObject<Env> {
     if (this.#busy) return;
     this.#busy = true;
     try {
-      const keys = await vapid(this.env.VAPID_PRIVATE_KEY);
+      const keys = await vapid(this.env.VAPID_PRIVATE_KEY, (line) => this.#warn("@key", line));
+      if (keys) this.#warn("@key", null);
       const mesh = this.env.MESH;
       if (!keys || !mesh) return;
       const gate = gateOf(this.env);

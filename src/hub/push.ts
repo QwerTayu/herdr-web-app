@@ -48,8 +48,8 @@ export async function destination(
 
 export type Vapid = { key: CryptoKey; publicKey: string };
 
-/** 署名の鍵（JWK）。登録していないか、読めなければ null。 */
-export async function vapid(secret: unknown): Promise<Vapid | null> {
+/** 署名の鍵（JWK）。登録していないか、読めなければ null。読めなければ、`warn` に伝える。 */
+export async function vapid(secret: unknown, warn: (line: string) => void = console.warn): Promise<Vapid | null> {
   if (typeof secret !== "string" || secret === "") return null;
   try {
     const jwk = JSON.parse(secret);
@@ -57,7 +57,7 @@ export async function vapid(secret: unknown): Promise<Vapid | null> {
     return { key, publicKey: Buffer.concat([Buffer.of(4), decode(jwk.x), decode(jwk.y)]).toString("base64url") };
   } catch {
     // わけには値の一部が入ることがあるので、出さない。
-    console.warn("The VAPID_PRIVATE_KEY secret can't be read as a P-256 private key in JWK form");
+    warn("The VAPID_PRIVATE_KEY secret can't be read as a P-256 private key in JWK form");
     return null;
   }
 }
