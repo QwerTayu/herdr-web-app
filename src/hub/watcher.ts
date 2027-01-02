@@ -4,7 +4,7 @@ import { gateOf } from "./gate.ts";
 import type { Env } from "./hub.ts";
 import { sendPush, vapid } from "./push.ts";
 import { prepareHcConnect } from "./ssh.ts";
-import { inspect, type Snapshot, wants, withConnection } from "./watch.ts";
+import { inspect, noticesForAsleep, type Snapshot, type Visit, wants, withConnection } from "./watch.ts";
 
 // Cron からの呼び出しと Gate の一覧 2 回、失効した送り先の削除 1 回を引く。
 const REQUESTS = 50 - 4;
@@ -40,26 +40,33 @@ export class Watcher extends DurableObject<Env> {
         storage.put("@offset", (offset + REQUESTS - 1) % names.length);
         names.length = REQUESTS - 1;
       }
-      const visit = async (name: string) => {
+      const visit = async (name: string): Promise<Visit> => {
         const machine = machines.get(name)!;
         const previous = storage.get<Snapshot>(name);
-        const { snapshot, notices } = await withConnection(
+        const seen = await withConnection(
           () => prepareHcConnect({ machine, sshKey, mesh }),
           (connection) => inspect(connection, name, previous, at, subscribers),
         );
-        storage.put(name, snapshot);
+        storage.put(name, seen.snapshot);
         storage.delete(`@failed:${name}`);
-        return notices;
+        return { machine: name, baseline: previous?.at ?? 0, ...seen };
       };
       // 眠っているマシンは何時間も届かない。毎分書かないように、わけが変わったときだけログに出す。
       const failed = (name: string, error: unknown) => {
         const reason = reasonOf(error);
         if (storage.get(`@failed:${name}`) !== reason) console.warn(`Can't watch ${name}: ${reason}`);
         storage.put(`@failed:${name}`, reason);
-        return [];
+        return null;
       };
       // 届かないマシンがあっても、ほかのマシンのことは知らせる。
-      const notices = (await Promise.all(names.map((name) => visit(name).catch((error) => failed(name, error))))).flat();
+      const visits = (await Promise.all(names.map((name) => visit(name).catch((error) => failed(name, error))))).filter((seen) => seen !== null);
+      const asleep = new Map<string, Snapshot>();
+      for (const name of names) {
+        const last = visits.some(({ machine }) => machine === name) ? undefined : storage.get<Snapshot>(name);
+        if (last) asleep.set(name, last);
+      }
+      const notices = [...visits.flatMap(({ notices }) => notices), ...noticesForAsleep(visits, [...asleep.values()])];
+      for (const [name, last] of asleep) storage.put(name, last);
       if (!notices.length) return;
       // SSH の返事を待つ間に外れた登録には送らない。
       const current = await gate.destinations();

@@ -1,7 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { LAYOUT_DOCUMENT, type Terminal } from "../protocol/index.ts";
-import { changes, inspect, withConnection } from "./watch.ts";
+import { changes as compare, inspect, type Snapshot, withConnection } from "./watch.ts";
 
+const changes = (previous: Snapshot | undefined, at: number, core: string, terminals: Terminal[]) => {
+  const { stamps, changed } = compare(previous, core, terminals);
+  return { snapshot: { at, core, stamps, guests: new Map() }, changed };
+};
 const terminal = (state: string): Terminal => ({
   address: "t1",
   name: null,
@@ -45,6 +49,7 @@ test("一覧と必要なときだけ並びを読み、タブにある端末の�
   const reader = {
     hello: { core: { id: "core", name: "box" }, version: "", features: [] },
     listTerminals: vi.fn(async () => [blocked, { ...blocked, address: "t2" }]),
+    listMachines: vi.fn(async () => []),
     getDocument: vi.fn(async () => ({
       version: 1,
       value: { spaces: [{ id: "s", name: "", folder: "", tabs: [{ id: "tab", name: "", root }] }] },

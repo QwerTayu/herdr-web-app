@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DisconnectedError, type HcConnection, type Terminal } from "../protocol/index.ts";
 import { Gate } from "./gate.ts";
 import type { Env } from "./hub.ts";
@@ -236,4 +236,50 @@ test("人が付けた space の名前は、/ で始まっていても、その�
   mac("error");
   await poll();
   expect(sent()).toEqual([["phone", "mac t1", "/api/v1", "Stopped with an error"]]);
+});
+
+describe("Mac の space に置いた、サーバーの端末", () => {
+  /** サーバーの t7 の状態。Mac からは `srv/t7` に見える。 */
+  const server = (state: string, over: Partial<Terminal> = {}) => {
+    boxes.server.terminals = [terminal("t7", state, over), terminal("t8", state, over)];
+    boxes.mac.terminals = [terminal("t1", "working"), terminal("srv/t7", state, over), terminal("srv/t8", state, over)];
+  };
+  beforeEach(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    boxes.mac.layout = layout({ web: ["t1"], remote: ["srv/t7"] });
+    server("working");
+    choose("phone", true, false);
+    await poll();
+  });
+
+  test("Mac が起きていれば、Mac の端末として 1 度だけ知らせる", async () => {
+    server("blocked");
+    await poll();
+    await poll();
+    expect(sent()).toEqual([["phone", "mac srv/t7", "remote", "Waiting for input"]]);
+  });
+
+  test("Mac が眠っていれば、サーバーの端末として知らせ、Mac が起きても同じことは知らせない", async () => {
+    boxes.mac.error = new DisconnectedError("Can't reach the machine");
+    await poll();
+    server("blocked", { statusMs: 2 });
+    await poll();
+    await poll();
+    expect(sent()).toEqual([["phone", "server t7", "remote", "Waiting for input"]]);
+    boxes.mac.error = null;
+    await poll();
+    expect(sent()).toEqual([]);
+    server("blocked", { statusMs: 3, turn: 2 });
+    await poll();
+    expect(sent()).toEqual([["phone", "mac srv/t7", "remote", "Waiting for input"]]);
+  });
+
+  test("眠る前に Mac の space から外した端末は知らせない", async () => {
+    boxes.mac.layout = layout({ web: ["t1"] });
+    await poll();
+    boxes.mac.error = new DisconnectedError("Can't reach the machine");
+    server("blocked");
+    await poll();
+    expect(sent()).toEqual([]);
+  });
 });

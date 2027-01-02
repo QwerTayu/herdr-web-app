@@ -1,4 +1,4 @@
-import { DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Space, type Terminal, type TransportReceiver } from "../protocol/index.ts";
+import { type AddedMachine, DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
 import { agentStatus, spaceName, terminalPlaces } from "../protocol/places.ts";
 import { withLabeledTabs } from "../protocol/provisional.ts";
 import { type Dial, ENDINGS } from "./pipe.ts";
@@ -6,7 +6,13 @@ import type { Kind, Subscriber } from "./push.ts";
 
 type Stamp = { status: ReturnType<typeof agentStatus>; turn: number; statusMs: number | null };
 /** 前の見回りで見たもの。`at` は、その見回りを始めた時刻。 */
-export type Snapshot = { at: number; core: string; stamps: Map<string, Stamp> };
+export type Snapshot = { at: number; core: string; stamps: Map<string, Stamp>; guests: Map<string, Guest> };
+
+/**
+ * そのマシンの space に置いてある、ほかのマシンの端末。キーは、どこから見ても同じ `<core の id>/<その core での住所>`。
+ * `address` は、置いたマシンから見た住所（`server/t7`）。
+ */
+type Guest = { address: string; title: string };
 /** `baseline` は、比べた前の見回りの `at`。 */
 type Notice = { kind: Kind; message: string; baseline: number };
 
@@ -14,7 +20,7 @@ type Notice = { kind: Kind; message: string; baseline: number };
 export const wants = (to: Subscriber, kind: Kind, baseline: number): boolean => to[kind] && to.since[kind] <= baseline;
 
 /** 前の見回りから、入力待ちか完了になった端末。初めてか、core が替わっていたら、覚えるだけにする。 */
-export function changes(previous: Snapshot | undefined, at: number, core: string, terminals: readonly Terminal[]) {
+export function changes(previous: Snapshot | undefined, core: string, terminals: readonly Terminal[]) {
   const before = previous?.core === core ? previous.stamps : null;
   const stamps = new Map<string, Stamp>();
   const changed = new Map<string, Kind>();
@@ -29,24 +35,33 @@ export function changes(previous: Snapshot | undefined, at: number, core: string
     const again = status === "blocked" && old?.statusMs !== statusMs;
     if (old?.status !== status || old.turn !== turn || again) changed.set(address, status);
   }
-  return { snapshot: { at, core, stamps }, changed };
+  return { stamps, changed };
 }
 
-type Reader = Pick<HcConnection, "hello" | "listTerminals"> & {
+type Reader = Pick<HcConnection, "hello" | "listTerminals" | "listMachines"> & {
   getDocument(name: typeof LAYOUT_DOCUMENT): ReturnType<HcConnection["getDocument"]>;
 };
 
-const titleOf = (space: Space, terminals: readonly Terminal[]) => spaceName(space, terminals).slice(0, 200);
-
-function bodyOf(kind: Kind, terminal: Terminal | undefined): string {
+function bodyOf(kind: Kind, terminals: readonly Terminal[], address: string): string {
   if (kind === "done") return "Finished";
+  const terminal = terminals.find((terminal) => terminal.address === address);
   return terminal?.status?.state === "error" ? "Stopped with an error" : "Waiting for input";
 }
 
 /** sw.js が読む形。端末の中身は入れない。 */
 const messageOf = (machine: string, address: string, title: string, body: string) => JSON.stringify({ machine, address, title, body });
 
-/** マシン 1 台を調べる。並びは、知らせることがありそうなときだけ読む。 */
+/** `address` が別のマシンの端末なら、`Snapshot.guests` のキー。 */
+function guestKey(address: string, machines: readonly AddedMachine[]): string | null {
+  const slash = address.indexOf("/");
+  const machine = machines.find(({ name }) => name === address.slice(0, slash));
+  return slash >= 0 && machine ? `${machine.core.id}/${address.slice(slash + 1)}` : null;
+}
+
+/**
+ * マシン 1 台を調べる。並びは、知らせることがありそうなときと、別のマシンのエージェントが見えるときだけ読む。
+ * `unplaced` は、知らせることがあるのに、このマシンのどのタブにもない端末。
+ */
 export async function inspect(
   connection: Reader,
   machine: string,
@@ -55,23 +70,54 @@ export async function inspect(
   subscribers: readonly Subscriber[],
 ) {
   const terminals = await connection.listTerminals();
-  const { snapshot, changed } = changes(previous, at, connection.hello.core.id, terminals);
+  const core = connection.hello.core.id;
+  const { stamps, changed } = changes(previous, core, terminals);
   const notices: Notice[] = [];
+  const guests = new Map<string, Guest>();
   const baseline = previous?.at ?? 0;
   const isWanted = (kind: Kind) => subscribers.some((to) => wants(to, kind, baseline));
-  if ([...changed.values()].some(isWanted)) {
+  const unplaced = new Map([...changed].filter(([, kind]) => isWanted(kind)));
+  const hasGuests = terminals.some((terminal) => terminal.address.includes("/") && agentStatus(terminal) !== null);
+  if (unplaced.size > 0 || hasGuests) {
+    const machines = hasGuests ? await connection.listMachines() : [];
     const { value } = await connection.getDocument(LAYOUT_DOCUMENT);
     // アプリがまだ拾っていない端末も、画面と同じに、ラベルの space とタブにあるとみなす。
     const { spaces } = withLabeledTabs({ spaces: readLayout(value), placed: new Set() }, terminals);
     for (const { space, address } of terminalPlaces(spaces)) {
-      const kind = changed.get(address);
-      if (!kind || !isWanted(kind)) continue;
-      changed.delete(address);
-      const body = bodyOf(kind, terminals.find((terminal) => terminal.address === address));
-      notices.push({ kind, baseline, message: messageOf(machine, address, titleOf(space, terminals), body) });
+      const title = spaceName(space, terminals).slice(0, 200);
+      const key = guestKey(address, machines);
+      if (key) guests.set(key, { address, title });
+      const kind = unplaced.get(address);
+      if (!kind) continue;
+      unplaced.delete(address);
+      notices.push({ kind, baseline, message: messageOf(machine, address, title, bodyOf(kind, terminals, address)) });
     }
   }
-  return { snapshot, notices };
+  const snapshot: Snapshot = { at, core, stamps, guests };
+  return { snapshot, notices, unplaced: [...unplaced].map(([address, kind]) => ({ address, kind, body: bodyOf(kind, terminals, address) })) };
+}
+
+export type Visit = { machine: string; baseline: number } & Awaited<ReturnType<typeof inspect>>;
+
+/**
+ * 届かないマシンの space に置いてある端末を、その端末が動くマシンの側から知らせる。Mac を閉じている間も、Mac の space に
+ * 置いたサーバーの端末を知らせるため。どこにも置いていない端末は、エージェントが裏で動かしていることが多いので知らせない。
+ *
+ * `asleep` は、届かないマシンを最後に見たときのもの。知らせた端末の分を書き換えるので、呼んだ側が書き戻す。
+ * そのマシンに届いたとき、同じことをもう一度知らせないため。
+ */
+export function noticesForAsleep(visits: readonly Visit[], asleep: readonly Snapshot[]): Notice[] {
+  return visits.flatMap(({ machine, baseline, snapshot, unplaced }) =>
+    unplaced.flatMap(({ address, kind, body }) => {
+      const stamp = snapshot.stamps.get(address);
+      const holders = asleep.flatMap((seen) => {
+        const guest = seen.guests.get(`${snapshot.core}/${address}`);
+        if (guest && stamp) seen.stamps.set(guest.address, stamp);
+        return guest ?? [];
+      });
+      return holders.slice(0, 1).map(({ title }) => ({ kind, baseline, message: messageOf(machine, address, title, body) }));
+    }),
+  );
 }
 
 const NO_ANSWER = "No answer within 25 seconds";

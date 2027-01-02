@@ -30,11 +30,12 @@ test("見回りを重ねず、保存後に有効な購読だけに上限内で�
   expect(withConnection).not.toHaveBeenCalled();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const snapshot = { at: 1, core: "core", stamps: new Map() };
+  const snapshot = { at: 1, core: "core", stamps: new Map(), guests: new Map() };
   vi.mocked(withConnection).mockImplementationOnce(async () => {
     started.resolve();
     await release.promise;
     return {
+      unplaced: [],
       snapshot,
       notices: [
         { kind: "done", message: "done", baseline: 1 },
