@@ -99,6 +99,12 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
 
 接続を休んでいる画面は、登録がなくなったことに気づけるように、5 分ごとに `/api/machines` を読む。隠れたタブ 1 つで 1 日に 288 回になり、そのたびに Worker と `Gate` が 1 回ずつ呼ばれる。無料プランの上限は、どちらも 1 日に 10 万回。WebSocket は開かないので、上の 13,000 GB 秒は、答える間の分しか使わない。
 
+## プッシュ通知の見回り
+
+毎分の Cron だけが 1 つの `Watcher` を呼ぶ。HTTP の入口はない。VAPID の鍵と有効な購読があるとき、画面を開いていなくても SSH で各マシンに並行につなぐ。読むのは `terminal.list` と、通知候補があるときの `doc.get`（`herdr-app`）だけ。1 台につき 25 秒で打ち切る。見回りも Durable Object の利用時間に入る。
+
+SQLite に core の id と端末ごとの状態、回、状態の更新時刻を残す。初回は記録だけ。次からはタブにある端末の変化を記録してから送る。見回りの合間だけの変化、通信の上限を超えた分、送信失敗分は届かないことがある。Gate は登録ごとに購読を持ち、登録と一緒に消す。Web Push で暗号化するのは space 名、状態、開くためのマシン名と端末の住所だけ。
+
 ## 経路
 
 | 経路 | 要るもの | 返すもの |
@@ -110,6 +116,10 @@ Cloudflare の Workers の無料プランでは、Durable Object を動かして
 | `POST /api/unregister-all` | Origin・JWT・登録 | 204。この利用者のすべてのブラウザの登録をなくし、このブラウザの Cookie を消す。ほかの利用者の登録と、登録を止めている状態は変えない |
 | `POST /api/browsers` | Origin・JWT・登録 | `{"browsers":[{"id","browser","registeredAt","usedAt","expiresAt","current"}]}`。この利用者の、切れていない登録の一覧。時刻は 1970 年からのミリ秒。v1.2.0 より前の登録は `browser` が null。登録の Cookie とそのハッシュは返さない |
 | `POST /api/unregister-browser` | Origin・JWT・登録 | 本文の `{"id":"…"}` の登録をなくし、204。ほかの利用者の登録の id なら、何もせずに 204。このブラウザの Cookie は消さない |
+| `POST /api/push` | Origin・JWT・登録 | 設定と公開鍵。鍵がなければ 503 `pushOff` |
+| `POST /api/push/save` | Origin・JWT・登録 | 購読と種類を保存 |
+| `POST /api/push/off` | Origin・JWT・登録 | 購読を解除 |
+| `POST /api/push/test` | Origin・JWT・登録 | テスト通知を送信 |
 | `POST /api/feedback` | Origin・JWT・登録 | multipart/form-data の `text`（1 万字まで）、添えるなら `version`・`browser`・`screen`、`image`（PNG・JPEG・GIF を 3 枚まで、1 枚 5 MiB まで）を、問い合わせのアドレスへメールで送り、204。1 人 1 時間に 10 通まで。書いた文はログに残さない |
 
 門番が断るときは、わけを `{"reason":"signIn"}` の形で返す。

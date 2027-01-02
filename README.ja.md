@@ -4,6 +4,8 @@
 
 ブラウザから [herdr-core](https://github.com/herdrdev/herdr-core) の端末を使う Web アプリ。[Herdr アプリ](https://github.com/herdrdev/herdr-app)で作った space・タブ・分割を、iPhone・iPad・PC で同じ形に開く。Cloudflare の Worker が、Cloudflare Access と登録を確かめたブラウザだけを、自分のマシンの端末につなぐ。
 
+[プッシュ通知](docs/usage.ja.md#プッシュ通知)をオンにすると、アプリを閉じていても入力待ちや完了を知らせる。通知を押すと、その端末を開く。
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-ja-dark.png">
   <img src="docs/images/overview-ja.png" alt="ブラウザから HTTPS で Cloudflare Access、Worker（Hub）、Workers VPC、Cloudflare Mesh を通り、自分のマシンの Cloudflare One Client が受けて 22 番の sshd に渡し、sshd が hc connect で herdr-core につなぐ。">
@@ -44,7 +46,7 @@
 
 - **git-graph は、開いたリポジトリの git の設定にある filter を動かす。** まだコミットしていない変更とその差分を出すために `git diff` と `git status` を動かし、git は、作業ツリーのファイルを比べる途中で、そのリポジトリの設定にある `filter.<名前>.clean` のコマンドを動かす。つまり、リポジトリの `.gitattributes` と `.git/config` を書き換えられる人は、マシンの上で自分として動くコマンドを仕込める。Herdr アプリの git-graph も同じ作りで、このアプリもそれにそろえた。**信頼しているリポジトリだけを開く。** git には `filter.*` を全部止めるワイルドカードの `-c` がなく、1 つずつ止めると git-lfs などで変わったファイルの一覧が狂うので、そのままにしている。git-graph は書き込まない。どのコマンドにも `--no-optional-locks`・`--no-ext-diff`・`--no-textconv` を付け、index も書き換えない。
 - **Hub がログインに使う鍵は、そのユーザーのシェルと同じだけのことができる。** `authorized_keys` の `restrict` は、ポート転送・エージェント転送・X11・PTY を止めるが、`command="… hc connect"` は herdr-core の API を通す（端末を開く、`machine.exec` でコマンドを動かす、ファイルを書く）。その鍵は、そのユーザーのログインとして扱う。何をどこまで絞れるかは [docs/setup.ja.md](docs/setup.ja.md) にある。
-- **秘密の値は、Worker の secret だけに置く。** SSH の秘密鍵と認証アプリの種は、リポジトリにも `wrangler.jsonc` にも、コマンドの引数にも入れない。例外は、手元の `npm run dev` に鍵のファイルから環境変数で渡す `SSH_KEY` だけ。
+- **秘密の値は、Worker の secret だけに置く。** SSH と VAPID の秘密鍵、認証アプリの種は、リポジトリにも `wrangler.jsonc` にも、コマンドの引数にも入れない。例外は、手元の `npm run dev` に鍵のファイルから環境変数で渡す `SSH_KEY` だけ。
 - Markdown の中の SVG の扱いは、まだここに書いていない。別に決める。
 
 脆弱性は、[SECURITY.ja.md](SECURITY.ja.md) のとおりに知らせる。公開の issue は立てない。

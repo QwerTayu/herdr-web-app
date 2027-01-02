@@ -4,6 +4,8 @@
 
 A web app that uses [herdr-core](https://github.com/herdrdev/herdr-core) terminals from a browser. The spaces, tabs and splits you made in the [Herdr app](https://github.com/herdrdev/herdr-app) open in the same shape on an iPhone, an iPad or a computer. A Cloudflare Worker connects only the browsers that passed Cloudflare Access and browser registration to the terminals on your own machines.
 
+Optional [push notifications](docs/usage.md#push-notifications) tell you when an agent needs input or finishes, even with the app closed. Tap a notification to open the terminal.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-en-dark.png">
   <img src="docs/images/overview-en.png" alt="A browser connects over HTTPS to Cloudflare Access, then to the Worker (the Hub), which goes through Workers VPC and Cloudflare Mesh to the Cloudflare One Client on your machine, which passes it to sshd on port 22, which runs hc connect into herdr-core.">
@@ -44,7 +46,7 @@ The steps are in [docs/setup.md](docs/setup.md): joining a machine to Cloudflare
 
 - **git-graph runs the filters configured in the repository you open.** To show the uncommitted changes and their diffs it runs `git diff` and `git status`, and git runs a `filter.<name>.clean` command from that repository's configuration as part of comparing a working-tree file. Anyone who can write the repository's `.gitattributes` and `.git/config` can therefore run a command as you on the machine. The Herdr app's own git-graph works the same way, and this app does the same: **open only repositories you trust.** git has no wildcard `-c` that turns off every `filter.*`, and turning them off one by one breaks the changed-file list for git-lfs and the like, so they stay on. git-graph never writes: every command carries `--no-optional-locks`, `--no-ext-diff` and `--no-textconv`, and the index is not written.
 - **The key the Hub logs in with can do as much as that user's shell.** `restrict` in `authorized_keys` turns off port forwarding, agent forwarding, X11 and a PTY, but `command="… hc connect"` still gives the whole herdr-core API: opening terminals, running commands with `machine.exec`, and writing files. Treat the key as a login for that user. [docs/setup.md](docs/setup.md) says what to narrow and how.
-- **Secrets live only in the Worker's secret store.** The SSH private key and the authenticator secret are never in the repository, in `wrangler.jsonc` or in a command's arguments. The one exception is `SSH_KEY` for `npm run dev` on your own machine, read from the key file into the environment.
+- **Secrets live only in the Worker's secret store.** The SSH and VAPID private keys and the authenticator secret are never in the repository, in `wrangler.jsonc` or in a command's arguments. The one exception is `SSH_KEY` for `npm run dev` on your own machine, read from the key file into the environment.
 - How Markdown handles SVG is not written here yet. It is being decided separately.
 
 Report a vulnerability as [SECURITY.md](SECURITY.md) says. Do not open a public issue for one.

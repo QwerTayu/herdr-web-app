@@ -25,6 +25,12 @@ Only in the installed app:
 
 **Removing the registration does not remove the icon.** When you stop using it, remove the registration inside the app first, then delete the icon. Delete the icon first and the registration alone stays in the Hub for up to 30 days. Another browser can clear it with Remove on its row under Settings > Browsers.
 
+## Push notifications
+
+On iPhone or iPad, choose **Add to Home Screen** from Safari’s Share menu. Open the app from the Home Screen and register there. In **Settings**, open **Notices**, choose **Turn on** and allow notifications. Use **Send a test** to check delivery. Only **Waiting for input** starts on. Enable **Finished** in each browser where you want it.
+
+The Hub checks about once a minute, even while you use the app or have it closed. Your lock screen may show the space name and status. Tap to open the terminal or return to the list if it is gone. **Turn off** stops delivery to this browser. Removing the registration or letting it expire also stops delivery.
+
 ## The screen
 
 Each machine's herdr-core holds the Herdr app's layout. The browser reads every machine's layout and lays them out as one. Change the layout in the app and the browser follows at once. The browser never writes the layout document. To add something, ask the app, or start a terminal with a label the app picks up (see "Adding with +" below).

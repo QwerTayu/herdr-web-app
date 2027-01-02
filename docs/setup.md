@@ -258,6 +258,16 @@ Some things worth knowing before you register a second device:
 - To install it on a home screen, follow "[Install it as an app](usage.md#install-it-as-an-app)" in docs/usage.md. On an iPhone the app is a separate browser and needs its own registration.
 - On a shared computer, when you finish, open Settings, the gear button beside "Herdr" at the top of the terminal list, and under Browsers press Remove on this browser's row. It logs you out of Access too. Anything typed in that browser runs in your terminals, so keep sensitive work for your own devices. See "[The three gates](hub.md#the-three-gates)" in docs/hub.md.
 
+## Push notifications (optional)
+
+For an existing deployment, copy the per-minute `triggers.crons`, the `WATCHER` binding and the `v3` migration from `wrangler.example.jsonc`. Keep earlier migrations and deploy as in step 11.
+
+Generate the signing key once and pipe it directly to the Worker’s secret store. If you replace it, turn notifications off and back on in each browser. Without this key, the rest of the app still works.
+
+```sh
+node tools/vapid-key.ts | npx wrangler secret put VAPID_PRIVATE_KEY
+```
+
 ## Receive feedback (optional)
 
 Settings > Feedback mails the text and up to three images to an address you choose. Replies are not received. Without this setup the screen just says "Feedback isn't set up on this Hub.", and nothing else changes.

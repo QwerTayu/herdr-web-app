@@ -258,6 +258,16 @@ npx wrangler deploy
 - ホーム画面に入れるときは、[docs/usage.ja.md](usage.ja.md) の「[アプリとして入れる](usage.ja.md#アプリとして入れる)」に従う。iPhone では、アプリは別のブラウザなので、それ自身の登録が要る。
 - 共用の PC では、使い終わったら、端末の一覧の上、「Herdr」の右にある Settings（歯車の絵のボタン）を開き、Browsers で、このブラウザの行の Remove を押す。Access からもログアウトする。そのブラウザで打ったものはそのまま端末で動くので、大事な操作は自分の端末でする。詳しくは [docs/hub.ja.md](hub.ja.md) の「[門番](hub.ja.md#門番)」。
 
+## プッシュ通知を使う（使うときだけ）
+
+すでに運用している場合は、`wrangler.example.jsonc` から毎分の `triggers.crons`、`WATCHER` のバインディング、`v3` の migration を設定に足し、手順 11 のとおりにデプロイする。既存の migration は残す。
+
+次のコマンドで署名鍵を一度だけ作り、直接 Worker の secret に渡す。鍵を取り替えたときは、各ブラウザで通知をオフにしてからオンにし直す。鍵を登録しなければ、通知以外はそのまま使える。
+
+```sh
+node tools/vapid-key.ts | npx wrangler secret put VAPID_PRIVATE_KEY
+```
+
 ## フィードバックを受け取る（使うときだけ）
 
 画面の Settings の Feedback から、書いた文と画像（3 枚まで）が、決めたアドレスにメールで届く。返信は受けない。設定しなければ、画面は「Feedback isn't set up on this Hub.」と出すだけで、ほかは変わらない。
