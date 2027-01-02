@@ -83,6 +83,9 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
   const [notice, setNotice] = useState<string | null>(null);
   const probe = useMemo(() => new PathProbe(setNotice), []);
   const seq = useRef(0);
+  /** 確かめているか、知らせを出しているパスを押した端末。 */
+  const asked = useRef<Pane | null>(null);
+  const { opened } = useStore(workspace.state);
 
   useEffect(
     () => () => {
@@ -91,6 +94,15 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
     },
     [probe],
   );
+
+  // その端末が見えなくなったら、確かめも知らせもやめる。あとで別の画面に突然出さない。
+  useEffect(() => {
+    if (!asked.current) return;
+    if (opened?.kind === "view" && [...opened.panes.values()].includes(asked.current)) return;
+    asked.current = null;
+    seq.current++;
+    probe.cancel();
+  }, [opened, probe]);
 
   const close = (pane?: Pane) => {
     seq.current++;
@@ -107,6 +119,7 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
     return workspace.panes.onOpenPath((pane, rawPaths) => {
       if (overlayRef.current !== null) return;
       const id = seq.current;
+      asked.current = pane;
       const { machine, address } = pane.target;
       const on = remoteOf(address);
       const terminal = listed(pane.target);
@@ -126,6 +139,7 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
         });
         if (!found || seq.current !== id || overlayRef.current !== null) return;
 
+        asked.current = null;
         before.current = focusBefore;
         const knownMac = workspace.hosts.peekIsMac(machine, on);
         const next: ChoiceState = { kind: "choice", machine, on, path: found.path, pathKind: found.kind, isMac: knownMac, pane };

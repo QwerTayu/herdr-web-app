@@ -679,6 +679,23 @@ describe.skipIf(!existsSync(CHROME))("端末のパスから開き方を選ぶ小
     await shoot("iphone-missing-notice");
   });
 
+  test("iPhone: 確かめている間に一覧へ戻ったら、あとから窓も知らせも出さない", async () => {
+    let release!: () => void;
+    statGate = new Promise((resolve) => (release = resolve));
+    await openPage(DEVICES.iphone, "ios");
+    const { x, y } = await cellPoint(1, 5);
+    await page.touchscreen.tap(x, y);
+    await until(() => execs.length >= 1);
+    await page.waitForSelector(".made .notice");
+    await page.locator(".bar .back").click();
+    await page.waitForSelector('.workspace[data-view="list"]');
+    await page.waitForFunction(() => document.querySelector(".made .notice") === null);
+    release();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await page.$(".dialog.open-choice")).toBeNull();
+    expect(await page.$(".made .notice")).toBeNull();
+  });
+
   test("iPhone: 長い名前でも、開けなかった知らせは 1 行に収まる", async () => {
     terminalOutput = `$ ls\r\n${"QUJD".repeat(20)}/${"eHl6".repeat(220)}\r\n./docs\r\n$ `;
     await openPage(DEVICES.iphone, "ios");
