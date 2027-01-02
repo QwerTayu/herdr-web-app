@@ -1,3 +1,5 @@
+import { findTerminal, type Place } from "./overview.ts";
+import { unsubscribe } from "./push.ts";
 import { forgetAgentChecks } from "./agents.ts";
 import { FeedbackDraft, type FeedbackResult } from "./feedback-draft.ts";
 import {
@@ -109,6 +111,35 @@ export class App {
     void this.#load();
   }
 
+  #pending: Place | null = null;
+  #removingPush: Promise<unknown> | undefined;
+
+  openPush(place: Place): void {
+    this.#pending = place;
+    this.#touched();
+    this.wake();
+    this.#openPending();
+  }
+
+  #openPending(): void {
+    const state = this.#state.get();
+    const place = this.#pending;
+    if (!place || state.kind !== "ready") return;
+    const { workspace } = state;
+    const { sources } = workspace.state.get();
+    const machine = workspace.machines.find(({ name }) => name === place.machine);
+    const source = sources.find(({ name }) => name === place.machine);
+    if (machine && (!machine.listed || !source?.layout)) return;
+    this.#pending = null;
+    const found = findTerminal(sources, place);
+    if (source?.terminals.some(({ address, state }) => address === place.address && state === "live") && found) {
+      workspace.openTerminal(found);
+    } else {
+      forgetSelection();
+      workspace.follow(null);
+    }
+  }
+
   get state(): Readable<AppState> {
     return this.#state;
   }
@@ -155,6 +186,7 @@ export class App {
       this.#unregistering = null;
       // 先に端末の中身を捨てる。「戻る」で、ブラウザが取っておいたページが出ることがある。
       this.#barred({ kind: "registrationNeeded" });
+      await this.#removingPush;
       signOut();
     } else if (reply.kind === "signInNeeded") {
       this.#barred(reply, { ...reply, unregistering: browsers });
@@ -315,6 +347,7 @@ export class App {
       const reply = await fetchMachines();
       if (this.#state.get().kind === "ready") return;
       if (reply.kind === "registrationNeeded") {
+        void unsubscribe().catch(() => {});
         forgetLast();
         forgetAgentChecks();
       }
@@ -329,8 +362,13 @@ export class App {
       // 隠れている間に送り終えたら、次に調べるのを待たずに切る。
       workspace.panes.sendingTo.subscribe(() => this.#rest());
       this.#state.set(ready);
-      resumeLast();
+      workspace.state.subscribe(() => {
+        if (this.#pending) queueMicrotask(() => this.#openPending());
+      });
+      if (this.#pending) forgetSelection();
+      else resumeLast();
       this.#follow(true);
+      this.#openPending();
     } catch {
       this.#state.set({ kind: "unreachable" });
       this.#retry = setTimeout(() => void this.#load(), retryDelay(this.#failures++));
@@ -359,7 +397,10 @@ export class App {
     }
     state.workspace.dispose();
     this.#state.set(screen);
-    if (signsOut) signOut();
+    if (why.kind === "registrationNeeded") {
+      this.#removingPush = unsubscribe().catch(() => {});
+      if (signsOut) void this.#removingPush.then(signOut);
+    }
   }
 
   /** 履歴にある端末を開く。なければ一覧に戻る。 */

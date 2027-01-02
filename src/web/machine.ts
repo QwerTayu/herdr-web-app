@@ -59,6 +59,12 @@ export class Machine {
   readonly name: string;
   readonly #barred: (why: Barred) => void;
   readonly #state = new Store<MachineState>({ kind: "connecting" });
+  #listed = false;
+
+  get listed(): boolean {
+    return this.#listed;
+  }
+
   readonly #terminals = new Store<readonly Terminal[]>([]);
   readonly #layout = new Store<MachineLayout | null>(null);
   readonly #listeners = new Set<(event: TerminalEvent) => void>();
@@ -199,7 +205,10 @@ export class Machine {
       if (event.name === LAYOUT_DOCUMENT && event.machine === null) void layout.refresh();
       return;
     }
-    if (event.kind === "snapshot") void layout.refresh();
+    if (event.kind === "snapshot") {
+      this.#listed = true;
+      void layout.refresh();
+    }
     this.#terminals.set(applyEvent(this.#terminals.get(), event));
     for (const listener of [...this.#listeners]) listener(event);
   }
@@ -242,6 +251,7 @@ export class Machine {
    * 接続のほうも閉じて、つないでいる端末に切れたことをすぐ伝え、遅れて届くものを捨てる。
    */
   #release(): void {
+    this.#listed = false;
     for (const timer of this.#timers) clearTimeout(timer);
     this.#timers = [];
     const line = this.#line;

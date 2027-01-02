@@ -1,3 +1,4 @@
+import { PushSettings } from "./PushSettings.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App } from "../app.ts";
 import type { Browsers, RegisteredBrowser } from "../hub.ts";
@@ -11,7 +12,6 @@ import { Icon } from "./Icon.tsx";
 import { Ask } from "./Registration.tsx";
 
 // 設定の窓。区画を左に並べ、右に中身を出す。狭い画面では、下から出る全面のシートにし、区画は上に横に並べる。
-// Browsers のほかは、このブラウザだけの設定（preferences.ts）。
 
 /** 一覧の見出しの、題のすぐ右に置く、開くボタンと窓。 */
 export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
@@ -43,6 +43,13 @@ const SECTIONS = [
 type Section = (typeof SECTIONS)[number]["key"];
 
 function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close: () => void }) {
+  useEffect(() => {
+    const clicked = ({ data }: MessageEvent) => {
+      if (data?.kind === "push" && data.machine && data.address) close();
+    };
+    navigator.serviceWorker?.addEventListener("message", clicked);
+    return () => navigator.serviceWorker?.removeEventListener("message", clicked);
+  }, [close]);
   const [section, setSection] = useState<Section>("browsers");
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => root.current?.focus({ preventScroll: true }), []);
@@ -94,7 +101,12 @@ function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close
                 <BrowserList app={app} />
               </>
             )}
-            {section === "notices" && <NoticePlace />}
+            {section === "notices" && (
+              <>
+                <PushSettings />
+                <NoticePlace />
+              </>
+            )}
             {section === "text" && <TextSize />}
             {section === "about" && <About />}
             {section === "feedback" && <Feedback app={app} />}
@@ -237,7 +249,7 @@ function NoticePlace() {
   const place = useStore(alertsPlace);
   return (
     <>
-      <h3 id="settings-notices">Where notices appear</h3>
+      <h3 id="settings-notices">Where notices appear in the app</h3>
       <div class="place-choices" role="radiogroup" aria-labelledby="settings-notices">
         {PLACES.map(({ value, label }) => (
           <label key={value} class="place-choice">

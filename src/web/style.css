@@ -3447,6 +3447,65 @@ small {
   margin-top: 8px;
 }
 
+.push-settings {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.push-settings :is(p, ol) {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--sub);
+}
+
+.push-settings ol {
+  padding-left: 22px;
+}
+
+.push-settings :is(button, label) {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.push-settings button {
+  color: var(--link);
+  font-weight: 600;
+}
+
+.push-settings button.enable {
+  background: var(--accent);
+  color: white;
+}
+
+.push-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.push-settings input {
+  appearance: none;
+  margin: 0;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: radial-gradient(circle at 13px center, white 10px, transparent 11px) var(--input);
+  cursor: pointer;
+}
+
+.push-settings input:checked {
+  background: radial-gradient(circle at 31px center, white 10px, transparent 11px) var(--accent);
+}
+
+.push-settings input:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 3px;
+}
+
 /* 知らせの場所。押せる札に、帯が出る場所の絵を入れる。 */
 .place-choices {
   display: grid;

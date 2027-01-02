@@ -1052,3 +1052,29 @@ describe("開いている端末と、ブラウザの履歴", () => {
     expect(browserHistory.state).toBe("list");
   });
 });
+
+test("通知を一覧が届いてから開き、なくなった端末や知らないマシンなら一覧に戻る", async () => {
+  const app = await start();
+  const { workspace } = readyOf(app);
+  app.openPush({ machine: "box", address: "t2" });
+  expect(workspace.panes.active).toBeNull();
+  hub.sockets[0]!.open();
+  await settle();
+  expect(workspace.panes.active?.target.address).toBe("t2");
+  app.openPush({ machine: "box", address: "t3" });
+  expect(workspace.state.get().opened).toBeNull();
+  app.openPush({ machine: "box", address: "t1" });
+  expect(workspace.panes.active?.target.address).toBe("t1");
+  app.openPush({ machine: "unknown", address: "t1" });
+  expect(workspace.state.get().opened).toBeNull();
+});
+
+test("このブラウザの登録を外すと、ログアウト前に購読も外す", async () => {
+  const { app } = await startReady();
+  const unsubscribe = vi.fn(async () => true);
+  const getSubscription = async () => ({ unsubscribe });
+  const getRegistration = async () => ({ pushManager: { getSubscription } });
+  vi.stubGlobal("navigator", { serviceWorker: { getRegistration } });
+  await app.unregister("this");
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});

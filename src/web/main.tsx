@@ -1,3 +1,4 @@
+import { listenForPush } from "./push.ts";
 import { render } from "preact";
 import { App } from "./app.ts";
 import { followComposition } from "./composition.ts";
@@ -9,4 +10,6 @@ import { followVisualViewport, followWidth } from "./viewport.ts";
 inlineTouchIcon();
 followVisualViewport(document.documentElement);
 followComposition();
-render(<AppView app={new App(followWidth())} />, document.body);
+const app = new App(followWidth());
+listenForPush((place) => app.openPush(place));
+render(<AppView app={app} />, document.body);
