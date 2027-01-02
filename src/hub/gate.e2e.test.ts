@@ -922,6 +922,8 @@ test("購読は同じ人の登録し直しで引き継ぎ、登録と一緒に�
     blocked: true,
     done: false,
   };
+  const unknown = await post("/api/push/save", { cookie, body: { ...body, endpoint: "https://push.example.com/test" } });
+  expect([unknown.status, await unknown.json()]).toEqual([400, { reason: "pushServiceUnknown" }]);
   expect((await post("/api/push/save", { cookie, body })).status).toBe(200);
   const next = await newBrowser({ cookie });
   expect(await (await post("/api/push", { cookie: next })).json()).toMatchObject({ settings: { blocked: true, done: false } });

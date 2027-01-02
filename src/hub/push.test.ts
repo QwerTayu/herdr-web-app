@@ -29,7 +29,7 @@ test("RFC 8291 付録 A のヘッダーと暗号文になる", async () => {
 });
 
 test("送り先のホスト、ポートと鍵を確かめる", async () => {
-  for (const host of ["web.push.apple.com", "fcm.googleapis.com", "a.push.services.mozilla.com", "a.notify.windows.com"]) {
+  for (const host of ["web.push.apple.com", "fcm.googleapis.com", "jmt17.google.com", "a.push.services.mozilla.com", "a.notify.windows.com"]) {
     const endpoint = "https://" + host + "/test";
     expect(await destination({ ...to, endpoint }, origin)).toEqual({ ...to, endpoint });
   }

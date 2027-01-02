@@ -1,10 +1,10 @@
-import { destination, sendPush, vapid } from "./push.ts";
 import { readSignIn, type SignIn } from "./access.ts";
 import { ConfigError, readGateConfig } from "./config.ts";
 import { cookieFor, EXPIRED_COOKIE, hashOf, newToken, readTokenHash } from "./cookie.ts";
 import { FEEDBACK_LIMITS, type FeedbackConfig, feedbackEmail, readFeedback, readFeedbackConfig } from "./feedback.ts";
 import { gateOf } from "./gate.ts";
 import type { Admit, Env, Route } from "./hub.ts";
+import { type Destination, destination, isPushService, sendPush, vapid } from "./push.ts";
 import { refuse, refuseWhileLocked } from "./refusal.ts";
 
 /** 本番の門番。Origin と Access の JWT と、登録済みの Cookie を確かめる。 */
@@ -130,6 +130,7 @@ function feedbackConfigOf(env: Env): FeedbackConfig | null {
   }
 }
 
+/** プッシュ通知の設定を読む、保存する、消す、試しに 1 通送る。登録済みのブラウザの、自分の分だけを扱う。 */
 function push(action: "settings" | "save" | "off" | "test"): Route {
   return async (request, env) => {
     const visitor = await identify(request, env);
@@ -139,9 +140,13 @@ function push(action: "settings" | "save" | "off" | "test"): Route {
     if (!hash || (await gate.ownerOf(hash)) !== visitor.subject) return refuse("register");
     const keys = await vapid(env.VAPID_PRIVATE_KEY);
     if (!keys && action !== "off") return refuse("pushOff");
-    const change =
-      action === "save" ? await destination(await readBody(request), new URL(request.url).origin) : action === "off" ? null : undefined;
-    if (action === "save" && !change) return refuse("badRequest");
+    let change: Destination | null | undefined = action === "off" ? null : undefined;
+    if (action === "save") {
+      const body = await readBody(request);
+      if (typeof body.endpoint === "string" && !isPushService(body.endpoint)) return refuse("pushServiceUnknown");
+      change = await destination(body, new URL(request.url).origin);
+      if (!change) return refuse("badRequest");
+    }
     const current = await gate.subscription(hash, visitor.subject, change);
     if (!current) return refuse("register");
     const { to } = current;

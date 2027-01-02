@@ -19,16 +19,19 @@ const publicKey = (bytes: Uint8Array) => crypto.subtle.importKey("raw", bytes, e
 
 // URL は既定のポートを消すので、元の文字列でホストの終わりまで確かめる。
 const service =
-  /^https:\/\/(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)+(?:push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com))\/[^\s#\\]+$/i;
+  /^https:\/\/(?:fcm\.googleapis\.com|jmt17\.google\.com|(?:[a-z0-9-]+\.)+(?:push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com))\/[^\s#\\]+$/i;
 
+/** ブラウザを作る会社のプッシュサービスか。ほかの宛先には、Hub から送らない。 */
+export const isPushService = (endpoint: string) => endpoint.length <= 4096 && service.test(endpoint);
+
+/** 画面が送ってきた購読。読めなければ null。 */
 export async function destination(
   { endpoint, p256dh, auth, blocked, done }: Record<string, unknown>,
   origin: string,
 ): Promise<Destination | null> {
   if (
     typeof endpoint !== "string" ||
-    endpoint.length > 4096 ||
-    !service.test(endpoint) ||
+    !isPushService(endpoint) ||
     typeof blocked !== "boolean" ||
     typeof done !== "boolean" ||
     typeof p256dh !== "string" ||
