@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-02
+
 ### Added
 
 - Push notifications tell you when an agent waits for input, even when the app is closed. Turn them on in each browser under **Settings**, **Notices**. **Finished** can be turned on too. Tap a notification to open the terminal. On iPhone and iPad, this needs the app added to the Home Screen. The Hub checks your machines about once a minute, and only when this is set up. An existing deployment needs the steps in [docs/setup.md](docs/setup.md).
