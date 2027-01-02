@@ -135,7 +135,7 @@ export function choicesFor(path: AbsolutePath, isMac: boolean, kind: PathKind, h
 /**
  * マシンにそのパスがあるかを `stampOf`（1 回の `machine.exec`）で確かめる。
  * ふつうのファイル（読み取り権限がないものを含む）なら `"file"`、フォルダなら `"folder"`、
- * ないパスや通信できないときは `null` を返す。
+ * 存在しないか通常のファイルでなければ null。通信の失敗は呼び出し元で知らせる。
  */
 export async function checkPathKind(call: Call, file: FilePlace): Promise<PathKind | null> {
   try {
@@ -145,8 +145,9 @@ export async function checkPathKind(call: Call, file: FilePlace): Promise<PathKi
     if (error instanceof FileError) {
       if (error.problem === "folder") return "folder";
       if (error.problem === "denied") return "file";
+      if (error.problem === "missing" || error.problem === "notFile") return null;
     }
-    return null;
+    throw error;
   }
 }
 
@@ -157,46 +158,76 @@ export type ResolvedTarget = {
 
 /**
  * 端末のパスを押したときに、ホーム解決・絶対パス化・存在確認を行う。
- * 確かめている間に二重に押されても、`machine.exec` を重ねて呼ばず無視する。
+ * 同じ行き先の連打だけを無視し、別の行き先を押したら前の返事を捨てる。
  */
 export class PathProbe {
-  #activeId: number | null = null;
-  #seq = 0;
+  #active: { key: string } | null = null;
+  #timer?: ReturnType<typeof setTimeout>;
+  readonly #notice: ((message: string | null) => void) | undefined;
+
+  constructor(notice?: (message: string | null) => void) {
+    this.#notice = notice;
+  }
 
   get busy(): boolean {
-    return this.#activeId !== null;
+    return this.#active !== null;
   }
 
   cancel(): void {
-    this.#seq++;
+    this.#active = null;
+    clearTimeout(this.#timer);
+    this.#notice?.(null);
   }
 
   async probe(
     rawPaths: readonly string[],
     options: {
+      readonly machine?: string;
       readonly cwd: string | null;
       readonly on: string | null;
       readonly call: Call;
       readonly readHome: () => Promise<AbsolutePath | null>;
     },
   ): Promise<ResolvedTarget | null> {
-    if (this.#activeId !== null) return null;
-    const id = ++this.#seq;
-    this.#activeId = id;
+    const first = rawPaths[0];
+    if (!first) return null;
+    const key = JSON.stringify([options.machine, options.on, options.cwd, first]);
+    if (this.#active?.key === key) return null;
+    this.cancel();
+    const request = { key };
+    this.#active = request;
+    const name = first.split("/").at(-1) || first;
+    if (this.#notice) this.#timer = setTimeout(() => this.#notice?.(`Checking ${name}…`), 500);
+    let message: string | null = null;
     try {
-      const home = rawPaths.some((raw) => raw.startsWith("~/")) ? await options.readHome() : null;
-      if (this.#seq !== id) return null;
-      // 長い候補から順に、マシンにあるものを探す。プログラムが折り返したパスは、つないだものが先に来る。
+      let home: AbsolutePath | null | undefined;
       for (const rawPath of rawPaths) {
-        const resolved = resolveTerminalPath(rawPath, { cwd: options.cwd, home });
+        if (rawPath.startsWith("~/") && home === undefined) {
+          home = await options.readHome();
+          if (this.#active !== request) return null;
+          if (!home) message = `Can't check ${name}`;
+        }
+        const resolved = resolveTerminalPath(rawPath, { cwd: options.cwd, home: home ?? null });
         if (!resolved) continue;
         const kind = await checkPathKind(options.call, { path: resolved, on: options.on });
-        if (this.#seq !== id) return null;
-        if (kind) return { path: resolved, kind };
+        if (this.#active !== request) return null;
+        if (kind) {
+          message = null;
+          return { path: resolved, kind };
+        }
       }
+      message ??= `Can't find ${name}`;
+      return null;
+    } catch {
+      message = `Can't check ${name}`;
       return null;
     } finally {
-      if (this.#activeId === id) this.#activeId = null;
+      if (this.#active === request) {
+        this.#active = null;
+        clearTimeout(this.#timer);
+        this.#notice?.(message);
+        if (message && this.#notice) this.#timer = setTimeout(() => this.#notice?.(null), 3000);
+      }
     }
   }
 }

@@ -271,6 +271,46 @@ describe("checkPathKind と PathProbe", () => {
     truncated: false,
   });
 
+  test("別のパスを先に開き、遅れた答えは捨てる", async () => {
+    const probe = new PathProbe();
+    const options = { cwd: "/", on: null, readHome: async () => null };
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const first = probe.probe(["/a"], { ...options, call: async () => { await gate; return execReply("1 2 3"); } });
+    const next = await probe.probe(["/b"], { ...options, call: async () => execReply("1 2 3") });
+    release();
+    expect(next?.path).toBe("/b");
+    expect(await first).toBeNull();
+  });
+
+  test("遅い確認を知らせ、不在と通信失敗を分けて知らせたあと消す", async () => {
+    vi.useFakeTimers();
+    try {
+      const notice = vi.fn();
+      const probe = new PathProbe(notice);
+      const options = { cwd: "/", on: null, readHome: async () => null };
+      const pending = probe.probe(["/a.png"], { ...options, call: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return execReply("", 10);
+      } });
+      await vi.advanceTimersByTimeAsync(499);
+      expect(notice).not.toHaveBeenCalledWith("Checking a.png…");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(notice).toHaveBeenLastCalledWith("Checking a.png…");
+      await vi.advanceTimersByTimeAsync(300);
+      await pending;
+      expect(notice).toHaveBeenLastCalledWith("Can't find a.png");
+      await probe.probe(["/b"], { ...options, call: async () => { throw new Error("offline"); } });
+      expect(notice).toHaveBeenLastCalledWith("Can't check b");
+      await probe.probe(["/c"], { ...options, call: async () => ({ ...execReply(""), timed_out: true }) });
+      expect(notice).toHaveBeenLastCalledWith("Can't check c");
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(notice).toHaveBeenLastCalledWith(null);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("stampOf の結果からファイル・フォルダ・不在・失敗を見分ける", async () => {
     const seen: { method: string; params: object }[] = [];
     const responses = new Map<string, { code: number; stdout: string }>([
@@ -294,7 +334,7 @@ describe("checkPathKind と PathProbe", () => {
     expect(await checkPathKind(call, { path: path("/home/me/secret.txt"), on: null })).toBe("file");
     expect(await checkPathKind(call, { path: path("/home/me/missing.txt"), on: null })).toBeNull();
     expect(await checkPathKind(call, { path: path("/home/me/pipe"), on: null })).toBeNull();
-    expect(await checkPathKind(call, { path: path("/home/me/offline.txt"), on: null })).toBeNull();
+    await expect(checkPathKind(call, { path: path("/home/me/offline.txt"), on: null })).rejects.toThrow();
 
     expect(seen).toHaveLength(6);
     expect((seen[1]?.params as { on?: string }).on).toBe("box2");

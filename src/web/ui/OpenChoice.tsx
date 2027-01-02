@@ -78,7 +78,8 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
   const wide = useStore(workspace.wide);
   /** 閉じたときにフォーカスを戻す先。 */
   const before = useRef<HTMLElement | null>(null);
-  const probe = useMemo(() => new PathProbe(), []);
+  const [notice, setNotice] = useState<string | null>(null);
+  const probe = useMemo(() => new PathProbe(setNotice), []);
   const seq = useRef(0);
 
   useEffect(
@@ -102,8 +103,8 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
 
   useEffect(() => {
     return workspace.panes.onOpenPath((pane, rawPaths) => {
-      if (overlayRef.current !== null || probe.busy) return;
-      const id = ++seq.current;
+      if (overlayRef.current !== null) return;
+      const id = seq.current;
       const { machine, address } = pane.target;
       const on = remoteOf(address);
       const terminal = listed(pane.target);
@@ -112,6 +113,7 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
 
       void (async () => {
         const found = await probe.probe(rawPaths, {
+          machine: machine.name,
           cwd,
           on,
           call: callOn(machine),
@@ -158,6 +160,10 @@ export function useOpenChoice(workspace: Workspace): OpenChoiceControl {
         />
       ) : overlay?.kind === "viewer" ? (
         <OverlayViewer state={overlay} sheet={!wide} onClose={() => close(overlay.pane)} />
+      ) : notice ? (
+        <div class="made" style={{ pointerEvents: "none" }}>
+          <div class="notice" role="status" style={{ overflowWrap: "anywhere" }}>{notice}</div>
+        </div>
       ) : null,
   };
 }

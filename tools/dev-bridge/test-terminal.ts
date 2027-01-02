@@ -47,7 +47,7 @@ const READ_ONLY_EXECS: readonly (readonly string[])[] = [
 ];
 
 /** ほかの端末につなぐ呼び出しと、読むだけではない呼び出しを、core に届く前に止める。 */
-export function guarded(address: string, onViolation: (what: string) => void): Connect {
+export function guarded(address: string, onViolation: (what: string) => void, checks: readonly string[] = []): Connect {
   return (receive, closed) => {
     const link = localCore(receive, closed);
     const decoder = new FrameDecoder();
@@ -63,6 +63,8 @@ export function guarded(address: string, onViolation: (what: string) => void): C
         if (method === "terminal.attach" && params.terminal === address) continue;
         // 一覧が space の worktree を見分けるために聞く、読むだけの git。argv がそのまま同じものだけを通す。
         if (method === "machine.exec" && READ_ONLY_EXECS.some((argv) => JSON.stringify(argv) === JSON.stringify(params.argv))) continue;
+        // パスのタップで使う存在確認と OS 判定は引数・接続先を含めて照合する。
+        if (method === "machine.exec" && checks.includes(JSON.stringify(params))) continue;
         if (method === "terminal.put_begin" && params.terminal === address) transfers.add(params.transfer);
         if (/^terminal\.put_(begin|chunk|finish|abort)$/.test(method) && transfers.has(params.transfer)) continue;
         throw new Error(`${method} ${JSON.stringify(params)}`);

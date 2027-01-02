@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer, { type Page, type Viewport } from "puppeteer-core";
+import { type Call, readAbsolutePath, run as runMachine, stampOf } from "../../src/protocol/index.ts";
 import { builtPage, startBridge } from "./bridge.ts";
 import { CHROME, DEVICES, dropFiles, FAKE_KEYBOARD, keyboardView } from "./chrome.ts";
 import { asleep, type Connect, coreIsRunning } from "./machines.ts";
@@ -25,11 +26,24 @@ writeFileSync(
   `perl -e 'for $i (1..9000) { printf "\\033[38;5;%dm%s\\033[0m\\n", $i % 256, "x" x 220 } print "BIG-" . "END\\n"'\n`,
 );
 
+// 実際には実行せず、テスト用の 2 ファイルについて許す呼び出しだけを記録する。
+const checks: string[] = [];
+const record: Call = async (_method, params) => {
+  checks.push(JSON.stringify(params));
+  return { code: 0, stdout: btoa("1"), stderr: "", timed_out: false, truncated: false };
+};
+for (const name of ["big.sh", "absent.png"]) {
+  const path = readAbsolutePath(join(cwd, name));
+  assert.ok(path);
+  await stampOf(record, { path, on: null });
+}
+await runMachine(record, null, ["uname", "-s"]);
+
 const violations: string[] = [];
 /** core から画面に届いたバイト数。 */
 let received = 0;
 const local: Connect = (receive, closed) => {
-  const connect = guarded(terminal.address, (what) => violations.push(what));
+  const connect = guarded(terminal.address, (what) => violations.push(what), checks);
   return connect((bytes) => {
     received += bytes.length;
     receive(bytes);
@@ -356,7 +370,7 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
       await shoot(`${name}-6-keyboard`);
       await page.evaluate("showKeyboard(null, 0)");
       await until("元に戻る", () => terminal.size(), ({ rows }) => rows === before.rows);
-      assert.notEqual(await page.evaluate("document.activeElement?.tagName"), "TEXTAREA", "キーボードが消えても、欄がフォーカスされたまま");
+      await until("欄を離れる", () => page.evaluate(() => document.activeElement?.tagName), (tag) => tag !== "TEXTAREA");
       // 人と同じく、端末を触ってから外付けのキーで打つ。
       await page.tap(".xterm-screen");
       return `${before.rows} 行 → ${during.rows} 行`;
@@ -371,6 +385,29 @@ async function testDevice(name: string, viewport: Viewport): Promise<void> {
     await until("元に戻る", () => terminal.size(), ({ cols, rows }) => cols === before.cols && rows === before.rows);
     return `${before.cols}x${before.rows} → ${after.cols}x${after.rows}`;
   });
+
+  if (touch) {
+    await step("OSC 8 の文字と少し右をタップして開き、ないパスでは知らせが出る", async () => {
+      await run("clear; printf '\\033]8;;big.sh\\007source\\033]8;;\\007\\n\\n./absent.png\\n'");
+      await untilShown(/^source$/m);
+      await until("下線が 2 本", () => page.$$(".term-links i").then((bars) => bars.length), (n) => n === 2);
+      const tap = async (index: number, outside = false) => {
+        const box = await page.$$eval(".term-links i", (bars, i) => bars[i]!.getBoundingClientRect().toJSON(), index);
+        await page.touchscreen.tap(outside ? box.right + 8 : box.left + 4, box.top + box.height / 2);
+      };
+      for (const outside of [false, true]) {
+        await tap(0, outside);
+        await page.waitForSelector(".choice-path");
+        assert.equal(await page.$eval(".choice-path", (node) => node.getAttribute("title")), join(cwd, "big.sh"));
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(".choice-path", { hidden: true });
+      }
+      await tap(1);
+      await until("不在の知らせ", () => page.$$eval(".made .notice", (nodes) => nodes.map((n) => n.textContent)),
+        (texts) => texts.includes("Can't find absent.png"));
+      await page.tap(".xterm-screen");
+    });
+  }
 
   await step("再読み込みしても、同じ端末に戻る", async () => {
     await run("clear; echo before-reload");
