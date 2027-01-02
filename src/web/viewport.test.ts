@@ -11,7 +11,7 @@ function setup() {
   class Field { blur = vi.fn(); }
   const field = new Field();
   const orientation = new EventTarget();
-  const view = Object.assign(new EventTarget(), { scale: 1, height: 450, offsetTop: 0 });
+  const view = Object.assign(new EventTarget(), { scale: 1, width: 390, height: 450, offsetTop: 0 });
   const win = Object.assign(new EventTarget(), { visualViewport: view, screen: { orientation } });
   const doc = Object.assign(new EventTarget(), { activeElement: field });
   vi.stubGlobal("window", win);
@@ -35,19 +35,34 @@ test.each(["orientationchange", "change", "resize", "pageshow", "focusin", "focu
   expect(setProperty.mock.calls).toEqual([["--view-height", "400px"]]);
 });
 
-test("回転中の一時的な高さでは欄を離さず、消えたままなら離す", () => {
+test.each(["orientationchange", "幅の変化"])("回転中（%s）の一時的な高さでは欄を離さず、消えたままなら離す", (sign) => {
   const { win, view, field } = setup();
-  view.height = 800;
-  view.dispatchEvent(new Event("resize"));
-  vi.advanceTimersByTime(900);
-  win.dispatchEvent(new Event("orientationchange"));
+  const rotate = () => {
+    if (sign === "orientationchange") win.dispatchEvent(new Event(sign));
+    else view.width = view.width === 390 ? 844 : 390;
+    view.height = 800;
+    view.dispatchEvent(new Event("resize"));
+  };
+  rotate();
   vi.advanceTimersByTime(800);
   view.height = 450;
-  vi.advanceTimersByTime(1000);
+  vi.advanceTimersByTime(3000);
   expect(field.blur).not.toHaveBeenCalled();
+  rotate();
+  // ほかの知らせが続いても、待つ時間は延びない。
+  for (let i = 0; i < 3; i++) {
+    vi.advanceTimersByTime(499);
+    view.dispatchEvent(new Event("scroll"));
+  }
+  expect(field.blur).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(3);
+  expect(field.blur).toHaveBeenCalledOnce();
+});
+
+test("回していなければ、キーボードが消えたらすぐ欄を離す", () => {
+  const { view, field } = setup();
   view.height = 800;
   view.dispatchEvent(new Event("resize"));
-  vi.advanceTimersByTime(1600);
   expect(field.blur).toHaveBeenCalledOnce();
 });
 

@@ -4,6 +4,9 @@ import { focusesTerminal, isTyping } from "./ui/focus.ts";
 /** 画面の高さとの差がこれより大きければ、ソフトキーボードが出ている。アドレスバーの伸び縮みはこれより小さい。 */
 const KEYBOARD_MIN_PX = 150;
 
+/** 画面を回してから、高さが落ち着くまで待つミリ秒。 */
+const TURN_MS = 1_500;
+
 /**
  * 見えている範囲に合わせて、`--view-top` と `--view-height` を付ける。
  * iPhone の Safari は、ソフトキーボードが出てもページの大きさを変えず、上にずらして見せる。
@@ -13,9 +16,24 @@ export function followVisualViewport(root: HTMLElement): void {
   if (!viewport) return;
   let top: number | undefined;
   let height: number | undefined;
+  let width = viewport.width;
+  /** 画面を回している間だけある。 */
+  let turning: number | undefined;
   let keyboard = root.classList.contains("keyboard");
-  const update = (settled: boolean) => {
+  const turn = () => {
+    clearTimeout(turning);
+    turning = setTimeout(() => {
+      turning = undefined;
+      update();
+    }, TURN_MS);
+  };
+  const update = () => {
     if (viewport.scale > 1.01) return;
+    // 幅は、回した知らせ（orientationchange）より先に変わることがある。
+    if (width !== viewport.width) {
+      width = viewport.width;
+      turn();
+    }
     if (top !== viewport.offsetTop) {
       top = viewport.offsetTop;
       root.style.setProperty("--view-top", `${top}px`);
@@ -25,8 +43,8 @@ export function followVisualViewport(root: HTMLElement): void {
       root.style.setProperty("--view-height", `${height}px`);
     }
     const shown = root.clientHeight - height > KEYBOARD_MIN_PX;
-    // 回転途中に一度だけ画面全体の高さが返っても、入力を止めない。
-    if (keyboard === shown || (!shown && !settled)) return;
+    // 回している途中に一度だけ画面全体の高さが返っても、入力を止めない。
+    if (keyboard === shown || (!shown && turning !== undefined)) return;
     keyboard = shown;
     root.classList.toggle("keyboard", shown);
     if (!shown) leaveTyping();
@@ -34,13 +52,18 @@ export function followVisualViewport(root: HTMLElement): void {
   let timers: number[] = [];
   const measure = () => {
     for (const timer of timers) clearTimeout(timer);
-    timers = [100, 350, 600, 1000, 1500].map((ms) => setTimeout(() => update(ms === 1500), ms));
-    update(false);
+    timers = [100, 350, 600, 1000, 1500].map((ms) => setTimeout(update, ms));
+    update();
   };
   viewport.addEventListener("resize", measure);
   viewport.addEventListener("scroll", measure);
-  for (const event of ["orientationchange", "resize", "pageshow"]) window.addEventListener(event, measure);
-  window.screen?.orientation?.addEventListener("change", measure);
+  for (const event of ["resize", "pageshow"]) window.addEventListener(event, measure);
+  const turned = () => {
+    turn();
+    measure();
+  };
+  window.addEventListener("orientationchange", turned);
+  window.screen?.orientation?.addEventListener("change", turned);
   document.addEventListener("focusin", measure);
   document.addEventListener("focusout", measure);
   // コントロールセンターや別のアプリから戻ると、iPhone はキーボードを出し直さないが、欄のフォーカスは残す。
