@@ -500,7 +500,9 @@ function oscPath(uri: string): string | null {
     // `README.md:12` の `README.md:` は、スキームではない。`tel:12` と見分けるため、名前に `.` があるものだけ。
     else if ((/^[a-z][a-z\d+.-]*:/i.test(raw) && !/^[^:/]*\.[^:/]*(?::\d+){1,2}$/.test(raw)) || raw.startsWith("//")) return null;
     const path = decodeURIComponent(raw).replace(/:\d+(?::\d+)?$/, "");
-    return path && !path.includes("\0") ? path : null;
+    // 開けるはずのないもの。文字から拾うときの isLikelyPath と同じく、リンクにしない。
+    if (/^(?:\/*|\.\.?\/?|~\/?)$/.test(path) || path.startsWith("-") || /[\x00-\x1f\x7f]/.test(path) || path.length > 4096) return null;
+    return path;
   } catch {
     return null;
   }

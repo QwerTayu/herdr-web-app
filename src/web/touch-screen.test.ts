@@ -96,3 +96,9 @@ test.each([["pointer.ts:12", ["pointer.ts"]], ["README.md:3:1", ["README.md"]], 
   await write(term, link(uri, "label"));
   expect(tappedPaths(term, 20, 8, 160, 68)).toEqual(paths);
 });
+
+test.each(["file:///", ".", "-rf", "file:///tmp/a%0Ab.txt", `/${"a".repeat(5000)}`])("開けない行き先 %#は、リンクにしない", async (uri) => {
+  const { term } = touchable();
+  await write(term, link(uri, "./label.ts"));
+  expect(tappedPaths(term, 20, 8, 160, 68)).toBeNull();
+});
