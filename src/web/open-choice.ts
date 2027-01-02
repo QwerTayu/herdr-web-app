@@ -196,7 +196,9 @@ export class PathProbe {
     this.cancel();
     const request = { key };
     this.#active = request;
-    const name = first.split("/").at(-1) || first;
+    // 候補の最後が、押したパスそのもの。前のものは、折り返しをつないだ推測。
+    const pressed = (rawPaths.at(-1) ?? first).replace(/(?<=.)\/+$/, "");
+    const name = pressed.split("/").at(-1) || pressed;
     if (this.#notice) this.#timer = setTimeout(() => this.#notice?.(`Checking ${name}…`), 500);
     let message: string | null = null;
     try {
@@ -205,10 +207,13 @@ export class PathProbe {
         if (rawPath.startsWith("~/") && home === undefined) {
           home = await options.readHome();
           if (this.#active !== request) return null;
-          if (!home) message = `Can't check ${name}`;
         }
         const resolved = resolveTerminalPath(rawPath, { cwd: options.cwd, home: home ?? null });
-        if (!resolved) continue;
+        if (!resolved) {
+          // フォルダかホームが分からず、マシンに尋ねていない。
+          message = `Can't check ${name}`;
+          continue;
+        }
         const kind = await checkPathKind(options.call, { path: resolved, on: options.on });
         if (this.#active !== request) return null;
         if (kind) {

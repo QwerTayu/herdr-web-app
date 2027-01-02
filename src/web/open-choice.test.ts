@@ -311,6 +311,18 @@ describe("checkPathKind と PathProbe", () => {
     }
   });
 
+  test.each([
+    ["フォルダが分からなければ、ないとは言わない", ["./shot.png"], null, "Can't check shot.png"],
+    ["折り返しをつないだ推測ではなく、押したパスの名前を出す", ["docs/plan.mdを", "docs/plan.md"], "/", "Can't find plan.md"],
+    ["フォルダの名前を出す", ["/tmp/docs/"], "/", "Can't find docs"],
+  ])("知らせ: %s", async (_, paths, cwd, message) => {
+    const notice = vi.fn();
+    const probe = new PathProbe(notice);
+    await probe.probe(paths, { cwd, on: null, readHome: async () => null, call: async () => execReply("", 10) });
+    expect(notice).toHaveBeenLastCalledWith(message);
+    probe.cancel();
+  });
+
   test("stampOf の結果からファイル・フォルダ・不在・失敗を見分ける", async () => {
     const seen: { method: string; params: object }[] = [];
     const responses = new Map<string, { code: number; stdout: string }>([
