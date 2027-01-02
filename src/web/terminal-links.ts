@@ -387,13 +387,7 @@ function textLinksInLine(logical: LogicalLine | null): readonly BufferLink[] {
   return results;
 }
 
-/** 指定のセル（1-based `x`, `y`）の上にあるパス候補を返す。指でのタップから使う。 */
-export function findLinkAtCell(buffer: BufferLike, pos: CellPos): BufferLink | null {
-  const links = findLinksInBuffer(buffer, pos.y - 1);
-  return links.find((link) => isCellInRange(pos, link.start, link.end)) ?? null;
-}
-
-function isCellInRange(pos: CellPos, start: CellPos, end: CellPos): boolean {
+export function isCellInRange(pos: CellPos, start: CellPos, end: CellPos): boolean {
   if (pos.y < start.y || pos.y > end.y) return false;
   if (pos.y === start.y && pos.x < start.x) return false;
   if (pos.y === end.y && pos.x > end.x) return false;

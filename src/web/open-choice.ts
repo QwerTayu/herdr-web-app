@@ -169,10 +169,6 @@ export class PathProbe {
     this.#notice = notice;
   }
 
-  get busy(): boolean {
-    return this.#active !== null;
-  }
-
   cancel(): void {
     this.#active = null;
     clearTimeout(this.#timer);

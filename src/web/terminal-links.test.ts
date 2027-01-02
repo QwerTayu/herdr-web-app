@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { makeBuffer } from "./test/fake-buffer.ts";
-import { collectLogicalLine, findLinkAtCell, findLinksInBuffer, pathCandidates, findPathsInLine, resolveTerminalPath } from "./terminal-links.ts";
+import { type CellPos, type BufferLike, collectLogicalLine, findLinksInBuffer, isCellInRange, pathCandidates, findPathsInLine, resolveTerminalPath } from "./terminal-links.ts";
 
 describe("findPathsInLine", () => {
   test("絶対パスと行の中の位置を見つける", () => {
@@ -137,16 +137,19 @@ describe("resolveTerminalPath", () => {
   });
 });
 
+const linkAt = (buffer: BufferLike, cell: CellPos) =>
+  findLinksInBuffer(buffer, cell.y - 1).find(({ start, end }) => isCellInRange(cell, start, end)) ?? null;
+
 describe("バッファのセル位置計算（全角文字・折り返し）", () => {
   test("全角文字の後ろにあるパスの 1-based セル列がずれない", () => {
     const buffer = makeBuffer([{ text: "図: /tmp/絵.png" }]);
     // "図"(1-2), ":"(3), " "(4), "/"(5) ... "絵"(10-11), "."(12), "p"(13), "n"(14), "g"(15)
     const links = findLinksInBuffer(buffer, 0);
     expect(links).toEqual([{ start: { x: 5, y: 1 }, end: { x: 15, y: 1 }, text: "/tmp/絵.png", path: "/tmp/絵.png" }]);
-    expect(findLinkAtCell(buffer, { x: 4, y: 1 })).toBeNull();
-    expect(findLinkAtCell(buffer, { x: 5, y: 1 })?.path).toBe("/tmp/絵.png");
-    expect(findLinkAtCell(buffer, { x: 11, y: 1 })?.path).toBe("/tmp/絵.png");
-    expect(findLinkAtCell(buffer, { x: 16, y: 1 })).toBeNull();
+    expect(linkAt(buffer, { x: 4, y: 1 })).toBeNull();
+    expect(linkAt(buffer, { x: 5, y: 1 })?.path).toBe("/tmp/絵.png");
+    expect(linkAt(buffer, { x: 11, y: 1 })?.path).toBe("/tmp/絵.png");
+    expect(linkAt(buffer, { x: 16, y: 1 })).toBeNull();
   });
 
   test("複数行に折り返したパスを 1 つのリンクとして見つけ、どちらの行を押しても拾える", () => {
@@ -160,9 +163,9 @@ describe("バッファのセル位置計算（全角文字・折り返し）", (
     expect(links).toEqual([
       { start: { x: 5, y: 1 }, end: { x: 14, y: 2 }, text: "/Users/me/very/long/path.pdf", path: "/Users/me/very/long/path.pdf" },
     ]);
-    expect(findLinkAtCell(buffer, { x: 6, y: 1 })?.path).toBe("/Users/me/very/long/path.pdf");
-    expect(findLinkAtCell(buffer, { x: 3, y: 2 })?.path).toBe("/Users/me/very/long/path.pdf");
-    expect(findLinkAtCell(buffer, { x: 15, y: 2 })).toBeNull();
+    expect(linkAt(buffer, { x: 6, y: 1 })?.path).toBe("/Users/me/very/long/path.pdf");
+    expect(linkAt(buffer, { x: 3, y: 2 })?.path).toBe("/Users/me/very/long/path.pdf");
+    expect(linkAt(buffer, { x: 15, y: 2 })).toBeNull();
   });
 });
 
@@ -181,14 +184,14 @@ describe("プログラムが自分で折り返したパス", () => {
 
   test("前半を押すと、次の行の続きをつないだパスを先に試し、押した分も残す", () => {
     const buffer = wrappedByProgram();
-    const link = findLinkAtCell(buffer, { x: 12, y: 1 });
+    const link = linkAt(buffer, { x: 12, y: 1 });
     expect(link?.path).toBe("/Users/me/Docume");
     expect(pathCandidates(buffer, link!)).toEqual(["/Users/me/Documents/notes/plan.md", "/Users/me/Docume"]);
   });
 
   test("後半を押すと、前の行の終わりをつないだパスを先に試す", () => {
     const buffer = wrappedByProgram();
-    const link = findLinkAtCell(buffer, { x: 5, y: 2 });
+    const link = linkAt(buffer, { x: 5, y: 2 });
     expect(link?.path).toBe("nts/notes/plan.md");
     expect(pathCandidates(buffer, link!)).toEqual(["/Users/me/Documents/notes/plan.md", "nts/notes/plan.md"]);
   });
@@ -198,19 +201,19 @@ describe("プログラムが自分で折り返したパス", () => {
       [{ text: "  /Users/me/aaaaaaaaaaaaaa" }, { text: "  bbbbbbbbbb/bbbbbbbbbbb" }, { text: "  cc/file.md です" }],
       COLS + 2,
     );
-    const link = findLinkAtCell(buffer, { x: 5, y: 2 });
+    const link = linkAt(buffer, { x: 5, y: 2 });
     expect(pathCandidates(buffer, link!)[0]).toBe("/Users/me/aaaaaaaaaaaaaabbbbbbbbbb/bbbbbbbbbbbcc/file.md");
   });
 
   test("右端まで来ていない行のパスは、次の行とつながない", () => {
     const buffer = makeBuffer([{ text: "  /tmp/a.md" }, { text: "  b.md" }], COLS);
-    const link = findLinkAtCell(buffer, { x: 4, y: 1 });
+    const link = linkAt(buffer, { x: 4, y: 1 });
     expect(pathCandidates(buffer, link!)).toEqual(["/tmp/a.md"]);
   });
 
   test("パスのあとに文が続いていれば、次の行とつながない", () => {
     const buffer = makeBuffer([{ text: "  /tmp/a.md を見て、直し" }, { text: "  た" }], COLS);
-    const link = findLinkAtCell(buffer, { x: 4, y: 1 });
+    const link = linkAt(buffer, { x: 4, y: 1 });
     expect(pathCandidates(buffer, link!)).toEqual(["/tmp/a.md"]);
   });
 });

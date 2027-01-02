@@ -410,14 +410,12 @@ describe("checkPathKind と PathProbe", () => {
     const options = { cwd: "/home/me/work", on: null, call, readHome: async () => path("/home/me") };
 
     const first = probe.probe(["./shot.png"], options);
-    expect(probe.busy).toBe(true);
     const second = probe.probe(["./shot.png"], options);
     expect(await second).toBeNull();
     expect(calls).toEqual(["/home/me/work/shot.png"]);
 
     release();
     expect(await first).toEqual({ path: "/home/me/work/shot.png", kind: "file" });
-    expect(probe.busy).toBe(false);
     expect(calls).toEqual(["/home/me/work/shot.png"]);
 
     // 終わったあとの押し直しは再び動く
@@ -439,6 +437,5 @@ describe("checkPathKind と PathProbe", () => {
     probe.cancel();
     release();
     expect(await first).toBeNull();
-    expect(probe.busy).toBe(false);
   });
 });
