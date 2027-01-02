@@ -4,10 +4,12 @@ self.addEventListener("push", (event) => {
     notice = event.data?.json();
   } catch {}
   const { machine, address, title, body } = notice ?? {};
+  // 同じ端末の通知は 1 つにまとめ、置き換えるときも鳴らす。端末のない通知（テスト）は、まとめない。
+  const grouping = machine && address ? { tag: JSON.stringify([machine, address]), renotify: true } : {};
   event.waitUntil(
     self.registration.showNotification(title || "Herdr", {
       body: body || "New notification",
-      tag: JSON.stringify([machine, address]),
+      ...grouping,
       data: { machine, address },
     }),
   );
