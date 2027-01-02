@@ -1062,6 +1062,7 @@ test("通知を一覧が届いてから開き、なくなった端末や知ら�
   await settle();
   expect(workspace.panes.active?.target.address).toBe("t2");
   app.openPush({ machine: "box", address: "t3" });
+  await settle();
   expect(workspace.state.get().opened).toBeNull();
   app.openPush({ machine: "box", address: "t1" });
   expect(workspace.panes.active?.target.address).toBe("t1");
@@ -1087,4 +1088,55 @@ test.each([
   vi.stubGlobal("fetch", async () => Response.json({ reason }, { status }));
   expect(await app.push("")).toBeNull();
   expect(app.state.get().kind).toBe(kind);
+});
+
+describe("通知で押した端末のマシンに、まだつながっていない", () => {
+  test("つながる前に人が別の端末を開いたら、あとから引き戻さない", async () => {
+    const { app, panes, choose, asleepSocket } = await startReady();
+    app.openPush({ machine: "asleep", address: "t1" });
+    await choose("t2");
+    asleepSocket.open();
+    await settle();
+    expect([panes.active?.target.machine.name, panes.active?.target.address]).toEqual(["box", "t2"]);
+  });
+
+  test("つながる前に人が一覧に戻ったら、あとから開かない", async () => {
+    const { app, panes, choose, asleepSocket } = await startReady();
+    await choose("t2");
+    app.openPush({ machine: "asleep", address: "t1" });
+    goToList();
+    asleepSocket.open();
+    await settle();
+    expect(panes.active).toBeNull();
+  });
+
+  test.each([
+    [9_000, "asleep"],
+    [11_000, "box"],
+  ])("%i ミリ秒後につながったら、%s の端末を見ている", async (wait, name) => {
+    const { app, panes, choose, asleepSocket } = await startReady();
+    await choose("t2");
+    app.openPush({ machine: "asleep", address: "t1" });
+    await vi.advanceTimersByTimeAsync(wait);
+    asleepSocket.open();
+    await settle();
+    expect(panes.active?.target.machine.name).toBe(name);
+  });
+});
+
+test("裏にいた間に切れていて、新しい端末がまだ一覧になければ、つなぎ直してから開く", async () => {
+  const { app, panes } = await startReady();
+  setVisibility("hidden");
+  await vi.advanceTimersByTimeAsync(20_000);
+  hub.silent = true;
+  hub.terminals = [...hub.terminals, terminal("t9")];
+  setVisibility("visible");
+  app.openPush({ machine: "box", address: "t9" });
+  await settle();
+  expect(panes.active).toBeNull();
+  hub.silent = false;
+  await vi.advanceTimersByTimeAsync(4_000);
+  hub.sockets.at(-1)!.open();
+  await settle();
+  expect(panes.active?.target.address).toBe("t9");
 });

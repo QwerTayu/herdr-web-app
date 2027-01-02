@@ -150,6 +150,16 @@ export class Machine {
     }, WAKE_LIMIT_MS);
   }
 
+  /** 今の接続で返事が来たか。来たなら、それより前に core で起きたことは、もう `terminals` に入っている。 */
+  async answers(): Promise<boolean> {
+    const state = this.#state.get();
+    if (state.kind !== "online") return false;
+    return state.connection.call("server.status").then(
+      () => true,
+      () => false,
+    );
+  }
+
   /** 誰も見ていない。人が戻ってきて `wake` が呼ばれるまで、つなぎ直しもしない。 */
   pause(reason: RestReason): void {
     const { kind } = this.#state.get();

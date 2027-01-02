@@ -76,6 +76,15 @@ const TOUCHES = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]
 /** 人が頼んだ、登録を外すこと。 */
 type Unregistering = { readonly browsers: Browsers; readonly sending: boolean };
 
+/** 通知で押された端末を開けるまで待つ上限。これより遅れて画面が変わると、人がしていることの邪魔になる。 */
+const PUSH_LIMIT_MS = 10_000;
+
+/** `from` は、押したときに見ていた所。`isUpToDate` は、押したあとに、一覧が今のものだと確かめたか。 */
+type Pending = { readonly place: Place; readonly from: string; isUpToDate: boolean; readonly giveUp: ReturnType<typeof setTimeout> };
+
+/** 今見ている所。人がほかの端末を開くか、一覧に戻ると変わる。 */
+const whereabouts = () => JSON.stringify(history.state);
+
 /** 画面全体の動き。マシンの一覧を読み、それぞれにつなぎ、入れてもらえなくなったら、中身を捨てる。 */
 export class App {
   readonly #createWorkspace: (machines: readonly Machine[]) => Workspace;
@@ -92,6 +101,9 @@ export class App {
   #idling: ReturnType<typeof setTimeout> | undefined;
   /** 外せたかどうかが、まだわからないもの。答えが届かなくても、Hub では外れていることがある。ページを開き直すと忘れる。 */
   #unregistering: Unregistering | null = null;
+  /** 通知で押されて、まだ開けていない端末。 */
+  #pending: Pending | null = null;
+  #removingPush: Promise<unknown> | undefined;
   /** Settings の Feedback の書きかけ。入れてもらえなくなったら、端末の中身と一緒に捨てる。 */
   readonly feedback = new FeedbackDraft();
 
@@ -111,32 +123,52 @@ export class App {
     void this.#load();
   }
 
-  #pending: Place | null = null;
-  #removingPush: Promise<unknown> | undefined;
-
+  /** 通知で押された端末を開く。まだ一覧が届いていなければ、届くまで待つ。待つ間に人がほかの所へ移ったら、やめる。 */
   openPush(place: Place): void {
-    this.#pending = place;
+    this.#await(place);
     this.#touched();
     this.wake();
     this.#openPending();
   }
 
+  #await(place: Place): void {
+    clearTimeout(this.#pending?.giveUp);
+    const giveUp = setTimeout(() => {
+      this.#pending = null;
+    }, PUSH_LIMIT_MS);
+    this.#pending = { place, from: whereabouts(), isUpToDate: false, giveUp };
+  }
+
   #openPending(): void {
     const state = this.#state.get();
-    const place = this.#pending;
-    if (!place || state.kind !== "ready") return;
+    const pending = this.#pending;
+    if (!pending || state.kind !== "ready") return;
     const { workspace } = state;
+    const finish = () => {
+      clearTimeout(pending.giveUp);
+      this.#pending = null;
+    };
+    if (pending.from !== whereabouts()) return finish();
+    const { place } = pending;
     const { sources } = workspace.state.get();
     const machine = workspace.machines.find(({ name }) => name === place.machine);
     const source = sources.find(({ name }) => name === place.machine);
     if (machine && (!machine.listed || !source?.layout)) return;
-    this.#pending = null;
     const found = findTerminal(sources, place);
     if (source?.terminals.some(({ address, state }) => address === place.address && state === "live") && found) {
+      finish();
       workspace.openTerminal(found);
-    } else {
+    } else if (!machine || pending.isUpToDate) {
+      finish();
       forgetSelection();
       workspace.follow(null);
+    } else {
+      // 裏にいた間に切れて、一覧が古いだけかもしれない。つなぎ直せば、`workspace.state` が変わって、またここに来る。
+      void machine.answers().then((answered) => {
+        if (!answered || this.#pending !== pending) return;
+        pending.isUpToDate = true;
+        this.#openPending();
+      });
     }
   }
 
@@ -373,8 +405,10 @@ export class App {
       workspace.state.subscribe(() => {
         if (this.#pending) queueMicrotask(() => this.#openPending());
       });
-      if (this.#pending) forgetSelection();
-      else resumeLast();
+      if (this.#pending) {
+        forgetSelection();
+        this.#await(this.#pending.place);
+      } else resumeLast();
       this.#follow(true);
       this.#openPending();
     } catch {
