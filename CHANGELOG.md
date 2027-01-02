@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.7.1] - 2027-01-02
+
 ### Changed
 
 - Where a program attaches a destination to text in the terminal (OSC 8), as Claude Code does for Markdown links, tapping or Cmd/Ctrl+clicking opens that file. A path that Claude Code split over several lines opens from any of them. After a reconnect or a reload, herdr-core sends the text without the destinations, so paths are read from the text again until the program redraws them.
