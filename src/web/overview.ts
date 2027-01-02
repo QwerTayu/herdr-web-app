@@ -1,6 +1,7 @@
+import { terminalPlaces } from "../protocol/places.ts";
 import type { Core, Space, Tab, Terminal } from "../protocol/index.ts";
 import { withoutEnded } from "./ended.ts";
-import { AGENT_STATUSES, type AgentStatus, agentStatus, terminalsOf, worstStatus } from "./layout.ts";
+import { AGENT_STATUSES, type AgentStatus, agentStatus, worstStatus } from "./layout.ts";
 import type { MachineLayout } from "./layout-watch.ts";
 import type { Machine } from "./machine.ts";
 import { withLabeledTabs } from "./provisional.ts";
@@ -170,12 +171,8 @@ function gather(sources: readonly Source[]): ReadonlyMap<string, Entry> {
     });
   }
   for (const { name: machine, layout } of read) {
-    for (const space of layout.spaces) {
-      for (const tab of space.tabs) {
-        for (const address of terminalsOf(tab)) {
-          entries.get(identify(address, layout, cores))?.tabs.push({ machine, space, tab, address });
-        }
-      }
+    for (const place of terminalPlaces(layout.spaces)) {
+      entries.get(identify(place.address, layout, cores))?.tabs.push({ machine, ...place });
     }
   }
   return entries;

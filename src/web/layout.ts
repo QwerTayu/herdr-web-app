@@ -9,20 +9,11 @@ import {
   type Terminal,
   type Viewer,
 } from "../protocol/index.ts";
+import { AGENT_STATUSES, type AgentStatus, agentStatus, currentFolder, panesOf, terminalsIn } from "../protocol/places.ts";
+export { AGENT_STATUSES, type AgentStatus, agentStatus, panesOf, SEEN_LABEL, spaceName, terminalsOf } from "../protocol/places.ts";
 import { shortNameOf } from "./terminals.ts";
 
 // 並びの 1 つのタブや space について、画面が知りたいこと。`terminals` は、その並びと同じマシンの一覧を渡す。
-
-/** タブの中の場所を、左から右、上から下の順に。重ねた裏のものと、隠したものも入る。 */
-export function panesOf(tab: Tab): readonly LayoutPane[] {
-  const walk = (node: LayoutNode): readonly LayoutPane[] => (node.kind === "pane" ? [node] : node.children.flatMap(walk));
-  return walk(tab.root);
-}
-
-/** タブの中の端末の住所を、`panesOf` の順に。同じ端末が 2 か所にあれば、先のほうだけ。もう終わった端末のこともある。 */
-export function terminalsOf(tab: Tab): readonly string[] {
-  return [...new Set(panesOf(tab).flatMap(({ content }) => (content.kind === "terminal" ? [content.address] : [])))];
-}
 
 /** そのうち、アプリでいま見えているもの。重ねた裏のものと、隠したものは入らない。 */
 export function visibleTerminalsOf(tab: Tab): readonly string[] {
@@ -157,29 +148,6 @@ function splitLength(whole: Length, children: readonly LayoutNode[]): (readonly 
 
 const add = (a: Length, b: Length): Length => ({ share: a.share + b.share, px: a.px + b.px });
 
-/** 人が見た回を書くラベル（herdr-app の docs/labels.md）。 */
-export const SEEN_LABEL = "herdr.seen";
-
-/** 急いで見るものから。 */
-export const AGENT_STATUSES = ["blocked", "done", "working", "idle"] as const;
-
-export type AgentStatus = (typeof AGENT_STATUSES)[number];
-
-/**
- * Herdr アプリの Agents の一覧に出る状態。状態を伝えない端末は null で、エージェントではない。
- * 終わった端末も null。アプリは、動いている端末の状態だけを見て、終わった端末をタブから外す（herdr-app の src/window.rs）。
- * 作業を終えたことを、まだ誰も見ていなければ「完了」、見ていれば「待機」。見た回は、アプリがラベル `herdr.seen` に書く
- * （herdr-app の docs/labels.md）。ラベルがなければ、プログラムの言葉のまま。
- */
-export function agentStatus({ state, status, turn, labels }: Terminal): AgentStatus | null {
-  if (state !== "live" || !status) return null;
-  if (status.state === "blocked" || status.state === "error") return "blocked";
-  if (status.state === "working") return "working";
-  const seen = labels[SEEN_LABEL] ?? "";
-  const isNew = /^\d+$/.test(seen) ? turn > Number(seen) : status.state === "done";
-  return isNew ? "done" : "idle";
-}
-
 /**
  * 見ている人に代わって、ラベル `herdr.seen` に書く回。書かなくてよければ null。
  * 「完了」は、終えた回をまだ誰も見ていないということなので、見えていれば、その回が既読になる。
@@ -224,13 +192,6 @@ export function firstViewerOf(tab: Tab): Viewer | null {
   return null;
 }
 
-/** 人が付けた名前。なければ、最初の端末が今いるフォルダの名前。端末もなければ、space のフォルダの名前。 */
-export function spaceName(space: Space, terminals: readonly Terminal[]): string {
-  if (space.name) return space.name;
-  const { folder } = currentFolder(space, terminals);
-  return folder.replace(/^\/(Users|home)\/[^/]+\/*$/, "~").match(/[^/]+(?=\/*$)/)?.[0] ?? (folder || "~");
-}
-
 /**
  * git-graph・changes が読むフォルダ。space の名前と同じに、最初の端末が今いるフォルダ。端末がなければ、space のフォルダ。
  * 最初の端末が core の先のマシン（`server/t7`）にあれば、そのマシンで読む。絶対パスでなければ null。
@@ -240,15 +201,6 @@ export function spaceFolder(space: Space, terminals: readonly Terminal[]): FileP
   const path = readAbsolutePath(folder);
   const slash = first?.address.indexOf("/") ?? -1;
   return path && { path, on: first && slash >= 0 ? first.address.slice(0, slash) : null };
-}
-
-function currentFolder(space: Space, terminals: readonly Terminal[]): { folder: string; first: Terminal | null } {
-  const first = space.tabs.flatMap((tab) => terminalsIn(tab, terminals))[0] ?? null;
-  return { folder: first ? first.foreground?.cwd || first.cwd : space.folder, first };
-}
-
-function terminalsIn(tab: Tab, terminals: readonly Terminal[]): Terminal[] {
-  return terminalsOf(tab).flatMap((address) => terminals.find((terminal) => terminal.address === address) ?? []);
 }
 
 /** アプリのコマンドパレットに出る、mod の名前。 */
