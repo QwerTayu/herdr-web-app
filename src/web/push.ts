@@ -61,14 +61,15 @@ export async function requestPush(path = "", body?: object): Promise<Settings | 
   return { publicKey, settings };
 }
 
-export async function savePush(publicKey: string, choices: Choices) {
+/** `renew` なら、ブラウザに残っている購読を捨てて取り直す。Hub に設定がないのは、その購読がもう届かないからかもしれない。 */
+export async function savePush(publicKey: string, choices: Choices, renew: boolean) {
   await navigator.serviceWorker.register("/sw.js");
   const registration = await navigator.serviceWorker.ready;
   const current = await registration.pushManager.getSubscription();
   const bytes = Uint8Array.from(atob(publicKey.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
   const old = current?.options.applicationServerKey;
   const previous = old && new Uint8Array(old);
-  const same = previous && bytes.every((byte, i) => byte === previous[i]);
+  const same = !renew && previous && bytes.every((byte, i) => byte === previous[i]);
   if (current && !same) await current.unsubscribe();
   const subscription = current && same ? current : await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
   const { endpoint, keys } = subscription.toJSON();

@@ -48,7 +48,7 @@ export function PushSettings() {
     if (!supported) return <p>This browser doesn’t support push notifications.</p>;
     if (denied) return <p>Notifications are blocked. Allow notifications in your browser or device settings, then reopen this page.</p>;
     const { publicKey, settings } = hub;
-    const save = async (choices: Choices) => setHub(await savePush(publicKey, choices));
+    const save = async (choices: Choices) => setHub(await savePush(publicKey, choices, settings === null));
     if (!settings)
       return (
         <>
@@ -92,8 +92,12 @@ export function PushSettings() {
           disabled={busy}
           onClick={() =>
             run(async () => {
-              if (!(await requestPush("/test"))) return setHub(null);
-              setNote("Test notification sent.");
+              const result = await requestPush("/test");
+              setHub(result);
+              if (result?.settings) return setNote("Test notification sent.");
+              if (!result) return;
+              setNote("The subscription on this browser no longer works. Turn notifications on again.");
+              await unsubscribe();
             })
           }
         >

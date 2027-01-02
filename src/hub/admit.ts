@@ -150,12 +150,15 @@ function push(action: "settings" | "save" | "off" | "test"): Route {
     }
     const current = await gate.subscription(hash, visitor.subject, change);
     if (!current) return refuse("register");
-    const { to } = current;
+    let { to } = current;
     if (action === "test" && keys) {
       if (!to) return refuse("badRequest");
       const status = await sendPush(to, keys, JSON.stringify({ title: "Herdr", body: "Test notification" }));
-      if (status === 404 || status === 410) await gate.expiredPush([to.endpoint]);
-      if (status < 200 || status >= 300) return refuse("sendFailed");
+      if (status === 404 || status === 410) {
+        await gate.expiredPush([to.endpoint]);
+        // 送れなかったことは、設定が消えたことで画面に伝わる。
+        to = null;
+      } else if (status < 200 || status >= 300) return refuse("sendFailed");
     }
     return Response.json({ publicKey: keys?.publicKey, settings: to && { blocked: to.blocked, done: to.done } });
   };
