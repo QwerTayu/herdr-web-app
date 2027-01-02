@@ -44,7 +44,7 @@ export function PushSettings({ app }: { app: App }) {
   }, []);
   function controls() {
     if (hub === null || hub?.publicKey === null) return <p>Push notifications aren’t available on this Hub.</p>;
-    if (!hub) return busy || !note ? <p>Loading…</p> : <button onClick={load}>Try again</button>;
+    if (!hub) return busy || !note ? <p>Loading…</p> : <button type="button" onClick={load}>Try again</button>;
     if (install)
       return (
         <>
@@ -66,6 +66,7 @@ export function PushSettings({ app }: { app: App }) {
         <>
           <p>Get a notification on this {name} when an agent waits for input, even when this app is closed.</p>
           <button
+            type="button"
             class="enable"
             disabled={busy}
             onClick={() =>
@@ -101,6 +102,7 @@ export function PushSettings({ app }: { app: App }) {
         ))}
         <p>Sent within about a minute.</p>
         <button
+          type="button"
           disabled={busy}
           onClick={() =>
             run(async () => {
@@ -115,6 +117,7 @@ export function PushSettings({ app }: { app: App }) {
           Send a test
         </button>
         <button
+          type="button"
           disabled={busy}
           onClick={() =>
             run(async () => {
@@ -129,8 +132,8 @@ export function PushSettings({ app }: { app: App }) {
   }
   return (
     <>
-      <h3>Push notifications</h3>
-      <div class="push-settings">
+      <h3 id="settings-push">Push notifications</h3>
+      <div class="push-settings" role="group" aria-labelledby="settings-push">
         {controls()}
         {note && <p role="status">{note}</p>}
       </div>

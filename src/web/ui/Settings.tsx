@@ -99,7 +99,7 @@ function SettingsWindow({ app, sheet, close, dismiss }: { app: App; sheet: boole
               </button>
             ))}
           </nav>
-          <section class="settings-pane" aria-labelledby={`settings-${section}`}>
+          <section class="settings-pane" aria-label={SECTIONS.find(({ key }) => key === section)?.label}>
             {section === "browsers" && (
               <>
                 <h3 id="settings-browsers">Registered browsers</h3>
