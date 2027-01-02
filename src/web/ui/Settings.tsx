@@ -1,4 +1,3 @@
-import { PushSettings } from "./PushSettings.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { App } from "../app.ts";
 import type { Browsers, RegisteredBrowser } from "../hub.ts";
@@ -9,6 +8,7 @@ import { APP_VERSION } from "../version.ts";
 import { Feedback } from "./Feedback.tsx";
 import { trapTab } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
+import { PushSettings } from "./PushSettings.tsx";
 import { Ask } from "./Registration.tsx";
 
 // 設定の窓。区画を左に並べ、右に中身を出す。狭い画面では、下から出る全面のシートにし、区画は上に横に並べる。
@@ -17,9 +17,12 @@ import { Ask } from "./Registration.tsx";
 export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const close = () => {
+  const dismiss = () => {
     setOpen(false);
     app.keepRegistration();
+  };
+  const close = () => {
+    dismiss();
     opener.current?.focus({ preventScroll: true });
   };
   return (
@@ -27,7 +30,7 @@ export function Settings({ app, sheet }: { app: App; sheet: boolean }) {
       <button ref={opener} type="button" class="settings-open" aria-label="Settings" title="Settings" onClick={() => setOpen(true)}>
         <Icon name="gear" />
       </button>
-      {open && <SettingsWindow app={app} sheet={sheet} close={close} />}
+      {open && <SettingsWindow app={app} sheet={sheet} close={close} dismiss={dismiss} />}
     </>
   );
 }
@@ -42,14 +45,16 @@ const SECTIONS = [
 
 type Section = (typeof SECTIONS)[number]["key"];
 
-function SettingsWindow({ app, sheet, close }: { app: App; sheet: boolean; close: () => void }) {
+/** `dismiss` は、開くボタンにフォーカスを返さずに閉じる。 */
+function SettingsWindow({ app, sheet, close, dismiss }: { app: App; sheet: boolean; close: () => void; dismiss: () => void }) {
   useEffect(() => {
+    // 通知で開いた端末がフォーカスを取る。ここで戻すと、打ったキーがボタンに行く。
     const clicked = ({ data }: MessageEvent) => {
-      if (data?.kind === "push" && data.machine && data.address) close();
+      if (data?.kind === "push" && data.machine && data.address) dismiss();
     };
     navigator.serviceWorker?.addEventListener("message", clicked);
     return () => navigator.serviceWorker?.removeEventListener("message", clicked);
-  }, [close]);
+  }, [dismiss]);
   const [section, setSection] = useState<Section>("browsers");
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => root.current?.focus({ preventScroll: true }), []);
