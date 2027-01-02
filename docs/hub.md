@@ -101,9 +101,11 @@ A screen resting from its connections reads `/api/machines` every 5 minutes, so 
 
 ## Push notifications
 
-Only the minute Cron trigger invokes the single `Watcher`. There is no HTTP trigger. With a VAPID key and active subscriptions it connects over SSH in parallel even when the app is closed. It reads only `terminal.list` and, for potential notifications, `doc.get` for `herdr-app`. Each machine gets 25 seconds. Polling counts toward Durable Object duration.
+Only the minute Cron trigger invokes the single `Watcher`. There is no HTTP trigger. With a VAPID key and active subscriptions it connects over SSH in parallel even when the app is closed. It reads only `terminal.list` and, for potential notifications or terminals on another machine, `doc.get` for `herdr-app` and `machine.list`. Each machine gets 25 seconds. If it can't connect, it logs the machine name and the reason, only when the reason changes. If every browser has both kinds off, it doesn't connect.
 
-SQLite stores the core ID and each terminal’s status, turn and status timestamp. The first poll establishes a baseline. Later polls record changes before sending notices for terminals in tabs. Transient states, requests beyond the budget and failed sends can be missed. Gate keeps one subscription per registration and removes them together. The encrypted Web Push payload contains only the space name, status and the machine name and terminal address needed to open it.
+Polling counts toward Durable Object duration. A poll runs until every machine has answered, so the slowest one decides. One sleeping machine costs 15 seconds each time, which is about 21% of the daily limit and delays the other machines’ notices by 15 seconds (calculated).
+
+SQLite stores the core ID and each terminal’s status, turn and status timestamp. The first poll establishes a baseline. Later polls record changes before sending notices for terminals in tabs. A browser isn’t told about terminals that were already waiting when it turned that kind on. For another machine’s terminal placed in a space on your Mac, the placement is stored too. While the Mac can’t be reached, the notice comes from the machine the terminal runs on. Transient states, requests beyond the budget and failed sends can be missed. Gate keeps one subscription per registration and removes them together. The encrypted Web Push payload contains only the space name, status and the machine name and terminal address needed to open it.
 
 ## Routes
 
@@ -116,10 +118,10 @@ SQLite stores the core ID and each terminal’s status, turn and status timestam
 | `POST /api/unregister-all` | Origin, JWT, registration | 204. Removes every browser's registration for this user and clears this browser's cookie. It does not touch another user's registrations, or the state that is refusing registration |
 | `POST /api/browsers` | Origin, JWT, registration | `{"browsers":[{"id","browser","registeredAt","usedAt","expiresAt","current"}]}`, this user's registrations that have not expired. Times are milliseconds since 1970. `browser` is null for registrations made before v1.2.0. Neither the registration cookie nor its hash comes back |
 | `POST /api/unregister-browser` | Origin, JWT, registration | Removes the registration whose id is in the body's `{"id":"…"}` and returns 204. Another user's id is a 204 that changes nothing. This browser's cookie stays |
-| `POST /api/push` | Origin, JWT, registration | Settings and public key, or 503 `pushOff` without a key |
-| `POST /api/push/save` | Origin, JWT, registration | Save subscription and preferences |
+| `POST /api/push` | Origin, JWT, registration | Settings and public key, or 503 `pushOff` without a key or `WATCHER` |
+| `POST /api/push/save` | Origin, JWT, registration | Save subscription and preferences, or 400 `pushServiceUnknown` for a push service it doesn’t know |
 | `POST /api/push/off` | Origin, JWT, registration | Remove subscription |
-| `POST /api/push/test` | Origin, JWT, registration | Send a test notification |
+| `POST /api/push/test` | Origin, JWT, registration | Send a test notification. If the destination is gone, remove the subscription and return null settings |
 | `POST /api/feedback` | Origin, JWT, registration | Mails the multipart/form-data fields `text` (up to 10,000 characters), optionally `version`, `browser` and `screen`, and `image` (up to 3 PNG, JPEG or GIF files of up to 5 MiB each) to the contact address, and returns 204. Up to 10 per user per hour. The text is not logged |
 
 When a gate refuses, the reason comes back as `{"reason":"signIn"}`.

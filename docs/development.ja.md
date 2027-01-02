@@ -68,7 +68,7 @@ npm run dev                                  # 画面と Worker を手元で動�
   - エージェント: `claude`・`antigravity`・`codex`・`cursor`・`copilot`・`gemini` と、何のエージェントかわからないときの `agent`
   - 端末: `shell`・`node`・`python`・`vim`
   - ほかの絵も、アプリと同じ名前でここに置けば使う。組み立ては、置いたものを 1 つずつ別のファイルにする。`public/_headers` が data: の画像を許さないため。
-- `maker.ts` は、「+」で選んだものを足す。アプリに頼むか、ラベルを付けて端末を始める。`provisional.ts` は、アプリがまだ拾っていない端末を仮のタブにまとめる見方。`agents.ts` は、エージェントの表と、入っているかを調べること。`worktrees.ts` は、worktree のための git の argv と、答えの読み方。`new-menu.ts` は、メニューに並ぶ行。
+- `maker.ts` は、「+」で選んだものを足す。アプリに頼むか、ラベルを付けて端末を始める。`src/protocol/provisional.ts` は、アプリがまだ拾っていない端末を仮のタブにまとめる見方。`agents.ts` は、エージェントの表と、入っているかを調べること。`worktrees.ts` は、worktree のための git の argv と、答えの読み方。`new-menu.ts` は、メニューに並ぶ行。
 - `screen.ts` は xterm。`typed-text.ts` は、IME などで xterm の入力欄に入った文字を、決まったときに 1 度だけ送る。ほかのファイルは xterm に触らない。
 - `composition.ts` と `ui/edge-touch.ts` は、iPhone の Safari に合わせるためのもの。変換中にフォーカスが動いたときと、画面の左端から指を動かしたときを受け持つ。
 - `public/_headers` は、画面のファイルに Cloudflare が付けるヘッダー。枠に入れることと、外のホストとのやり取りを禁じる。画面が使うものを増やして動かなければ、ここの `Content-Security-Policy` を見る。

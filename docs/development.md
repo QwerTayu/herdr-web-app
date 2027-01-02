@@ -68,7 +68,7 @@ Each folder under `src` has its own `tsconfig.json`, and `npm run typecheck` fai
   - Agents: `claude`, `antigravity`, `codex`, `cursor`, `copilot`, `gemini`, and `agent` for an agent it cannot name.
   - Terminals: `shell`, `node`, `python`, `vim`.
   - Other drawings are used too if you put them here under the app's names. The build makes each one its own file, because `public/_headers` does not allow `data:` images.
-- `maker.ts` adds what you picked in "+". It asks the app, or starts a terminal with the labels. `provisional.ts` views the terminals the app has not picked up as provisional tabs. `agents.ts` is the agent table and checking whether one is installed. `worktrees.ts` is the git argv for worktrees and how to read the answers. `new-menu.ts` is the rows in the menu.
+- `maker.ts` adds what you picked in "+". It asks the app, or starts a terminal with the labels. `src/protocol/provisional.ts` views the terminals the app has not picked up as provisional tabs. `agents.ts` is the agent table and checking whether one is installed. `worktrees.ts` is the git argv for worktrees and how to read the answers. `new-menu.ts` is the rows in the menu.
 - `screen.ts` is xterm. `typed-text.ts` sends the letters that an IME and the like put in xterm's input, once each, at the right moment. No other file touches xterm.
 - `composition.ts` and `ui/edge-touch.ts` are for Safari on an iPhone. They handle focus moving during conversion, and a finger moving in from the left edge of the screen.
 - `public/_headers` holds the headers Cloudflare puts on the screen's files. They forbid being framed and talking to any other host. If something you add to the screen does not work, look at the `Content-Security-Policy` here.
