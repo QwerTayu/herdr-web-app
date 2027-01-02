@@ -18,7 +18,10 @@ export function changes(previous: Snapshot | undefined, epoch: string, core: str
     stamps.set(address, { status, turn, statusMs });
     if (!before || (status !== "blocked" && status !== "done")) continue;
     const old = before.get(address);
-    if (old?.status !== status || old.turn !== turn || old.statusMs !== statusMs) changed.set(address, status);
+    // 終えた回を伝えたあとに、プログラムの言葉が done から idle に変わることがある。同じ回の完了は 1 度だけ知らせる。
+    // 入力待ちは、同じ回の中で何度も起きるので、時刻も比べる。
+    const again = status === "blocked" && old?.statusMs !== statusMs;
+    if (old?.status !== status || old.turn !== turn || again) changed.set(address, status);
   }
   return { snapshot: { epoch, core, stamps }, changed };
 }

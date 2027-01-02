@@ -96,3 +96,13 @@ test("返事がない接続は25秒で閉じる", async () => {
     vi.useRealTimers();
   }
 });
+test("同じ回の完了は、プログラムの言葉が done から idle に変わっても、もう一度知らせない", () => {
+  const labels = { "herdr.seen": "1" };
+  const working = changes(undefined, "a", "core", [{ ...terminal("working"), labels }]);
+  const done = changes(working.snapshot, "a", "core", [{ ...terminal("done"), labels, turn: 2, statusMs: 10 }]);
+  expect([...done.changed.values()]).toEqual(["done"]);
+  const idle = changes(done.snapshot, "a", "core", [{ ...terminal("idle"), labels, turn: 2, statusMs: 20 }]);
+  expect(idle.changed.size).toBe(0);
+  const next = changes(idle.snapshot, "a", "core", [{ ...terminal("idle"), labels, turn: 3, statusMs: 30 }]);
+  expect([...next.changed.values()]).toEqual(["done"]);
+});
