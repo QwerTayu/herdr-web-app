@@ -46,7 +46,7 @@
 
 - **git-graph は、開いたリポジトリの git の設定にある filter を動かす。** まだコミットしていない変更とその差分を出すために `git diff` と `git status` を動かし、git は、作業ツリーのファイルを比べる途中で、そのリポジトリの設定にある `filter.<名前>.clean` のコマンドを動かす。つまり、リポジトリの `.gitattributes` と `.git/config` を書き換えられる人は、マシンの上で自分として動くコマンドを仕込める。Herdr アプリの git-graph も同じ作りで、このアプリもそれにそろえた。**信頼しているリポジトリだけを開く。** git には `filter.*` を全部止めるワイルドカードの `-c` がなく、1 つずつ止めると git-lfs などで変わったファイルの一覧が狂うので、そのままにしている。git-graph は書き込まない。どのコマンドにも `--no-optional-locks`・`--no-ext-diff`・`--no-textconv` を付け、index も書き換えない。
 - **Hub がログインに使う鍵は、そのユーザーのシェルと同じだけのことができる。** `authorized_keys` の `restrict` は、ポート転送・エージェント転送・X11・PTY を止めるが、`command="… hc connect"` は herdr-core の API を通す（端末を開く、`machine.exec` でコマンドを動かす、ファイルを書く）。その鍵は、そのユーザーのログインとして扱う。何をどこまで絞れるかは [docs/setup.ja.md](docs/setup.ja.md) にある。
-- **プッシュ通知を使うと、画面を開いていなくても、Hub が毎分マシンに SSH でつなぐ。** 読むのは、端末の一覧と space の並びだけ。通知に入れるのは、space の名前・状態・マシンの名前・端末の番号で、暗号を付けて Apple や Google などのプッシュサービスに渡す。`VAPID_PRIVATE_KEY` を登録しなければ、つながない。
+- **プッシュ通知を使うと、画面を開いていなくても、Hub が毎分マシンに SSH でつなぐ。** 読むのは、端末の一覧・足したマシンの一覧・space の並びだけ。通知に入れるのは、space の名前・状態・マシンの名前・端末の番号で、暗号を付けて Apple や Google などのプッシュサービスに渡す。`VAPID_PRIVATE_KEY` を登録しなければ、つながない。
 - **秘密の値は、Worker の secret だけに置く。** SSH と VAPID の秘密鍵、認証アプリの種は、リポジトリにも `wrangler.jsonc` にも、コマンドの引数にも入れない。例外は、手元の `npm run dev` に鍵のファイルから環境変数で渡す `SSH_KEY` だけ。
 - Markdown の中の SVG の扱いは、まだここに書いていない。別に決める。
 

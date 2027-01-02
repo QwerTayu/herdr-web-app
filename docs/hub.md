@@ -101,11 +101,11 @@ A screen resting from its connections reads `/api/machines` every 5 minutes, so 
 
 ## Push notifications
 
-Only the minute Cron trigger invokes the single `Watcher`. There is no HTTP trigger. With a VAPID key and active subscriptions it connects over SSH in parallel even when the app is closed. It reads only `terminal.list` and, for potential notifications or terminals on another machine, `doc.get` for `herdr-app` and `machine.list`. Each machine gets 25 seconds. If it can't connect, it logs the machine name and the reason, only when the reason changes. If every browser has both kinds off, it doesn't connect.
+Only the minute Cron trigger invokes the single `Watcher`. There is no HTTP trigger. With a VAPID key and active subscriptions it connects over SSH in parallel even when the app is closed. It reads only `terminal.list`, `machine.list` and `doc.get` for `herdr-app`. Each machine gets 25 seconds. If it can't connect, it logs the machine name and the reason, only when the reason changes. If every browser has both kinds off, it doesn't connect.
 
 Polling counts toward Durable Object duration. A poll runs until every machine has answered, so the slowest one decides. One sleeping machine costs 15 seconds each time, which is about 21% of the daily limit and delays the other machines’ notices by 15 seconds (calculated).
 
-SQLite stores the core ID and each terminal’s status, turn and status timestamp. The first poll establishes a baseline. Later polls record changes before sending notices for terminals in tabs. A browser isn’t told about terminals that were already waiting when it turned that kind on. For another machine’s terminal placed in a space on your Mac, the placement is stored too. While the Mac can’t be reached, the notice comes from the machine the terminal runs on. Transient states, requests beyond the budget and failed sends can be missed. Gate keeps one subscription per registration and removes them together. The encrypted Web Push payload contains only the space name, status and the machine name and terminal address needed to open it.
+SQLite stores each core’s terminals with their status, turn and status timestamp, and for each machine which space every terminal is placed in. A terminal seen from several machines is compared once, under the core it runs on, so it notifies only once. The first poll establishes a baseline. Later polls record changes before sending notices for terminals in tabs. A browser isn’t told about terminals that were already waiting when it turned that kind on. A machine that can’t be reached is assumed to keep the spaces it last had. While your Mac can’t be reached, a terminal on another machine placed in one of its spaces still notifies, from the machine it runs on. Transient states, requests beyond the budget and failed sends can be missed. Gate keeps one subscription per registration and removes them together. The encrypted Web Push payload contains only the space name, status and the machine name and terminal address needed to open it.
 
 ## Routes
 
@@ -135,8 +135,10 @@ When a gate refuses, the reason comes back as `{"reason":"signIn"}`.
 | 429 | `locked` | Registration is refused after repeated mistakes. `retryAfterSeconds` says for how long |
 | 400 | `badRequest` | The body has the wrong shape: no 6-digit code for registration, no text for feedback, and so on. It counts neither as a registration mistake nor toward the feedback limit |
 | 429 | `tooMany` | 10 pieces of feedback were sent in the last hour |
-| 502 | `sendFailed` | The feedback email could not be sent |
+| 400 | `pushServiceUnknown` | The destination isn’t a push service of Apple, Google, Mozilla or Microsoft |
+| 502 | `sendFailed` | The feedback email or the test notification could not be sent |
 | 503 | `feedbackOff` | This Hub has no feedback configuration (`FEEDBACK_MAIL`), or `FEEDBACK_FROM` or `FEEDBACK_TO` is wrong. What to fix is in the `npx wrangler tail` log, and the other routes keep working |
+| 503 | `pushOff` | This Hub has no notification key (`VAPID_PRIVATE_KEY`) or no `WATCHER`, or the key can’t be read. The other routes keep working |
 | 503 | `unavailable` | It cannot tell whether to let you in, because it could not fetch Access's public keys for instance |
 
 Past the gates, anything but a GET is 405, a name that is not in the config is 404, and anything but a WebSocket is 426. With a wrong configuration it returns 500 as `{"reason":"misconfigured","problem":"ACCESS_AUD is…"}`, naming what to fix, and the screen says the same. The gates' configuration is checked before it decides whether to let you in. None of these connects to a machine. Every answer but the WebSocket carries `Cache-Control: no-store` and the headers that forbid being framed and the rest.
@@ -169,6 +171,10 @@ What a log line can say:
 | `Rejected the Access JWT: <why>` | An Access token did not verify. The text names the claim or the algorithm, never the token |
 | `Registration refused: <kind>, mistake #<n> in a row` | A wrong or reused authenticator code. The code is not logged |
 | `Couldn't answer the request: <error>` | The request failed before it reached a machine |
+| `Can't watch <machine>: <why>` | The notification poll couldn't check a machine. Logged once for as long as the reason stays the same |
+| `The VAPID_PRIVATE_KEY secret can't be read as a P-256 private key in JWK form` | The notification key is unreadable. The poll logs it once until it is fixed. The key is not logged |
+| `The push service answered <status>` | The push service didn't accept a notification. The destination is not logged. 404 and 410 mean the subscription is gone, so it is removed without a line |
+| `Couldn't reach the push service` | The push service could not be reached |
 
 No line carries the SSH private key, the authenticator secret, a cookie, an Access token or a registration token. A machine's address can appear inside an SSH error detail, so keep the logs as private as `wrangler.jsonc`.
 
