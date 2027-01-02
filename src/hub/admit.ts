@@ -138,7 +138,8 @@ function push(action: "settings" | "save" | "off" | "test"): Route {
     const hash = readTokenHash(request);
     const gate = gateOf(env);
     if (!hash || (await gate.ownerOf(hash)) !== visitor.subject) return refuse("register");
-    const keys = await vapid(env.VAPID_PRIVATE_KEY);
+    // 見回りの Durable Object がなければ、鍵があっても、何も届かない。
+    const keys = env.WATCHER ? await vapid(env.VAPID_PRIVATE_KEY) : null;
     if (!keys && action !== "off") return refuse("pushOff");
     let change: Destination | null | undefined = action === "off" ? null : undefined;
     if (action === "save") {
