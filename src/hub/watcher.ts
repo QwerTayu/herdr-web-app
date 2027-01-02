@@ -9,6 +9,13 @@ import { inspect, type Snapshot, wants, withConnection } from "./watch.ts";
 // Cron からの呼び出しと Gate の一覧 2 回、失効した送り先の削除 1 回を引く。
 const REQUESTS = 50 - 4;
 
+/** ログに出すわけ。マシンが送ってきた文と、アドレスや秘密の値が入りうる文は、種類だけにする。 */
+function reasonOf(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown";
+  return error.name === "DisconnectedError" || error.name === "ConfigError" ? error.message : error.name;
+}
+
+/** 毎分の Cron に呼ばれて全部のマシンを調べ、入力待ちや完了になった端末を、購読しているブラウザに知らせる。 */
 export class Watcher extends DurableObject<Env> {
   #busy = false;
 
@@ -41,10 +48,18 @@ export class Watcher extends DurableObject<Env> {
           (connection) => inspect(connection, name, previous, at, subscribers),
         );
         storage.put(name, snapshot);
+        storage.delete(`@failed:${name}`);
         return notices;
       };
+      // 眠っているマシンは何時間も届かない。毎分書かないように、わけが変わったときだけログに出す。
+      const failed = (name: string, error: unknown) => {
+        const reason = reasonOf(error);
+        if (storage.get(`@failed:${name}`) !== reason) console.warn(`Can't watch ${name}: ${reason}`);
+        storage.put(`@failed:${name}`, reason);
+        return [];
+      };
       // 届かないマシンがあっても、ほかのマシンのことは知らせる。
-      const notices = (await Promise.all(names.map((name) => visit(name).catch(() => [])))).flat();
+      const notices = (await Promise.all(names.map((name) => visit(name).catch((error) => failed(name, error))))).flat();
       if (!notices.length) return;
       // SSH の返事を待つ間に外れた登録には送らない。
       const current = await gate.destinations();

@@ -1,7 +1,7 @@
-import { HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
+import { DisconnectedError, HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
 import { agentStatus, spaceName, terminalPlaces } from "../protocol/places.ts";
 import { withLabeledTabs } from "../protocol/provisional.ts";
-import type { Dial } from "./pipe.ts";
+import { type Dial, ENDINGS } from "./pipe.ts";
 import type { Kind, Subscriber } from "./push.ts";
 
 type Stamp = { status: ReturnType<typeof agentStatus>; turn: number; statusMs: number | null };
@@ -66,6 +66,9 @@ export async function inspect(
   return { snapshot, notices };
 }
 
+const NO_ANSWER = "No answer within 25 seconds";
+
+/** マシンにつないで `read` を 1 度呼び、切る。つなげないか、25 秒で終わらなければ、わけを持って reject する。 */
 export async function withConnection(
   prepare: () => Promise<Dial>,
   read: (connection: Reader) => Promise<Awaited<ReturnType<typeof inspect>>>,
@@ -80,7 +83,7 @@ export async function withConnection(
   };
   const run = async () => {
     const dial = await prepare();
-    if (finished) throw new Error();
+    if (finished) throw new DisconnectedError(NO_ANSWER);
     const ready = Promise.withResolvers<Reader>();
     close = dial({
       opened(write) {
@@ -97,15 +100,16 @@ export async function withConnection(
       },
       data: (bytes) => receiver?.receive(bytes),
       ended(reason) {
-        if (receiver) receiver.closed(reason);
-        else ready.reject(new Error(reason));
+        const why = ENDINGS[reason].reason;
+        if (receiver) receiver.closed(why);
+        else ready.reject(new DisconnectedError(why));
       },
     });
     return read(await ready.promise);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error()), 25_000);
+    timer = setTimeout(() => reject(new DisconnectedError(NO_ANSWER)), 25_000);
   });
   try {
     return await Promise.race([run(), timeout]);

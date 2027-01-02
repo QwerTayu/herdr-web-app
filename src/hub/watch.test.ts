@@ -73,7 +73,7 @@ test("返事がない接続は25秒で閉じる", async () => {
         throw new Error();
       },
     );
-    const failed = expect(pending).rejects.toThrow();
+    const failed = expect(pending).rejects.toThrow("No answer within 25 seconds");
     await vi.advanceTimersByTimeAsync(25000);
     await failed;
     expect(close).toHaveBeenCalledTimes(1);
@@ -90,4 +90,11 @@ test("同じ回の完了は、プログラムの言葉が done から idle に�
   expect(idle.changed.size).toBe(0);
   const next = changes(idle.snapshot, 2, "core", [{ ...terminal("idle"), labels, turn: 3, statusMs: 30 }]);
   expect([...next.changed.values()]).toEqual(["done"]);
+});
+test("つなげなかったわけは、画面に出すのと同じ、アドレスの入らない文になる", async () => {
+  const dial = async () => (events: { ended(reason: "unreachable", detail: string): void }) => {
+    queueMicrotask(() => events.ended("unreachable", "connect 192.0.2.1:22 timed out"));
+    return () => {};
+  };
+  await expect(withConnection(dial, vi.fn())).rejects.toThrow(/^Can't reach the machine$/);
 });

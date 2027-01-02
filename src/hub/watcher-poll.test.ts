@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { HcConnection, Terminal } from "../protocol/index.ts";
+import { DisconnectedError, type HcConnection, type Terminal } from "../protocol/index.ts";
 import { Gate } from "./gate.ts";
 import type { Env } from "./hub.ts";
 import { sendPush } from "./push.ts";
@@ -205,4 +205,26 @@ test("アプリがまだ拾っていない、ラベルだけでタブに入る�
   boxes.mac.terminals.push(terminal("t2", "blocked", { labels }), terminal("t3", "blocked"));
   await poll();
   expect(sent()).toEqual([["phone", "mac t2", "web", "Waiting for input"]]);
+});
+
+test("届かないマシンのわけを、変わったときだけログに出し、ほかのマシンのことは知らせる", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  choose("phone", true, false);
+  await poll();
+  boxes.server.error = new DisconnectedError("Can't reach the machine");
+  mac("blocked");
+  await poll();
+  await poll();
+  expect(sent()).toEqual([["phone", ...WAITING]]);
+  boxes.server.error = new TypeError("secret 192.0.2.1");
+  await poll();
+  boxes.server.error = null;
+  await poll();
+  boxes.server.error = new DisconnectedError("Can't reach the machine");
+  await poll();
+  expect(warn.mock.calls.flat()).toEqual([
+    "Can't watch server: Can't reach the machine",
+    "Can't watch server: TypeError",
+    "Can't watch server: Can't reach the machine",
+  ]);
 });

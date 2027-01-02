@@ -17,7 +17,7 @@ vi.mock("./watch.ts", async (importOriginal) => ({ ...(await importOriginal<type
 
 test("見回りを重ねず、保存後に有効な購読だけに上限内で送り、404 と 410 を外す", async () => {
   const records = new Map();
-  const kv = { get: records.get.bind(records), put: records.set.bind(records) };
+  const kv = { get: records.get.bind(records), put: records.set.bind(records), delete: records.delete.bind(records) };
   const subscribers = Array.from({ length: 60 }, (_, i) => ({ endpoint: String(i), blocked: true, done: false, since: { blocked: 0, done: 0 } }));
   const gate = { destinations: vi.fn(async () => subscribers), expiredPush: vi.fn() };
   const env = { GATE: { getByName: () => gate }, MESH: {}, VAPID_PRIVATE_KEY: "" };
