@@ -134,6 +134,59 @@ describe.skipIf(!existsSync(CHROME))("Chrome で開いた画面", { timeout: 30_
     expect(await rectOf(".stage")).toEqual(before);
   });
 
+  /** 購読の代わり。headless の Chrome は、プッシュサービスにつながらない。 */
+  const FAKE_PUSH = `(() => {
+    let current = null;
+    const subscribe = async ({ applicationServerKey }) => (current = {
+      options: { applicationServerKey: applicationServerKey.buffer },
+      unsubscribe: async () => ((current = null), true),
+      toJSON: () => ({ endpoint: "https://web.push.apple.com/test", keys: { p256dh: "p", auth: "a" } }),
+    });
+    const registration = { pushManager: { getSubscription: async () => current, subscribe } };
+    const worker = Object.assign(new EventTarget(), { register: async () => registration, getRegistration: async () => registration, ready: Promise.resolve(registration) });
+    Object.defineProperty(navigator, "serviceWorker", { value: worker });
+    globalThis.PushManager ??= class {};
+    globalThis.Notification = { permission: "default", requestPermission: async () => "granted" };
+  })()`;
+
+  test.each(["desktop", "iphone"] as const)("通知をオンにでき、届かなくなっていればオフに戻る。通知を押すと窓を閉じ、フォーカスを返さない（%s）", async (device) => {
+    await openPage(DEVICES[device]);
+    await page.evaluateOnNewDocument(FAKE_PUSH);
+    const publicKey = `B${"A".repeat(86)}`;
+    let settings: object | null = null;
+    const asked: string[] = [];
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (!path.startsWith("/api/push")) return void request.continue();
+      asked.push(path);
+      if (path === "/api/push/save") {
+        const { blocked, done } = JSON.parse(request.postData() ?? "{}");
+        settings = { blocked, done };
+      } else if (path === "/api/push/test") settings = null;
+      void request.respond({ contentType: "application/json", body: JSON.stringify({ publicKey, settings }) });
+    });
+    await page.reload();
+    await page.locator("::-p-aria(Settings)").click();
+    await page.locator(".settings-nav ::-p-text(Notices)").click();
+    expect(await page.$eval(".settings-pane", (pane) => pane.getAttribute("aria-label"))).toBe("Notices");
+    await page.locator(".push-settings ::-p-text(Turn on)").click();
+    await page.waitForSelector(".push-settings [role=switch]");
+    expect(await page.$$eval(".push-settings [role=switch]", (nodes) => nodes.map((node) => (node as HTMLInputElement).checked))).toEqual([true, false]);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `push-on-${device}.png`) });
+
+    await page.locator(".push-settings ::-p-text(Send a test)").click();
+    await page.waitForFunction('document.querySelector(".push-settings [role=status]")?.textContent.includes("no longer works")');
+    await page.waitForSelector(".push-settings .enable");
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `push-expired-${device}.png`) });
+    expect(asked).toEqual(["/api/push", "/api/push/save", "/api/push/test"]);
+
+    await page.evaluate(`navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { kind: "push", machine: "box", address: "t1" } }))`);
+    await accept("t1");
+    expect(await page.$(".settings")).toBeNull();
+    expect(await page.evaluate(FOCUSED)).not.toBe("Settings");
+  });
+
   test("登録のない手元のサーバーで、設定から「すべて外す」を押しても、外せなかったと出るだけで、閉じれば端末を使い続けられる", async () => {
     await openPage(DEVICES.desktop);
     await page.locator("::-p-aria(Settings)").click();
