@@ -4,7 +4,7 @@ import { withoutEnded } from "./ended.ts";
 import { AGENT_STATUSES, type AgentStatus, agentStatus, worstStatus } from "./layout.ts";
 import type { MachineLayout } from "./layout-watch.ts";
 import type { Machine } from "./machine.ts";
-import { withLabeledTabs } from "./provisional.ts";
+import { withLabeledTabs } from "../protocol/provisional.ts";
 
 // 全部のマシンを合わせて、画面が知りたいこと。
 // core は、足したマシンの端末も `server/t7` の住所で同じ一覧に入れる。そのマシンに Hub からもつないでいると、

@@ -3,7 +3,7 @@ import { readLayout, type Terminal } from "../protocol/index.ts";
 import { terminalsOf } from "./layout.ts";
 import type { MachineLayout } from "./layout-watch.ts";
 import { agentGroups, findTerminal, type Source, unplacedTerminals } from "./overview.ts";
-import { withLabeledTabs } from "./provisional.ts";
+import { withLabeledTabs } from "../protocol/provisional.ts";
 import { terminal } from "./test/fake-hub.ts";
 
 const block = (address: string) => ({ id: `p-${address}`, type: "block", content: { terminal: address } });

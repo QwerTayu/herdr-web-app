@@ -1,5 +1,6 @@
 import { HcConnection, LAYOUT_DOCUMENT, readLayout, type Terminal, type TransportReceiver } from "../protocol/index.ts";
 import { agentStatus, spaceName, terminalPlaces } from "../protocol/places.ts";
+import { withLabeledTabs } from "../protocol/provisional.ts";
 import type { Dial } from "./pipe.ts";
 import type { Kind, Subscriber } from "./push.ts";
 
@@ -50,7 +51,9 @@ export async function inspect(
   const isWanted = (kind: Kind) => subscribers.some((to) => wants(to, kind, baseline));
   if ([...changed.values()].some(isWanted)) {
     const { value } = await connection.getDocument(LAYOUT_DOCUMENT);
-    for (const { space, address } of terminalPlaces(readLayout(value))) {
+    // アプリがまだ拾っていない端末も、画面と同じに、ラベルの space とタブにあるとみなす。
+    const { spaces } = withLabeledTabs({ spaces: readLayout(value), placed: new Set() }, terminals);
+    for (const { space, address } of terminalPlaces(spaces)) {
       const kind = changed.get(address);
       if (!kind || !isWanted(kind)) continue;
       changed.delete(address);

@@ -1,6 +1,6 @@
-import type { LayoutPane, Space, Tab, Terminal } from "../protocol/index.ts";
-import { terminalsOf } from "./layout.ts";
-import type { MachineLayout } from "./layout-watch.ts";
+import type { LayoutPane, Space, Tab } from "./layout.ts";
+import type { Terminal } from "./model.ts";
+import { terminalsOf } from "./places.ts";
 
 // アプリがまだ拾っていない、ラベルの付いた端末を、仮のタブにまとめる。
 // アプリは、ラベル `herdr.space` と `herdr.tab` の付いた端末を、その id の space とタブに出す（アプリの AGENTS.md）。
@@ -10,8 +10,14 @@ import type { MachineLayout } from "./layout-watch.ts";
 export const SPACE_LABEL = "herdr.space";
 export const TAB_LABEL = "herdr.tab";
 
+type Placed = {
+  readonly spaces: readonly Space[];
+  /** アプリの文書に一度でも入ったタブ（`<space の id>/<タブの id>`）。 */
+  readonly placed: ReadonlySet<string>;
+};
+
 /** `layout` は、`terminals` と同じマシンのもの。足すものがなければ、`layout` をそのまま返す。 */
-export function withLabeledTabs(layout: MachineLayout, terminals: readonly Terminal[]): MachineLayout {
+export function withLabeledTabs<Layout extends Placed>(layout: Layout, terminals: readonly Terminal[]): Layout {
   const shown = new Set(layout.spaces.flatMap((space) => space.tabs.flatMap(terminalsOf)));
   const tabIds = new Set(layout.spaces.flatMap((space) => space.tabs.map(({ id }) => id)));
   /** 仮のタブの id が space をまたいで重ならないように、先に出てきた space のものにする。 */

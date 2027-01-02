@@ -197,3 +197,12 @@ test("どのブラウザも両方をオフにしたら、マシンにつなが�
   expect(withConnection).toHaveBeenCalledTimes(2);
   expect(sent()).toEqual([]);
 });
+
+test("アプリがまだ拾っていない、ラベルだけでタブに入る端末も知らせる", async () => {
+  choose("phone", true, false);
+  await poll();
+  const labels = { "herdr.space": "web", "herdr.tab": "new" };
+  boxes.mac.terminals.push(terminal("t2", "blocked", { labels }), terminal("t3", "blocked"));
+  await poll();
+  expect(sent()).toEqual([["phone", "mac t2", "web", "Waiting for input"]]);
+});

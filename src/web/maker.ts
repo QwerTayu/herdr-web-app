@@ -2,7 +2,7 @@ import { DisconnectedError, type ExecResult, HcError, type Space } from "../prot
 import type { Agent } from "./agents.ts";
 import { type Machine, OfflineError } from "./machine.ts";
 import type { Source } from "./overview.ts";
-import { SPACE_LABEL, TAB_LABEL } from "./provisional.ts";
+import { SPACE_LABEL, TAB_LABEL } from "../protocol/provisional.ts";
 import { DISPLAY, type Size } from "./screen.ts";
 import { type Readable, Store } from "./store.ts";
 import { HOME_ARGV } from "./worktrees.ts";
